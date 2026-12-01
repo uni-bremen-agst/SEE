@@ -291,6 +291,151 @@ namespace SEE.UI
         }
 
         /// <summary>
+        /// Verifies that a radial tool selection synchronizes the player menu without restarting the action.
+        /// Undo and Redo of a context-menu action must preserve the synchronized selection.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RadialSelectionSynchronizesSelectedTool()
+        {
+            SimulatedAction action = PrepareAction(fromContextMenu: true);
+            bool previousIndicatorChange = RadialSelection.IndicatorChange;
+            try
+            {
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                RadialSelection.IndicatorChange = true;
+                IReversibleAction selectedAction = GlobalActionHistory.CurrentAction();
+
+                Assert.That(selectionMenu.ActiveEntry.Title, Is.EqualTo(ActionStateTypes.Move.Name));
+                InvokeHistoryShortcut(undo: null);
+
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+                Assert.That(GlobalActionHistory.CurrentAction(), Is.SameAs(selectedAction));
+                Assert.That(RadialSelection.IndicatorChange, Is.False);
+
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(action.IsUndone, Is.True);
+                Assert.That(history.NextRedoAction, Is.SameAs(action));
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+
+                InvokeHistoryShortcut(undo: false);
+
+                Assert.That(redoStack.Count, Is.Zero);
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+            }
+            finally
+            {
+                RadialSelection.IndicatorChange = previousIndicatorChange;
+            }
+            yield return null;
+        }
+
+        /// <summary>
+        /// Verifies that pending radial selections are considered before Undo and Redo in the same update.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RadialSelectionBeforeHistoryShortcutPreservesTool()
+        {
+            SimulatedAction action = PrepareAction(fromContextMenu: true);
+            bool previousIndicatorChange = RadialSelection.IndicatorChange;
+            try
+            {
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                RadialSelection.IndicatorChange = true;
+
+                Assert.That(selectionMenu.ActiveEntry.Title, Is.EqualTo(ActionStateTypes.Move.Name));
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(action.IsUndone, Is.True);
+                Assert.That(history.NextRedoAction, Is.SameAs(action));
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+                Assert.That(RadialSelection.IndicatorChange, Is.False);
+
+                GlobalActionHistory.Execute(ActionStateTypes.Move);
+                RadialSelection.IndicatorChange = true;
+
+                Assert.That(selectionMenu.ActiveEntry.Title, Is.EqualTo(ActionStateTypes.NewEdge.Name));
+                InvokeHistoryShortcut(undo: false);
+
+                Assert.That(redoStack.Count, Is.Zero);
+                AssertSelectedTool(ActionStateTypes.Move);
+                Assert.That(RadialSelection.IndicatorChange, Is.False);
+            }
+            finally
+            {
+                RadialSelection.IndicatorChange = previousIndicatorChange;
+            }
+            yield return null;
+        }
+
+        /// <summary>
+        /// Verifies that Undo and Redo of a completed context-menu action preserve the radial tool selection.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator CompletedContextActionPreservesRadialTool()
+        {
+            FieldInfo syncField = typeof(ActionHistory).GetField(
+                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(syncField, Is.Not.Null);
+
+            bool previousSync = (bool)syncField.GetValue(history);
+            bool previousIndicatorChange = RadialSelection.IndicatorChange;
+
+            try
+            {
+                // Exercise completed actions without broadcasting test entries to other clients.
+                syncField.SetValue(history, false);
+                Assert.That(syncField.GetValue(history), Is.EqualTo(false));
+
+                SimulatedAction action = new SimulatedAction();
+                history.Execute(action);
+                action.WasExecutedViaContextMenu = true;
+                action.SimulateCompletion();
+                history.Update();
+
+                GlobalActionHistory.Execute(ActionStateTypes.Move);
+                playerMenu.UpdateActiveEntry();
+
+                AssertSelectedTool(ActionStateTypes.Move);
+                Assert.That(globalEntries.Count, Is.EqualTo(1));
+                Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
+                Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.Action));
+
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                RadialSelection.IndicatorChange = true;
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(action.IsUndone, Is.True);
+                Assert.That(history.NextRedoAction, Is.SameAs(action));
+                Assert.That(globalEntries.Count, Is.EqualTo(1));
+                Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
+                Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.UndoneAction));
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+
+                InvokeHistoryShortcut(undo: false);
+
+                Assert.That(action.IsUndone, Is.False);
+                Assert.That(redoStack.Count, Is.Zero);
+                Assert.That(globalEntries.Count, Is.EqualTo(1));
+                Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
+                Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.Action));
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+            }
+            finally
+            {
+                syncField.SetValue(history, previousSync);
+                RadialSelection.IndicatorChange = previousIndicatorChange;
+            }
+            yield return null;
+        }
+
+        /// <summary>
         /// Creates an in-progress simulated Delete action and selects Move afterward.
         /// The action has a preliminary effect but remains incomplete for the undo/redo scenario.
         /// </summary>
@@ -319,16 +464,13 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Invokes the actual player-menu update with an Undo or Redo
-        /// request, using SEE's existing VR input toggles.
+        /// Invokes the actual player-menu update using SEE's existing VR input toggles.
         /// </summary>
-        /// <param name="undo">True for Undo; false for Redo.</param>
-        private void InvokeHistoryShortcut(bool undo)
+        /// <param name="undo">True for Undo, false for Redo, or null for neither shortcut.</param>
+        private void InvokeHistoryShortcut(bool? undo)
         {
             MethodInfo updateMethod = typeof(PlayerMenu).GetMethod(
-                "Update",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-
+                "Update", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(updateMethod, Is.Not.Null);
 
             PlayerInputType originalInputType = UserSetting.Instance.InputType;
@@ -337,8 +479,8 @@ namespace SEE.UI
             {
                 UserSetting.Instance.InputType = PlayerInputType.VRPlayer;
 
-                XRSEEActions.UndoToggle = undo;
-                XRSEEActions.RedoToggle = !undo;
+                XRSEEActions.UndoToggle = undo == true;
+                XRSEEActions.RedoToggle = undo == false;
 
                 updateMethod.Invoke(playerMenu, null);
             }
@@ -430,12 +572,20 @@ namespace SEE.UI
             }
 
             /// <summary>
-            /// Keeps the simulated action running.
+            /// Simulates a completed modification.
             /// </summary>
-            /// <returns>False because it does not finish automatically.</returns>
+            public void SimulateCompletion()
+            {
+                CurrentState = IReversibleAction.Progress.Completed;
+            }
+
+            /// <summary>
+            /// Reports completion once the simulated modification has been completed.
+            /// </summary>
+            /// <returns>True if the action is completed; false otherwise.</returns>
             public override bool Update()
             {
-                return false;
+                return CurrentState == IReversibleAction.Progress.Completed;
             }
 
             /// <summary>

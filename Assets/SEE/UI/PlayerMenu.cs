@@ -186,11 +186,20 @@ namespace SEE.UI
         /// <summary>
         /// Handles keyboard selection, menu visibility, undo, redo, and
         /// updates the currently executing action.
+        /// Synchronizes radial tool selections before processing history shortcuts.
         /// Context-menu actions preserve the user's selected tool when
         /// they are undone or redone.
         /// </summary>
         private void Update()
         {
+            if (RadialSelection.IndicatorChange)
+            {
+                ActionStateType currentAction = GlobalActionHistory.Current();
+                SetPlayerMenu(currentAction.Name);
+                indicator.ChangeActionState(currentAction);
+                RadialSelection.IndicatorChange = false;
+            }
+
             // Select action state via numbers on the keyboard.
             for (int i = 0; i < modeMenu.Entries.Count; i++)
             {
@@ -263,13 +272,6 @@ namespace SEE.UI
                 ActionStateType currentAction = GlobalActionHistory.Current();
                 SetPlayerMenu(currentAction.Name);
                 indicator.ChangeActionState(currentAction);
-            }
-
-            if (RadialSelection.IndicatorChange)
-            {
-                ActionStateType currentAction = GlobalActionHistory.Current();
-                indicator.ChangeActionState(currentAction);
-                RadialSelection.IndicatorChange = false;
             }
 
             GlobalActionHistory.Update();
