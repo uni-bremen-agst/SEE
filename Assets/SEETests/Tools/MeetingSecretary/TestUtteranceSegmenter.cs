@@ -163,6 +163,58 @@ namespace SEE.Tools.MeetingSecretary
             Assert.That(FeedInChunks(Concat(Tone(1f), Silence(2f))).Count, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// If the player speaks right from the start, with a short break only, the
+        /// speech is not taken for background noise: the first utterance is detected
+        /// and contains everything from the very beginning.
+        /// </summary>
+        [Test]
+        public void TestSpeechDuringCalibration()
+        {
+            // The first three parts last exactly as long as the calibration.
+            float[] start = Concat(Tone(0.1f), Silence(0.06f), Tone(0.14f));
+            Assert.That(start.Length, Is.EqualTo(Samples(UtteranceSegmenter.CalibrationSeconds)));
+
+            List<float[]> utterances = FeedInChunks(Concat(start, Tone(1f), Silence(2f)));
+
+            Assert.That(utterances.Count, Is.EqualTo(1));
+            int expectedLength = start.Length + Samples(1f) + Samples(UtteranceSegmenter.EndSilenceSeconds);
+            Assert.That(utterances[0].Length, Is.EqualTo(expectedLength));
+        }
+
+        /// <summary>
+        /// The background noise level measured in the calibration is the level of
+        /// the quietest moment, not the average.
+        /// </summary>
+        [Test]
+        public void TestCalibrationTakesQuietestLevel()
+        {
+            FeedInChunks(Concat(Tone(0.1f), Silence(0.06f), Tone(0.14f)));
+            Assert.That(segmenter.NoiseLevel, Is.EqualTo(0f));
+        }
+
+        /// <summary>
+        /// If it is silent during the calibration, the following speech is detected
+        /// as before, and constant background noise is still measured as such.
+        /// </summary>
+        [Test]
+        public void TestSilenceDuringCalibration()
+        {
+            float[] silence = Silence(UtteranceSegmenter.CalibrationSeconds);
+            List<float[]> utterances = FeedInChunks(Concat(silence, Tone(1f), Silence(2f)));
+
+            Assert.That(utterances.Count, Is.EqualTo(1));
+            int expectedLength = silence.Length + Samples(1f) + Samples(UtteranceSegmenter.EndSilenceSeconds);
+            Assert.That(utterances[0].Length, Is.EqualTo(expectedLength));
+
+            // The level (root mean square) of evenly distributed noise is its
+            // amplitude divided by the square root of 3.
+            const float amplitude = 0.05f;
+            segmenter = new UtteranceSegmenter(sampleRate);
+            FeedInChunks(Noise(UtteranceSegmenter.CalibrationSeconds, amplitude));
+            Assert.That(segmenter.NoiseLevel, Is.EqualTo(amplitude / (float)Math.Sqrt(3)).Within(0.005f));
+        }
+
         #region Helpers
         /// <summary>
         /// Feeds <paramref name="samples"/> to the <see cref="segmenter"/> in chunks

@@ -57,7 +57,8 @@ namespace SEE.Tools.MeetingSecretary
 
         /// <summary>
         /// The length of the initial phase (in seconds) in which only the background
-        /// noise is measured and no speech is detected.
+        /// noise is measured and no speech is detected. The quietest moment of this
+        /// phase is taken as the background noise.
         /// </summary>
         public const float CalibrationSeconds = 0.3f;
 
@@ -155,11 +156,6 @@ namespace SEE.Tools.MeetingSecretary
         /// Number of frames measured so far in the calibration phase.
         /// </summary>
         private int calibratedFrames;
-
-        /// <summary>
-        /// Sum of the levels of the frames measured in the calibration phase.
-        /// </summary>
-        private float calibrationSum;
 
         /// <summary>
         /// The estimated level of the background noise.
@@ -275,9 +271,15 @@ namespace SEE.Tools.MeetingSecretary
 
             if (calibratedFrames < calibrationFrames)
             {
-                calibrationSum += level;
+                // The quietest frame is taken, not the average: if the player already
+                // speaks, the average would take the voice for background noise, and
+                // the first utterance would be lost. Even then, there are short
+                // breaks between words in which only the background is heard.
+                if (calibratedFrames == 0 || level < NoiseLevel)
+                {
+                    NoiseLevel = level;
+                }
                 calibratedFrames++;
-                NoiseLevel = calibrationSum / calibratedFrames;
                 AddToPreRoll();
                 return null;
             }
