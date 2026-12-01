@@ -223,7 +223,7 @@ namespace SEE.Tools.MeetingSecretary
             finally
             {
                 stopRequested = false;
-                if (State != TranscriptionState.On)
+                if (this != null && State != TranscriptionState.On)
                 {
                     ChangeState(TranscriptionState.Off);
                 }
