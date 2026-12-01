@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using SEE.Controls.KeyActions;
 using SEE.Net;
@@ -28,6 +29,12 @@ namespace SEE.Tools.MeetingSecretary
         /// The title of the notifications shown to the user.
         /// </summary>
         private const string notificationTitle = "Transcription";
+
+        /// <summary>
+        /// Shown to the user if the transcription cannot be turned on because
+        /// the voice chat is not running.
+        /// </summary>
+        private const string voiceChatNotRunning = "The voice chat is not running. The transcription stays off.";
 
         /// <summary>
         /// The minimal time (in seconds) between two warnings about lost audio.
@@ -137,8 +144,8 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
-        /// Turns the transcription on: connects to the voice chat, loads the speech
-        /// model and tells all players. If anything is missing, the user is notified
+        /// Turns the transcription on: loads the speech model, connects to the voice
+        /// chat and tells all players. If anything is missing, the user is notified
         /// and the transcription stays off.
         /// </summary>
         private async UniTaskVoid TurnOnAsync()
@@ -153,18 +160,29 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     return;
                 }
-                if (!source.Start())
+                if (!source.IsAvailable)
                 {
-                    ShowNotification.Warn(notificationTitle, "The voice chat is not running. The transcription stays off.");
+                    ShowNotification.Warn(notificationTitle, voiceChatNotRunning);
                     return;
                 }
 
-                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription);
-                // This component may have been destroyed while the model was loading.
+                // If this component is destroyed while the model is downloaded or
+                // loaded, nobody waits for the model anymore.
+                CancellationToken cancellationToken = this.GetCancellationTokenOnDestroy();
+                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription, cancellationToken);
                 if (this == null || !started)
                 {
-                    source.Stop();
                     transcriber.Stop();
+                    return;
+                }
+
+                // The microphone is listened to only now. Thus, if the start fails or
+                // is canceled before, there is no audio source that must be stopped.
+                if (!source.Start())
+                {
+                    // The voice chat was turned off while the model was loading.
+                    transcriber.Stop();
+                    ShowNotification.Warn(notificationTitle, voiceChatNotRunning);
                     return;
                 }
 

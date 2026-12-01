@@ -8,6 +8,12 @@ namespace SEE.Tools.MeetingSecretary
     public interface ITranscriptAudioSource
     {
         /// <summary>
+        /// True if the voice chat system is running, that is, if <see cref="Start"/>
+        /// would succeed right now. Nothing is collected by asking.
+        /// </summary>
+        bool IsAvailable { get; }
+
+        /// <summary>
         /// Starts collecting the samples of the local microphone.
         /// </summary>
         /// <returns>True if the microphone audio is available; false if the voice

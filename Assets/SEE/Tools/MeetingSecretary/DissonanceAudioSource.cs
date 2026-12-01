@@ -64,6 +64,25 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// True if Dissonance is running in the current scene.
+        /// </summary>
+        public bool IsAvailable => FindComms() != null;
+
+        /// <summary>
+        /// Returns the Dissonance voice chat of the current scene.
+        /// </summary>
+        /// <returns>The running Dissonance voice chat, or null if there is none.</returns>
+        private static DissonanceComms FindComms()
+        {
+            DissonanceComms found = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>();
+            if (found == null || !found.isActiveAndEnabled)
+            {
+                return null;
+            }
+            return found;
+        }
+
+        /// <summary>
         /// Subscribes to the microphone audio recorded by Dissonance.
         /// </summary>
         /// <returns>True if Dissonance is running in the current scene.</returns>
@@ -74,8 +93,8 @@ namespace SEE.Tools.MeetingSecretary
                 return true;
             }
 
-            DissonanceComms found = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>();
-            if (found == null || !found.isActiveAndEnabled)
+            DissonanceComms found = FindComms();
+            if (found == null)
             {
                 return false;
             }
