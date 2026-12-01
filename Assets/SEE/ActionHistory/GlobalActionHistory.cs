@@ -16,6 +16,12 @@ namespace SEE.ReversibleActionHistory
         private static readonly ActionHistory history = new();
 
         /// <summary>
+        /// Identifies the current explicit action transition.
+        /// Changes on explicit execution, Undo, and Redo, but not on automatic action completion.
+        /// </summary>
+        internal static ulong ActionTransitionVersion { get; private set; }
+
+        /// <summary>
         /// Is raised when the <see cref="ActionStateType"/> of the currently executing action changes.
         /// The first argument is the previous action state type and the second argument is the new one.
         /// </summary>
@@ -46,33 +52,39 @@ namespace SEE.ReversibleActionHistory
 
         /// <summary>
         /// Undoes the currently active action (if there is any).
+        /// Invalidates pending context-menu restorations before processing Undo.
         /// </summary>
         public static void Undo()
         {
             if (history.UndoCount() > 0)
             {
+                ActionTransitionVersion++;
                 history.Undo();
             }
         }
 
         /// <summary>
         /// Re-does the action that was previously undone.
+        /// Invalidates pending context-menu restorations before processing Redo.
         /// </summary>
         public static void Redo()
         {
             if (history.RedoCount() > 0)
             {
+                ActionTransitionVersion++;
                 history.Redo();
             }
         }
 
         /// <summary>
         /// Executes the given kind of <paramref name="actionType"/> as new.
+        /// Invalidates pending context-menu restorations before activating the new action.
         /// </summary>
         /// <param name="actionType">Kind of action to be executed.</param>
         public static void Execute(ActionStateType actionType)
         {
             IReversibleAction action = actionType.CreateReversible();
+            ActionTransitionVersion++;
             history.Execute(action);
         }
 

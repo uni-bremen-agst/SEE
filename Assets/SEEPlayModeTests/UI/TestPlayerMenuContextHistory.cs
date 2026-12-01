@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Cysharp.Threading.Tasks;
+using System.Threading.Tasks;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -13,6 +14,11 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.TestTools;
+using SEE.Controls.KeyActions;
+using SEE.Graphs;
+using SEE.UI.PropertyDialog;
+using EditPropertyDialog = SEE.UI.PropertyDialog.PropertyDialog;
+using System;
 
 namespace SEE.UI
 {
@@ -436,6 +442,296 @@ namespace SEE.UI
         }
 
         /// <summary>
+        /// Verifies that a late cancellation cannot restore an obsolete tool after undoing a regular action.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator AbandonedContextCancellationDoesNotRestoreToolAfterUndo()
+        {
+            FieldInfo syncField = typeof(ActionHistory).GetField(
+                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(syncField, Is.Not.Null);
+            bool previousSync = (bool)syncField.GetValue(history);
+
+            try
+            {
+                syncField.SetValue(history, false);
+                SimulatedAction completedAction = new SimulatedAction();
+                history.Execute(completedAction);
+                completedAction.SimulateCompletion();
+                history.Update();
+
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                playerMenu.UpdateActiveEntry();
+
+                SimulatedAction abandonedAction = new SimulatedAction();
+                history.Execute(abandonedAction);
+                Task restoration = BeginContextRestoration(abandonedAction, ActionStateTypes.NewEdge);
+
+                InvokeHistoryShortcut(undo: true);
+                ActionStateType toolAfterUndo = GlobalActionHistory.Current();
+
+                abandonedAction.SimulateCancellation();
+                yield return null;
+                yield return null;
+
+                Assert.That(restoration.IsCompleted, Is.True);
+                restoration.GetAwaiter().GetResult();
+                Assert.That(completedAction.IsUndone, Is.True);
+                Assert.That(history.NextRedoAction, Is.SameAs(completedAction));
+                Assert.That(toolAfterUndo, Is.EqualTo(ActionStateTypes.Move));
+                AssertSelectedTool(ActionStateTypes.Move);
+            }
+            finally
+            {
+                syncField.SetValue(history, previousSync);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a late cancellation cannot overwrite a subsequently selected tool.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator AbandonedContextCancellationDoesNotRestoreToolAfterSelection()
+        {
+            GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+            playerMenu.UpdateActiveEntry();
+
+            SimulatedAction abandonedAction = new SimulatedAction();
+            history.Execute(abandonedAction);
+            Task restoration = BeginContextRestoration(abandonedAction, ActionStateTypes.NewEdge);
+
+            GlobalActionHistory.Execute(ActionStateTypes.Move);
+            playerMenu.UpdateActiveEntry();
+
+            IReversibleAction selectedAction = GlobalActionHistory.CurrentAction();
+
+            abandonedAction.SimulateCancellation();
+            yield return null;
+            yield return null;
+
+            Assert.That(restoration.IsCompleted, Is.True);
+            restoration.GetAwaiter().GetResult();
+            AssertSelectedTool(ActionStateTypes.Move);
+            Assert.That(GlobalActionHistory.CurrentAction(), Is.SameAs(selectedAction));
+        }
+
+        /// <summary>
+        /// Verifies that Undo closes an abandoned edit dialog and prevents late dialog callbacks.
+        /// </summary>
+        /// <returns>An enumerator waiting for dialog initialization and destruction.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator UndoClosesAbandonedEditDialog()
+        {
+            bool previousShortcuts = SEEInput.KeyboardShortcutsEnabled;
+            GameObject dialogOwner = null;
+            EditNodeAction editAction = null;
+
+            try
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+                SimulatedAction previousAction = PrepareAction(fromContextMenu: false);
+
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                playerMenu.UpdateActiveEntry();
+                GlobalActionHistory.Execute(ActionStateTypes.EditNode);
+                playerMenu.UpdateActiveEntry();
+
+                editAction = (EditNodeAction)GlobalActionHistory.CurrentAction();
+
+                Node node = new Node { ID = Guid.NewGuid().ToString(), SourceName = "Original name" };
+                // A root node needs no city-specific type selection.
+                node.SetToggle(Graph.RootToggle);
+                editAction.ContextMenuExecution(node);
+
+                EditPropertyDialog propertyDialog = UnityEngine.Object.FindAnyObjectByType<EditPropertyDialog>();
+                Assert.That(propertyDialog, Is.Not.Null);
+                dialogOwner = propertyDialog.gameObject;
+
+                Task restoration = BeginContextRestoration(editAction, ActionStateTypes.NewEdge);
+
+                yield return null;
+                yield return null;
+
+                StringProperty nameProperty = dialogOwner.GetComponent<StringProperty>();
+                Assert.That(nameProperty, Is.Not.Null);
+                Assert.That(nameProperty.InputFieldObject, Is.Not.Null);
+                nameProperty.Value = "Late modification";
+
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.False);
+
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(previousAction.IsUndone, Is.True);
+                AssertSelectedTool(ActionStateTypes.Move);
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.True);
+
+                bool canceledAfterStop = editAction.IsCanceled;
+
+                // Unity destroys the dialog only at the end of the frame.
+                propertyDialog.OnConfirm.Invoke();
+                propertyDialog.OnCancel.Invoke();
+
+                Assert.That(node.SourceName, Is.EqualTo("Original name"));
+                Assert.That(editAction.IsCanceled, Is.EqualTo(canceledAfterStop));
+                Assert.That(editAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.NoEffect));
+
+                yield return null;
+                yield return null;
+
+                Assert.That(dialogOwner == null, Is.True);
+                Assert.That(restoration.IsCompleted, Is.True);
+                restoration.GetAwaiter().GetResult();
+                AssertSelectedTool(ActionStateTypes.Move);
+            }
+            finally
+            {
+                if (editAction != null && ReferenceEquals(history.CurrentAction, editAction))
+                {
+                    GlobalActionHistory.Execute(ActionStateTypes.Move);
+                }
+                if (dialogOwner != null)
+                {
+                    UnityEngine.Object.Destroy(dialogOwner);
+                }
+                SEEInput.KeyboardShortcutsEnabled = previousShortcuts;
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a normally completed context action restores the previous tool and remains undoable.
+        /// </summary>
+        /// <returns>An enumerator waiting for asynchronous tool restoration.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator CompletedContextActionRestoresPreviousTool()
+        {
+            FieldInfo syncField = typeof(ActionHistory).GetField(
+                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(syncField, Is.Not.Null);
+            bool previousSync = (bool)syncField.GetValue(history);
+
+            try
+            {
+                syncField.SetValue(history, false);
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                playerMenu.UpdateActiveEntry();
+
+                SimulatedAction action = new SimulatedAction();
+                history.Execute(action);
+                Task restoration = BeginContextRestoration(action, ActionStateTypes.NewEdge);
+
+                action.SimulateCompletion();
+                history.Update();
+
+                yield return null;
+                yield return null;
+
+                Assert.That(restoration.IsCompleted, Is.True);
+                restoration.GetAwaiter().GetResult();
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+                Assert.That(undoStack.Contains(action), Is.True);
+                Assert.That(globalEntries.Count, Is.EqualTo(1));
+                Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
+                Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.Action));
+            }
+            finally
+            {
+                syncField.SetValue(history, previousSync);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that canceling an active edit dialog leaves the node unchanged and restores the previous tool.
+        /// </summary>
+        /// <returns>An enumerator waiting for dialog initialization, destruction, and tool restoration.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator CanceledEditDialogRestoresPreviousTool()
+        {
+            bool previousShortcuts = SEEInput.KeyboardShortcutsEnabled;
+            GameObject dialogOwner = null;
+            EditNodeAction editAction = null;
+
+            try
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+                playerMenu.UpdateActiveEntry();
+                GlobalActionHistory.Execute(ActionStateTypes.EditNode);
+                playerMenu.UpdateActiveEntry();
+
+                editAction = (EditNodeAction)GlobalActionHistory.CurrentAction();
+
+                Node node = new Node { ID = Guid.NewGuid().ToString(), SourceName = "Original name" };
+                node.SetToggle(Graph.RootToggle);
+                editAction.ContextMenuExecution(node);
+
+                EditPropertyDialog propertyDialog = UnityEngine.Object.FindAnyObjectByType<EditPropertyDialog>();
+                Assert.That(propertyDialog, Is.Not.Null);
+                dialogOwner = propertyDialog.gameObject;
+
+                Task restoration = BeginContextRestoration(editAction, ActionStateTypes.NewEdge);
+
+                yield return null;
+                yield return null;
+
+                StringProperty nameProperty = dialogOwner.GetComponent<StringProperty>();
+                Assert.That(nameProperty, Is.Not.Null);
+                Assert.That(nameProperty.InputFieldObject, Is.Not.Null);
+                nameProperty.Value = "Discarded name";
+
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.False);
+                propertyDialog.OnCancel.Invoke();
+
+                yield return null;
+                yield return null;
+
+                Assert.That(restoration.IsCompleted, Is.True);
+                restoration.GetAwaiter().GetResult();
+                Assert.That(editAction.IsCanceled, Is.True);
+                Assert.That(node.SourceName, Is.EqualTo("Original name"));
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.True);
+                Assert.That(dialogOwner == null, Is.True);
+                Assert.That(undoStack.Contains(editAction), Is.False);
+                Assert.That(globalEntries, Is.Empty);
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+            }
+            finally
+            {
+                if (editAction != null && ReferenceEquals(history.CurrentAction, editAction))
+                {
+                    GlobalActionHistory.Execute(ActionStateTypes.Move);
+                }
+                if (dialogOwner != null)
+                {
+                    UnityEngine.Object.Destroy(dialogOwner);
+                }
+                SEEInput.KeyboardShortcutsEnabled = previousShortcuts;
+            }
+        }
+
+        /// <summary>
+        /// Starts the production context-menu restoration task for the supplied action.
+        /// </summary>
+        /// <param name="action">The action initiated through the context menu.</param>
+        /// <param name="previousAction">The tool to restore after normal completion or cancellation.</param>
+        /// <returns>The task representing the pending restoration.</returns>
+        private static Task BeginContextRestoration(IReversibleAction action, ActionStateType previousAction)
+        {
+            MethodInfo method = typeof(ContextMenu).GetMethod(
+                "ExecutePreviousActionAsync", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(method, Is.Not.Null);
+
+            UniTask restoration = (UniTask)method.Invoke(null, new object[] { action, previousAction });
+            return restoration.AsTask();
+        }
+
+        /// <summary>
         /// Creates an in-progress simulated Delete action and selects Move afterward.
         /// The action has a preliminary effect but remains incomplete for the undo/redo scenario.
         /// </summary>
@@ -577,6 +873,14 @@ namespace SEE.UI
             public void SimulateCompletion()
             {
                 CurrentState = IReversibleAction.Progress.Completed;
+            }
+
+            /// <summary>
+            /// Simulates a cancellation notification arriving from an open dialog.
+            /// </summary>
+            public void SimulateCancellation()
+            {
+                IsCanceled = true;
             }
 
             /// <summary>
