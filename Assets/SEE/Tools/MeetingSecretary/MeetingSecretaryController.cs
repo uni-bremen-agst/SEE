@@ -73,6 +73,11 @@ namespace SEE.Tools.MeetingSecretary
         private bool wasMuted = true;
 
         /// <summary>
+        /// The generation returned by the last call of <see cref="ReadSamples"/>.
+        /// </summary>
+        private int lastGeneration;
+
+        /// <summary>
         /// The value of <see cref="ITranscriptAudioSource.DroppedSamples"/> at the last warning.
         /// </summary>
         private long reportedDroppedSamples;
@@ -241,12 +246,6 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private void ProcessAudio()
         {
-            if (audioSource.SampleRate != segmenter.SampleRate)
-            {
-                // The microphone was changed.
-                segmenter = new UtteranceSegmenter(audioSource.SampleRate);
-            }
-
             if (audioSource.IsMuted)
             {
                 // The other players cannot hear the local player, so nothing must be
@@ -267,7 +266,7 @@ namespace SEE.Tools.MeetingSecretary
                 wasMuted = false;
             }
 
-            int count = audioSource.Read(readBuffer);
+            int count = ReadSamples();
             while (count > 0)
             {
                 IReadOnlyList<float[]> utterances = segmenter.Feed(readBuffer, count);
@@ -275,10 +274,35 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     transcriber.Enqueue(utterances[i], segmenter.SampleRate);
                 }
-                count = audioSource.Read(readBuffer);
+                count = ReadSamples();
             }
 
             WarnAboutLostAudio();
+        }
+
+        /// <summary>
+        /// Reads the next samples of the <see cref="audioSource"/> into <see cref="readBuffer"/>.
+        /// If the audio was interrupted since the last call (the microphone was changed
+        /// or its recording was restarted), the <see cref="segmenter"/> is reset first,
+        /// so that the new samples are not appended to an utterance begun before.
+        /// </summary>
+        /// <returns>The number of samples stored in <see cref="readBuffer"/>.</returns>
+        private int ReadSamples()
+        {
+            int count = audioSource.Read(readBuffer, out int sampleRate, out int generation);
+            if (generation != lastGeneration)
+            {
+                lastGeneration = generation;
+                if (sampleRate != segmenter.SampleRate)
+                {
+                    segmenter = new UtteranceSegmenter(sampleRate);
+                }
+                else
+                {
+                    segmenter.Reset();
+                }
+            }
+            return count;
         }
 
         /// <summary>
@@ -286,7 +310,7 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private void DiscardSamples()
         {
-            while (audioSource.Read(readBuffer) > 0)
+            while (ReadSamples() > 0)
             {
                 // Nothing to be done; the samples are just removed.
             }

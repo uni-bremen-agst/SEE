@@ -5,6 +5,11 @@ namespace SEE.Tools.MeetingSecretary
     /// <summary>
     /// A ring buffer of audio samples that is written by an audio thread and
     /// read by Unity's main thread. If it is full, the oldest samples are dropped.
+    ///
+    /// All stored samples have the same sample rate and belong to one uninterrupted
+    /// piece of audio. Whenever the audio is interrupted (the sample rate changes or
+    /// <see cref="Clear"/> is called), the stored samples are removed and the
+    /// generation is increased. The reader notices an interruption by a new generation.
     /// </summary>
     /// <remarks>The samples are kept in memory only. This class is thread safe.</remarks>
     public class TranscriptAudioBuffer
@@ -36,6 +41,16 @@ namespace SEE.Tools.MeetingSecretary
         private long droppedSamples;
 
         /// <summary>
+        /// The sample rate (in Hz) of the stored samples.
+        /// </summary>
+        private int sampleRate;
+
+        /// <summary>
+        /// How often the audio was interrupted so far.
+        /// </summary>
+        private int generation;
+
+        /// <summary>
         /// Protects all fields against concurrent access by the writing and the reading thread.
         /// </summary>
         private readonly object mutex = new();
@@ -44,14 +59,16 @@ namespace SEE.Tools.MeetingSecretary
         /// Constructor.
         /// </summary>
         /// <param name="capacity">The maximal number of samples that can be stored.</param>
+        /// <param name="sampleRate">The sample rate (in Hz) assumed until the first samples are written.</param>
         /// <exception cref="ArgumentOutOfRangeException">If <paramref name="capacity"/> is not positive.</exception>
-        public TranscriptAudioBuffer(int capacity)
+        public TranscriptAudioBuffer(int capacity, int sampleRate)
         {
             if (capacity <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(capacity), "The capacity must be positive.");
             }
             samples = new float[capacity];
+            this.sampleRate = sampleRate;
         }
 
         /// <summary>
@@ -74,6 +91,20 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// The sample rate (in Hz) of the stored samples.
+        /// </summary>
+        public int SampleRate
+        {
+            get
+            {
+                lock (mutex)
+                {
+                    return sampleRate;
+                }
+            }
+        }
+
+        /// <summary>
         /// The total number of samples that were dropped because the buffer was full.
         /// </summary>
         public long DroppedSamples
@@ -91,14 +122,29 @@ namespace SEE.Tools.MeetingSecretary
         /// Appends <paramref name="length"/> elements of <paramref name="source"/> starting
         /// at <paramref name="offset"/>. If there is not enough room, the oldest samples
         /// are dropped and counted in <see cref="DroppedSamples"/>.
+        ///
+        /// If <paramref name="sampleRate"/> differs from the rate of the stored samples,
+        /// the audio is interrupted: the stored samples are removed first.
         /// </summary>
         /// <param name="source">The array containing the samples to be appended.</param>
         /// <param name="offset">The index of the first sample in <paramref name="source"/>.</param>
         /// <param name="length">The number of samples to be appended.</param>
-        public void Write(float[] source, int offset, int length)
+        /// <param name="sampleRate">The sample rate (in Hz) of the samples to be appended.</param>
+        public void Write(float[] source, int offset, int length, int sampleRate)
         {
             lock (mutex)
             {
+                if (sampleRate != this.sampleRate)
+                {
+                    // Samples of different rates must not be mixed. This is done under
+                    // the same lock as the writing, so that the reader never gets
+                    // samples together with the rate of other samples.
+                    start = 0;
+                    count = 0;
+                    this.sampleRate = sampleRate;
+                    generation++;
+                }
+
                 if (length > samples.Length)
                 {
                     // Only the newest samples fit at all.
@@ -130,11 +176,17 @@ namespace SEE.Tools.MeetingSecretary
         /// as fit into it.
         /// </summary>
         /// <param name="destination">Where to store the samples.</param>
+        /// <param name="sampleRate">The sample rate (in Hz) of the returned samples.</param>
+        /// <param name="generation">How often the audio was interrupted so far. If this value
+        /// differs from the one of the previous call, the returned samples do not continue
+        /// the samples returned earlier.</param>
         /// <returns>The number of samples stored in <paramref name="destination"/>.</returns>
-        public int Read(float[] destination)
+        public int Read(float[] destination, out int sampleRate, out int generation)
         {
             lock (mutex)
             {
+                sampleRate = this.sampleRate;
+                generation = this.generation;
                 int length = Math.Min(count, destination.Length);
 
                 // The stored samples may be split by the end of the array.
@@ -149,7 +201,8 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
-        /// Removes all stored samples. They are not counted in <see cref="DroppedSamples"/>.
+        /// Removes all stored samples, because the audio was interrupted. They are
+        /// not counted in <see cref="DroppedSamples"/>.
         /// </summary>
         public void Clear()
         {
@@ -157,6 +210,7 @@ namespace SEE.Tools.MeetingSecretary
             {
                 start = 0;
                 count = 0;
+                generation++;
             }
         }
     }

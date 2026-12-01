@@ -20,15 +20,11 @@ namespace SEE.Tools.MeetingSecretary
         private const int expectedSampleRate = 48000;
 
         /// <summary>
-        /// The samples received from Dissonance and not yet read.
-        /// </summary>
-        private readonly TranscriptAudioBuffer buffer = new(expectedSampleRate * TranscriptAudioBuffer.DefaultSeconds);
-
-        /// <summary>
-        /// The sample rate of the samples in <see cref="buffer"/>. It is written by
+        /// The samples received from Dissonance and not yet read. It is written by
         /// Dissonance's audio thread and read by the main thread.
         /// </summary>
-        private volatile int sampleRate = expectedSampleRate;
+        private readonly TranscriptAudioBuffer buffer = new(expectedSampleRate * TranscriptAudioBuffer.DefaultSeconds,
+                                                            expectedSampleRate);
 
         /// <summary>
         /// The Dissonance voice chat; null if this source is not started.
@@ -42,7 +38,7 @@ namespace SEE.Tools.MeetingSecretary
         private VoiceChatInputController voiceChatInput;
 
         /// <inheritdoc/>
-        public int SampleRate => sampleRate;
+        public int SampleRate => buffer.SampleRate;
 
         /// <inheritdoc/>
         public long DroppedSamples => buffer.DroppedSamples;
@@ -112,9 +108,9 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <inheritdoc/>
-        public int Read(float[] destination)
+        public int Read(float[] destination, out int sampleRate, out int generation)
         {
-            return buffer.Read(destination);
+            return buffer.Read(destination, out sampleRate, out generation);
         }
 
         /// <summary>
@@ -126,13 +122,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="format">The format of <paramref name="data"/>.</param>
         void IMicrophoneSubscriber.ReceiveMicrophoneData(ArraySegment<float> data, WaveFormat format)
         {
-            if (format.SampleRate != sampleRate)
-            {
-                // Samples of different rates must not be mixed in the buffer.
-                buffer.Clear();
-                sampleRate = format.SampleRate;
-            }
-            buffer.Write(data.Array, data.Offset, data.Count);
+            buffer.Write(data.Array, data.Offset, data.Count, format.SampleRate);
         }
 
         /// <summary>

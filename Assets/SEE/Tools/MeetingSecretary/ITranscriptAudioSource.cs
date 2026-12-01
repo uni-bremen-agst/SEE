@@ -20,8 +20,10 @@ namespace SEE.Tools.MeetingSecretary
         void Stop();
 
         /// <summary>
-        /// The sample rate (in Hz) of the samples returned by <see cref="Read(float[])"/>.
-        /// It may change while the source is running, e.g., if the microphone is changed.
+        /// The sample rate (in Hz) of the samples currently collected. It may change
+        /// while the source is running, e.g., if the microphone is changed. For the
+        /// samples returned by <see cref="Read(float[], out int, out int)"/>, the
+        /// rate returned by that method is the valid one.
         /// </summary>
         int SampleRate { get; }
 
@@ -41,7 +43,12 @@ namespace SEE.Tools.MeetingSecretary
         /// oldest first. If there are more samples than fit, the rest is returned by the next call.
         /// </summary>
         /// <param name="destination">Where to store the samples.</param>
+        /// <param name="sampleRate">The sample rate (in Hz) of the returned samples.</param>
+        /// <param name="generation">A number that changes whenever the audio is interrupted,
+        /// e.g., if the microphone is changed or its recording is restarted. If this value
+        /// differs from the one of the previous call, the returned samples do not continue
+        /// the samples returned earlier.</param>
         /// <returns>The number of samples stored in <paramref name="destination"/>.</returns>
-        int Read(float[] destination);
+        int Read(float[] destination, out int sampleRate, out int generation);
     }
 }
