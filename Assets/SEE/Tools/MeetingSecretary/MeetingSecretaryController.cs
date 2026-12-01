@@ -66,6 +66,13 @@ namespace SEE.Tools.MeetingSecretary
         private bool isTurningOn;
 
         /// <summary>
+        /// True if the local player was muted when the audio was processed the last
+        /// time. True at the start, so that the first audio is handled like the
+        /// audio after an unmuting.
+        /// </summary>
+        private bool wasMuted = true;
+
+        /// <summary>
         /// The value of <see cref="ITranscriptAudioSource.DroppedSamples"/> at the last warning.
         /// </summary>
         private long reportedDroppedSamples;
@@ -132,6 +139,8 @@ namespace SEE.Tools.MeetingSecretary
         private async UniTaskVoid TurnOnAsync()
         {
             isTurningOn = true;
+            // The first audio is handled like the audio after an unmuting.
+            wasMuted = true;
             try
             {
                 ITranscriptAudioSource source = CreateAudioSource();
@@ -242,9 +251,20 @@ namespace SEE.Tools.MeetingSecretary
             {
                 // The other players cannot hear the local player, so nothing must be
                 // transcribed either, including an utterance that was just begun.
+                wasMuted = true;
                 DiscardSamples();
                 segmenter.Reset();
                 return;
+            }
+
+            if (wasMuted)
+            {
+                // The microphone keeps recording while the player is muted. If a frame
+                // took long, audio spoken while muted is still waiting to be read. It
+                // must be removed before anything spoken after the unmuting is accepted.
+                DiscardSamples();
+                segmenter.Reset();
+                wasMuted = false;
             }
 
             int count = audioSource.Read(readBuffer);
