@@ -31,6 +31,11 @@ namespace SEE.Controls.ReversibleActions
         private ResizeGizmo gizmo;
 
         /// <summary>
+        /// Whether the current drag changed the node without being finalized by a resize-step event.
+        /// </summary>
+        private bool pendingResizeStep;
+
+        /// <summary>
         /// Whether the action is finished and can be completed.
         /// </summary>
         private bool finished = false;
@@ -96,6 +101,7 @@ namespace SEE.Controls.ReversibleActions
 
         /// <summary>
         /// Stops this <see cref="ResizeNodeAction"/> without completing it.
+        /// Finalizes any unfinished drag before removing the gizmo and its event handlers.
         /// </summary>
         public override void Stop()
         {
@@ -107,15 +113,25 @@ namespace SEE.Controls.ReversibleActions
 
             if (gizmo != null)
             {
+                // Destruction is deferred in PlayMode; prevent another frame of resizing immediately.
+                gizmo.enabled = false;
+                gizmo.OnSizeChanging -= OnResizeChanging;
                 gizmo.OnSizeChanged -= OnResizeStep;
+
+                if (pendingResizeStep && memento.GameObject != null)
+                {
+                    OnResizeStep(memento.GameObject.transform.localScale, memento.GameObject.transform.position);
+                }
+
                 Destroyer.Destroy(gizmo);
+                gizmo = null;
             }
 
+            pendingResizeStep = false;
             if (CurrentState == IReversibleAction.Progress.NoEffect)
             {
                 memento = new Memento();
             }
-
         }
 
         /// <summary>
@@ -178,7 +194,9 @@ namespace SEE.Controls.ReversibleActions
 
         /// <summary>
         /// Event handler that is called every time the node selection in <see cref="InteractableObject"/> changes.
+        /// Repeated selection of the same node preserves the original memento and does not duplicate event handlers.
         /// </summary>
+        /// <param name="interactableObject">The object whose selection state changed.</param>
         private void OnSelectionChanged(InteractableObject interactableObject)
         {
             // Interactable object is deselected when a handle is clicked, so we cannot stop here…
@@ -196,8 +214,7 @@ namespace SEE.Controls.ReversibleActions
                 {
                     finished = true;
                 }
-                else if (WasExecutedViaContextMenu
-                    && CurrentState == IReversibleAction.Progress.NoEffect)
+                else if (WasExecutedViaContextMenu && CurrentState == IReversibleAction.Progress.NoEffect)
                 {
                     IsCanceled = true;
                 }
@@ -218,37 +235,71 @@ namespace SEE.Controls.ReversibleActions
             }
 
             // Start resizing
-            memento = new Memento(selectedGameObject);
-            gizmo = memento.GameObject.AddOrGetComponent<ResizeGizmo>();
+            if (gizmo != null && memento.GameObject == selectedGameObject)
+            {
+                return;
+            }
+
+            if (memento.GameObject != selectedGameObject)
+            {
+                memento = new Memento(selectedGameObject);
+            }
+
+            gizmo = selectedGameObject.AddOrGetComponent<ResizeGizmo>();
             gizmo.HeightResizeEnabled = attrs.AllowManualHeightResize;
+            gizmo.OnSizeChanging += OnResizeChanging;
             gizmo.OnSizeChanged += OnResizeStep;
         }
 
         /// <summary>
-        /// Handles a resize step reported by <see cref="ResizeGizmo"/> when the mouse button is released.
-        /// A release without a scale or position change does not affect the history or the network.
-        /// An actual change invalidates Redo but does not complete the resize action.
+        /// Records an actual transform change while a resize handle is dragged, before the step is finalized.
+        /// This makes Undo aware of the effect and invalidates previously available Redo entries immediately.
+        /// The memento and network are updated only when the step is finalized.
+        /// </summary>
+        /// <param name="newLocalScale">The node's current local scale during the drag.</param>
+        /// <param name="newPosition">The node's current world-space position during the drag.</param>
+        private void OnResizeChanging(Vector3 newLocalScale, Vector3 newPosition)
+        {
+            if (memento.GameObject == null ||
+                (memento.NewLocalScale == newLocalScale && memento.NewPosition == newPosition))
+            {
+                return;
+            }
+
+            pendingResizeStep = true;
+            CurrentState = IReversibleAction.Progress.InProgress;
+            GlobalActionHistory.InvalidateRedoHistory(this);
+        }
+
+        /// <summary>
+        /// Finalizes a resize step on mouse release or when a drag is interrupted.
+        /// Updates the memento and network only if the final transform differs from the last committed state.
+        /// A resize that returns to its original transform has no remaining undoable effect.
         /// </summary>
         /// <param name="newLocalScale">The node's local scale after the resize step.</param>
         /// <param name="newPosition">The node's world-space position after the resize step.</param>
         private void OnResizeStep(Vector3 newLocalScale, Vector3 newPosition)
         {
-            if (memento.NewLocalScale == newLocalScale
-                && memento.NewPosition == newPosition)
+            pendingResizeStep = false;
+            if (memento.NewLocalScale != newLocalScale || memento.NewPosition != newPosition)
             {
-                return;
+                CurrentState = IReversibleAction.Progress.InProgress;
+                GlobalActionHistory.InvalidateRedoHistory(this);
+
+                memento.NewLocalScale = newLocalScale;
+                memento.NewPosition = newPosition;
+
+                // Apply the final state once and propagate it to other players.
+                memento.GameObject.NodeOperator().ResizeTo(
+                    newLocalScale, newPosition, 0, reparentChildren: false, updateLayers: false);
+                new ResizeNodeNetAction(memento.GameObject.name, newLocalScale, newPosition).Execute();
             }
 
-            CurrentState = IReversibleAction.Progress.InProgress;
-            GlobalActionHistory.InvalidateRedoHistory(this);
-
-            memento.NewLocalScale = newLocalScale;
-            memento.NewPosition = newPosition;
-
-            // Apply the new size and propagate the modification to other players.
-            memento.GameObject.NodeOperator().ResizeTo(newLocalScale, newPosition, 0, reparentChildren: false, updateLayers: false);
-
-            new ResizeNodeNetAction(memento.GameObject.name, newLocalScale, newPosition).Execute();
+            if (memento.NewLocalScale == memento.OriginalLocalScale &&
+                memento.NewPosition == memento.OriginalPosition)
+            {
+                CurrentState = IReversibleAction.Progress.NoEffect;
+            }
         }
 
         /// <summary>
@@ -375,6 +426,12 @@ namespace SEE.Controls.ReversibleActions
             /// </summary>
             public event Action<Vector3, Vector3> OnSizeChanged;
 
+            /// <summary>
+            /// Raised after a local drag changes the node's scale or world-space position.
+            /// The change may still be in progress and is not yet synchronized over the network.
+            /// </summary>
+            public event Action<Vector3, Vector3> OnSizeChanging;
+
             #endregion Change Event
 
             /// <summary>
@@ -419,6 +476,7 @@ namespace SEE.Controls.ReversibleActions
             /// Calls <see cref="StartResizing"/> when a new step is detected.
             /// </para><para>
             /// During the resize step progress, each frame <see cref="UpdateSize"/> is called.
+            /// Actual changes to the node's transform are reported through <see cref="OnSizeChanging"/>.
             /// </para>
             /// </summary>
             private void Update()
@@ -443,7 +501,13 @@ namespace SEE.Controls.ReversibleActions
 
                 if (currentResizeStep.IsSet)
                 {
+                    Vector3 previousLocalScale = transform.localScale;
+                    Vector3 previousPosition = transform.position;
                     UpdateSize();
+                    if (transform.localScale != previousLocalScale || transform.position != previousPosition)
+                    {
+                        OnSizeChanging?.Invoke(transform.localScale, transform.position);
+                    }
                 }
                 UpdateUpDownHandlePosition();
             }
