@@ -1,25 +1,26 @@
-using System;
-using System.Linq;
 using Cysharp.Threading.Tasks;
-using SEE.Game.City;
-using SEE.UI.Notification;
-using SEE.Extensions;
-using SEE.IDE;
-using SEE.Utils;
-using TMPro;
-using UnityEngine;
-using InputKey = UnityEngine.InputSystem.Key;
-using UnityEngine.EventSystems;
-using UnityEngine.UI;
-using System.Collections.Generic;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using SEE.UI.DebugAdapterProtocol;
-using SEE.Utils.Markdown;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using TMPro;
+using UnityEngine;
 using UnityEngine.Assertions;
-using SEE.Controls.Players;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using InputKey = UnityEngine.InputSystem.Key;
+
 using SEE.Controls.KeyActions;
+using SEE.Controls.Players;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.IDE;
 using SEE.Net.Actions.GraphElement;
+using SEE.UI.DebugAdapterProtocol;
+using SEE.UI.Notification;
+using SEE.Utils;
+using SEE.Utils.Markdown;
 
 namespace SEE.UI.Window.CodeWindow
 {

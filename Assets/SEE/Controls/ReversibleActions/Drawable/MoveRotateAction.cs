@@ -1,4 +1,9 @@
 using Michsky.UI.ModernUIPack;
+using MoveNetAction = SEE.Net.Actions.Drawable.MoveNetAction;
+using System.Collections.Generic;
+using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
+
 using SEE.Controls.KeyActions;
 using SEE.Game;
 using SEE.Game.Drawable;
@@ -10,10 +15,6 @@ using SEE.UI.Drawable;
 using SEE.UI.Menu.Drawable;
 using SEE.UI.Notification;
 using SEE.Utils;
-using System.Collections.Generic;
-using UnityEngine;
-using InputKey = UnityEngine.InputSystem.Key;
-using MoveNetAction = SEE.Net.Actions.Drawable.MoveNetAction;
 
 namespace SEE.Controls.ReversibleActions.Drawable
 {

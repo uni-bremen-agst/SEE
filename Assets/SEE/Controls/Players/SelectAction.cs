@@ -1,12 +1,13 @@
 using System.Linq;
-using SEE.IDE;
-using SEE.Utils;
 using UnityEngine;
 using InputKey = UnityEngine.InputSystem.Key;
+
 using SEE.Audio;
-using SEE.XR;
-using SEE.UserSettings;
 using SEE.Controls.KeyActions;
+using SEE.IDE;
+using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
 
 namespace SEE.Controls.Players
 {

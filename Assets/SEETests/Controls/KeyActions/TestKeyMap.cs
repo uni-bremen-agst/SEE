@@ -1,10 +1,11 @@
-﻿using NUnit.Framework;
-using SEE.Utils;
+﻿using Newtonsoft.Json;
+using NUnit.Framework;
 using System;
 using System.IO;
 using UnityEngine;
-using Newtonsoft.Json;
 using UnityEngine.TestTools;
+
+using SEE.Utils;
 
 namespace SEE.Controls.KeyActions
 {
@@ -126,7 +127,7 @@ namespace SEE.Controls.KeyActions
         [TestCase("Mouse0")]
         public void TestInvalidLegacyConversion(string legacy)
         {
-            LogAssert.Expect(LogType.Warning, $"Ignoring invalid legacy key '{legacy}' for action 'Help'.");
+            LogAssert.Expect(LogType.Warning, $"Ignoring invalid legacy key '{legacy}' for action 'Help'.\n");
             AssertHelpUnchanged(LoadEntries(new { ActionName = "Help", KeyCode = legacy }));
         }
 
@@ -148,7 +149,7 @@ namespace SEE.Controls.KeyActions
         [TestCase("<Gamepad>/buttonSouth")]
         public void TestInvalidBindingPath(string path)
         {
-            LogAssert.Expect(LogType.Warning, $"Ignoring invalid control path '{path}' for action 'Help'.");
+            LogAssert.Expect(LogType.Warning, $"Ignoring invalid control path '{path}' for action 'Help'.\n");
             AssertHelpUnchanged(LoadEntries(new { ActionName = "Help", BindingPath = path, KeyCode = "H" }));
         }
 
@@ -158,9 +159,9 @@ namespace SEE.Controls.KeyActions
         {
             for (int i = 0; i < 3; i++)
             {
-                LogAssert.Expect(LogType.Warning, "Ignoring an incomplete entry in the legacy key bindings.");
+                LogAssert.Expect(LogType.Warning, "Ignoring an incomplete entry in the legacy key bindings.\n");
             }
-            LogAssert.Expect(LogType.Warning, "Ignoring legacy key binding for unknown action 'Unknown'.");
+            LogAssert.Expect(LogType.Warning, "Ignoring legacy key binding for unknown action 'Unknown'.\n");
             KeyMap map = LoadEntries(null, new { KeyCode = "H" }, new { ActionName = " " },
                                      new { ActionName = "Unknown", KeyCode = "H" },
                                      new { ActionName = "Help", KeyCode = "H" });
@@ -239,7 +240,7 @@ namespace SEE.Controls.KeyActions
 
         private static KeyActionDescriptor NewDescriptor(string keyActionName, string bindingPath)
         {
-            return new KeyActionDescriptor(keyActionName, "Provides help", KeyActionCategory.General)
+            return new(keyActionName, "Provides help", KeyActionCategory.General)
             {
                 BindingPath = bindingPath
             };

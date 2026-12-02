@@ -1,12 +1,13 @@
-﻿using System;
-using System.Linq;
-using DG.Tweening;
+﻿using DG.Tweening;
 using Michsky.UI.ModernUIPack;
-using SEE.Extensions;
-using SEE.Controls.KeyActions;
-using SEE.Utils;
+using System;
+using System.Linq;
 using TMPro;
 using UnityEngine;
+
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Utils;
 
 namespace SEE.UI
 {

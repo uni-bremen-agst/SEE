@@ -1,21 +1,22 @@
 using HighlightPlus;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Events;
+using InputKey = UnityEngine.InputSystem.Key;
+
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
 using SEE.Game;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.ActionHelpers;
 using SEE.Game.Drawable.Configurations;
-using SEE.UI.Notification;
-using SEE.Extensions;
 using SEE.Game.Drawable.ValueHolders;
 using SEE.UI;
 using SEE.UI.Drawable;
 using SEE.UI.Menu.Drawable;
+using SEE.UI.Notification;
 using SEE.Utils;
 using SEE.Utils.Paths;
-using System.Collections.Generic;
-using UnityEngine;
-using InputKey = UnityEngine.InputSystem.Key;
-using UnityEngine.Events;
-using SEE.Controls.KeyActions;
 
 namespace SEE.Controls.ReversibleActions.Drawable
 {

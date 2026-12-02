@@ -1,13 +1,14 @@
-using SEE.Controls.ReversibleActions;
-using SEE.Controls.Players;
-using SEE.Tools.OpenTelemetry;
-using SEE.UserSettings;
-using SEE.Utils;
-using SEE.XR;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using InputKey = UnityEngine.InputSystem.Key;
+
+using SEE.Controls.Players;
+using SEE.Controls.ReversibleActions;
+using SEE.Tools.OpenTelemetry;
+using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
 
 namespace SEE.Controls.KeyActions
 {

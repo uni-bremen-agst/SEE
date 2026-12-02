@@ -1,9 +1,10 @@
 using System.Collections.Generic;
+using UnityEngine;
+
+using SEE.Controls.KeyActions;
 using SEE.Game.HolisticMetrics;
 using SEE.Net.Actions.HolisticMetrics;
 using SEE.Utils;
-using UnityEngine;
-using SEE.Controls.KeyActions;
 
 namespace SEE.Controls.ReversibleActions.HolisticMetrics
 {

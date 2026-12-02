@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Newtonsoft.Json;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -15,9 +16,11 @@ namespace SEE.Controls.KeyActions
         // Ctrl-Z/Ctrl-Y are reserved for Undo/Redo; digits 0-9 are reserved for the player menu.
 
         /// <summary>
-        /// Defines the path of the file where the <see cref="keybindings"/> are stored.
+        /// Path to the legacy key bindings file imported for existing installations.
         /// </summary>
         private static readonly string keyBindingsPath = Application.dataPath + "/StreamingAssets/KeyBindings.json";
+
+        /// <summary>Path to the persisted Input System binding overrides.</summary>
         private static readonly string inputBindingOverridesPath = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
 
         /// <summary>
@@ -32,7 +35,11 @@ namespace SEE.Controls.KeyActions
         /// after persisted overrides or legacy preferences have been applied.
         /// </summary>
         private static InputActionAsset inputActionAsset;
+
+        /// <summary>The action map containing SEE's desktop keyboard actions.</summary>
         private static InputActionMap inputActionMap;
+
+        /// <summary>Whether bindings have been loaded and the action map enabled.</summary>
         private static bool bindingsLoaded;
 
         /// <summary>
@@ -40,11 +47,17 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         private static InputActionRebindingExtensions.RebindingOperation activeRebinding;
 
+        /// <summary>Versioned envelope used to persist Input System binding overrides.</summary>
         [Serializable]
         private class BindingOverrideData
         {
-            public int version;
-            public string overrides;
+            /// <summary>Schema version, serialized under the existing lowercase JSON field name.</summary>
+            [JsonProperty("version")]
+            private int Version { get; set; }
+
+            /// <summary>Override payload, serialized under the existing lowercase JSON field name.</summary>
+            [JsonProperty("overrides")]
+            private string Overrides { get; set; }
         }
 
         /// <summary>
@@ -81,6 +94,8 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given key was pressed this frame using the Input System.
         /// </summary>
+        /// <param name="key">Key whose press state is checked.</param>
+        /// <returns>True if the corresponding direct action was pressed this frame.</returns>
         internal static bool IsKeyDown(Key key)
         {
             return TryGetDirectKeyAction(key, out InputAction action) && action.WasPressedThisFrame();
@@ -89,6 +104,8 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given key is held using the Input System.
         /// </summary>
+        /// <param name="key">Key whose held state is checked.</param>
+        /// <returns>True while the corresponding direct action is pressed.</returns>
         internal static bool IsKeyPressed(Key key)
         {
             return TryGetDirectKeyAction(key, out InputAction action) && action.IsPressed();
@@ -97,11 +114,16 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given key was released this frame using the Input System.
         /// </summary>
+        /// <param name="key">Key whose release state is checked.</param>
+        /// <returns>True if the corresponding direct action was released this frame.</returns>
         internal static bool IsKeyUp(Key key)
         {
             return TryGetDirectKeyAction(key, out InputAction action) && action.WasReleasedThisFrame();
         }
 
+        /// <summary>Checks whether the player-menu action for a digit was pressed this frame.</summary>
+        /// <param name="digit">Digit from 0 through 9.</param>
+        /// <returns>True if the digit action was pressed; otherwise false.</returns>
         internal static bool IsPlayerMenuDigitDown(int digit)
         {
             if (digit < 0 || digit > 9)
@@ -116,6 +138,8 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given mouse button was pressed this frame.
         /// </summary>
+        /// <param name="button">Unity mouse button index: 0 left, 1 right, 2 middle.</param>
+        /// <returns>True if that button was pressed this frame.</returns>
         internal static bool IsMouseButtonDown(int button)
         {
             return TryGetMouseButton(button, out ButtonControl control) && control.wasPressedThisFrame;
@@ -124,6 +148,8 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given mouse button is held.
         /// </summary>
+        /// <param name="button">Unity mouse button index: 0 left, 1 right, 2 middle.</param>
+        /// <returns>True while that button is pressed.</returns>
         internal static bool IsMouseButtonPressed(int button)
         {
             return TryGetMouseButton(button, out ButtonControl control) && control.isPressed;
@@ -132,6 +158,8 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Checks whether the given mouse button was released this frame.
         /// </summary>
+        /// <param name="button">Unity mouse button index: 0 left, 1 right, 2 middle.</param>
+        /// <returns>True if that button was released this frame.</returns>
         internal static bool IsMouseButtonUp(int button)
         {
             return TryGetMouseButton(button, out ButtonControl control) && control.wasReleasedThisFrame;
@@ -142,6 +170,10 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         internal static float MouseScrollDeltaY => Mouse.current?.scroll.ReadValue().y ?? 0f;
 
+        /// <summary>Finds the Input System control for a Unity mouse button index.</summary>
+        /// <param name="button">Unity mouse button index.</param>
+        /// <param name="control">The matching button control, or null if unavailable.</param>
+        /// <returns>True if the mouse and requested button control are available.</returns>
         private static bool TryGetMouseButton(int button, out ButtonControl control)
         {
             Mouse mouse = Mouse.current;
@@ -155,6 +187,10 @@ namespace SEE.Controls.KeyActions
             return control != null;
         }
 
+        /// <summary>Finds a direct Input System action for a supported modifier or Escape key.</summary>
+        /// <param name="key">Key to look up.</param>
+        /// <param name="action">Matching action, or null if the key has no direct action.</param>
+        /// <returns>True if a matching action exists.</returns>
         private static bool TryGetDirectKeyAction(Key key, out InputAction action)
         {
             action = null;
@@ -168,6 +204,9 @@ namespace SEE.Controls.KeyActions
             return action != null;
         }
 
+        /// <summary>Maps a direct keyboard key to its fixed action name.</summary>
+        /// <param name="key">Key to map.</param>
+        /// <returns>Action name, or null when the key is not mapped directly.</returns>
         private static string DirectActionNameFor(Key key)
         {
             return key.ToString() switch
@@ -184,6 +223,9 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// Gets an enabled Input System action corresponding to the currently persisted key binding.
         /// </summary>
+        /// <param name="keyAction">SEE action to look up.</param>
+        /// <param name="action">Matching action, or null if it is absent from the action map.</param>
+        /// <returns>True if the action exists in the loaded map.</returns>
         private static bool TryGetInputAction(KeyAction keyAction, out InputAction action)
         {
             LoadKeyBindings();
@@ -191,6 +233,9 @@ namespace SEE.Controls.KeyActions
             return action != null;
         }
 
+        /// <summary>Loads the action asset and returns SEE's action map.</summary>
+        /// <returns>The action map named <c>SEE</c>.</returns>
+        /// <exception cref="InvalidOperationException">The action asset is missing or does not contain the map.</exception>
         private static InputActionMap GetInputActionMap()
         {
             if (inputActionMap == null)
@@ -200,11 +245,17 @@ namespace SEE.Controls.KeyActions
                 {
                     throw new InvalidOperationException("Could not load the SEE Keyboard Actions Input Action Asset.");
                 }
-                inputActionMap = inputActionAsset.FindActionMap("SEE", throwIfNotFound: true);
+                inputActionMap = inputActionAsset.FindActionMap("SEE", throwIfNotFound: false);
+                if (inputActionMap == null)
+                {
+                    throw new InvalidOperationException("The SEE Keyboard Actions Input Action Asset has no SEE map.");
+                }
             }
             return inputActionMap;
         }
 
+        /// <summary>Applies registered descriptor paths as overrides to the action map.</summary>
+        /// <remarks>Actions without a valid descriptor path are left unchanged.</remarks>
         private static void ApplyRegisteredBindingPaths()
         {
             InputActionMap actionMap = GetInputActionMap();
@@ -222,16 +273,23 @@ namespace SEE.Controls.KeyActions
             }
         }
 
+        /// <summary>Writes current binding overrides to the versioned persistent settings file.</summary>
+        /// <exception cref="System.IO.IOException">The settings file cannot be written.</exception>
+        /// <exception cref="UnauthorizedAccessException">The process does not have permission to write the settings file.</exception>
         private static void SaveBindingOverrides()
         {
             BindingOverrideData data = new()
             {
-                version = 1,
-                overrides = inputActionAsset.SaveBindingOverridesAsJson()
+                Version = 1,
+                Overrides = inputActionAsset.SaveBindingOverridesAsJson()
             };
-            System.IO.File.WriteAllText(inputBindingOverridesPath, JsonUtility.ToJson(data, prettyPrint: true));
+            System.IO.File.WriteAllText(inputBindingOverridesPath,
+                JsonConvert.SerializeObject(data, Formatting.Indented));
         }
 
+        /// <summary>Initializes registered descriptors from the Input Action asset's defaults.</summary>
+        /// <param name="actionMap">Map containing one default binding for each registered action.</param>
+        /// <exception cref="InvalidOperationException">A registered action is missing or does not have exactly one binding.</exception>
         private static void InitializeDescriptorsFromAssetDefaults(InputActionMap actionMap)
         {
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
@@ -246,6 +304,9 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>Converts a stored legacy key name to a keyboard path when it is recognized.</summary>
+        /// <param name="keyCodeName">Legacy Unity <see cref="KeyCode"/> name.</param>
+        /// <param name="bindingPath">Converted path, or null if the name is not supported.</param>
+        /// <returns>True if the legacy name was converted to a keyboard path.</returns>
         internal static bool TryKeyboardPathFor(string keyCodeName, out string bindingPath)
         {
             bindingPath = null;
@@ -261,6 +322,8 @@ namespace SEE.Controls.KeyActions
         /// Converts the legacy Unity KeyCode name to an Input System keyboard control path.
         /// The mapping preserves the physical-key semantics of the existing bindings.
         /// </summary>
+        /// <param name="keyCode">Legacy key code to convert.</param>
+        /// <returns>Keyboard control path, or null for unsupported keys.</returns>
         internal static string KeyboardPathFor(KeyCode keyCode)
         {
             if (keyCode == KeyCode.None || keyCode.ToString().StartsWith("Mouse", StringComparison.Ordinal))
@@ -316,6 +379,11 @@ namespace SEE.Controls.KeyActions
         /// Starts Input System's interactive rebinding workflow for a registered action.
         /// Only keyboard controls are accepted by the current settings interface.
         /// </summary>
+        /// <param name="descriptor">Registered binding selected by the user.</param>
+        /// <param name="completed">Callback receiving the candidate path after capture.</param>
+        /// <param name="cancelled">Callback invoked when capture is cancelled or cannot start.</param>
+        /// <remarks>The selected action is temporarily disabled while Unity captures a control.</remarks>
+        /// <exception cref="InvalidOperationException">The action cannot be rebound in its current state.</exception>
         internal static void StartInteractiveRebind(KeyActionDescriptor descriptor,
                                                     Action<string> completed,
                                                     Action cancelled)
@@ -384,6 +452,7 @@ namespace SEE.Controls.KeyActions
             }
         }
 
+        /// <summary>Cancels the active interactive rebind, if any.</summary>
         internal static void CancelInteractiveRebind()
         {
             if (activeRebinding != null)
@@ -395,7 +464,9 @@ namespace SEE.Controls.KeyActions
             }
         }
 
-        /// <summary>Returns a localized label for an Input System control path.</summary>
+        /// <summary>Returns a human-readable label for an Input System control path.</summary>
+        /// <param name="bindingPath">Control path to display.</param>
+        /// <returns>Readable control name, or <c>Unbound</c> for an empty path.</returns>
         internal static string BindingDisplayName(string bindingPath)
         {
             return string.IsNullOrEmpty(bindingPath)
@@ -404,6 +475,10 @@ namespace SEE.Controls.KeyActions
                     InputControlPath.HumanReadableStringOptions.OmitDevice);
         }
 
+        /// <summary>Gets the display label for a registered action's current binding.</summary>
+        /// <param name="keyAction">SEE action whose label is requested.</param>
+        /// <param name="displayName">Current readable label when the action is registered.</param>
+        /// <returns>True if the action is registered and has a non-empty binding.</returns>
         internal static bool TryGetBindingDisplayName(KeyAction keyAction, out string displayName)
         {
             LoadKeyBindings();
@@ -416,6 +491,10 @@ namespace SEE.Controls.KeyActions
             return false;
         }
 
+        /// <summary>Finds the registered action associated with a descriptor instance.</summary>
+        /// <param name="descriptor">Descriptor to find.</param>
+        /// <param name="keyAction">Associated action, or the default enum value if not found.</param>
+        /// <returns>True if the descriptor belongs to a registered action.</returns>
         private static bool TryGetKeyActionForDescriptor(KeyActionDescriptor descriptor, out KeyAction keyAction)
         {
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
@@ -447,7 +526,7 @@ namespace SEE.Controls.KeyActions
             {
                 // Because this method is called by the static initializer, it represents an internal
                 // problem. The user is not responsible for it. We do not show a notification.
-                Debug.LogError(ex.Message);
+                Debug.LogError(ex.Message + "\n");
             }
         }
 
@@ -602,6 +681,13 @@ namespace SEE.Controls.KeyActions
                      KeyActionCategory.General, "Toggles facial tracking with EchoFace on and off.");
         }
 
+        /// <summary>Applies and persists a new control path for a registered action.</summary>
+        /// <param name="descriptor">Registered action descriptor to update.</param>
+        /// <param name="path">New Input System control path.</param>
+        /// <exception cref="InvalidOperationException">The descriptor has no matching Input System action.</exception>
+        /// <exception cref="KeyMap.KeyBindingsExistsException">Another action already uses the path.</exception>
+        /// <exception cref="System.IO.IOException">The updated overrides cannot be saved.</exception>
+        /// <exception cref="UnauthorizedAccessException">The process cannot write the settings file.</exception>
         internal static void SetBindingForPath(KeyActionDescriptor descriptor, string path)
         {
             LoadKeyBindings();
@@ -628,9 +714,9 @@ namespace SEE.Controls.KeyActions
             return keyBindings.AllBindings();
         }
 
-        /// <summary>
-        /// Loads the key bindings.
-        /// </summary>
+        /// <summary>Loads saved overrides or imports legacy preferences, then enables SEE's action map.</summary>
+        /// <remarks>Initialization runs once. Invalid saved overrides fall back to asset defaults and legacy preferences.</remarks>
+        /// <exception cref="InvalidOperationException">The action asset is missing or its registered actions do not match the descriptors.</exception>
         internal static void LoadKeyBindings()
         {
             if (bindingsLoaded)
@@ -645,16 +731,16 @@ namespace SEE.Controls.KeyActions
                 try
                 {
                     string storedOverrides = System.IO.File.ReadAllText(inputBindingOverridesPath);
-                    BindingOverrideData storedData = JsonUtility.FromJson<BindingOverrideData>(storedOverrides);
-                    if (storedData != null && storedData.version > 1)
+                    BindingOverrideData storedData = JsonConvert.DeserializeObject<BindingOverrideData>(storedOverrides);
+                    if (storedData != null && storedData.Version > 1)
                     {
-                        throw new InvalidOperationException($"Unsupported input binding settings version {storedData.version}.");
+                        throw new InvalidOperationException($"Unsupported input binding settings version {storedData.Version}.");
                     }
                     // Accept an unwrapped Unity override string as well, for compatibility with
                     // development builds created before the versioned settings envelope.
-                    string overrideJson = storedData != null && storedData.version == 1
-                        ? storedData.overrides : storedOverrides;
-                    if (storedData != null && storedData.version == 1 && storedData.overrides == null)
+                    string overrideJson = storedData != null && storedData.Version == 1
+                        ? storedData.Overrides : storedOverrides;
+                    if (storedData != null && storedData.Version == 1 && storedData.Overrides == null)
                     {
                         throw new InvalidOperationException("The saved input binding overrides have no payload.");
                     }
@@ -667,7 +753,7 @@ namespace SEE.Controls.KeyActions
                 }
                 catch (Exception exception)
                 {
-                    Debug.LogError($"Could not load saved Input System bindings. SEE will try the legacy settings: {exception.Message}");
+                    Debug.LogError($"Could not load saved Input System bindings. SEE will try the legacy settings: {exception.Message}\n");
                     inputActionAsset.RemoveAllBindingOverrides();
                     InitializeDescriptorsFromAssetDefaults(actionMap);
                     TryImportLegacyBindings();
@@ -684,6 +770,8 @@ namespace SEE.Controls.KeyActions
             bindingsLoaded = true;
         }
 
+        /// <summary>Copies effective paths from the loaded Input System actions into descriptors.</summary>
+        /// <param name="actionMap">Map containing the actions with their effective bindings.</param>
         private static void CopyEffectivePathsToDescriptors(InputActionMap actionMap)
         {
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
@@ -696,11 +784,14 @@ namespace SEE.Controls.KeyActions
             }
         }
 
+        /// <summary>Checks whether registered descriptors contain duplicate paths.</summary>
+        /// <returns>True if at least two registered actions use the same path.</returns>
         private static bool HasDuplicateRegisteredPaths()
         {
             return KeyMap.ContainsDuplicates(keyBindings.Select(binding => binding.Value.BindingPath?.ToLowerInvariant()));
         }
 
+        /// <summary>Attempts to import legacy key preferences, preserving asset defaults on failure.</summary>
         private static void TryImportLegacyBindings()
         {
             try
@@ -710,7 +801,7 @@ namespace SEE.Controls.KeyActions
             }
             catch (Exception exception)
             {
-                Debug.LogError($"Could not import legacy key bindings. SEE will use the asset defaults: {exception.Message}");
+                Debug.LogError($"Could not import legacy key bindings. SEE will use the asset defaults: {exception.Message}\n");
             }
         }
 

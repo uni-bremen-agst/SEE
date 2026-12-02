@@ -5,8 +5,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using UnityEngine.InputSystem;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace SEE.Controls.KeyActions
 {
@@ -38,7 +38,7 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         /// <param name="keyAction">The <see cref="KeyAction"/> whose <paramref name="descriptor"/> is requested.</param>
         /// <param name="descriptor">The resulting <see cref="KeyActionDescriptor"/> bound
-        /// to <paramref name="keyAction"/; defined only if this method returns true.</param>
+        /// to <paramref name="keyAction"/>, or null if no binding exists.</param>
         /// <returns>True if this <see cref="KeyMap"/> contains an descriptor bound to <paramref name="keyAction"/>;
         /// otherwise, false.</returns>
         internal bool TryGetValue(KeyAction keyAction, out KeyActionDescriptor descriptor)
@@ -74,6 +74,9 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>Rebinds a descriptor while retaining the Input System path directly.</summary>
+        /// <param name="descriptor">Descriptor whose binding is changed.</param>
+        /// <param name="bindingPath">New keyboard control path.</param>
+        /// <exception cref="KeyBindingsExistsException">Another descriptor already uses the path.</exception>
         internal void ResetBinding(KeyActionDescriptor descriptor, string bindingPath)
         {
             KeyValuePair<KeyAction, KeyActionDescriptor> existingPathBinding = keyBindings.FirstOrDefault(kv =>
@@ -95,19 +98,23 @@ namespace SEE.Controls.KeyActions
 
         #region Persistence
 
+        /// <summary>JSON entry used for importing legacy or path-based binding settings.</summary>
         private class KeyData
         {
-            /// <summary>
-            /// The key code triggering an action.
-            /// </summary>
-            public string KeyCode { get; set; }
-            /// <summary>Input System control path, when saved by the new input binding format.</summary>
-            public string BindingPath { get; set; }
-            /// <summary>
-            /// The descriptive <see cref="KeyActionDescriptor.Name"/> of the action shown to the user.
-            /// </summary>
-            public string ActionName { get; set; }
+            /// <summary>Legacy Unity key name, when importing old settings.</summary>
+            [JsonProperty("KeyCode")]
+            private string KeyCode { get; set; }
 
+            /// <summary>Input System control path, when present in path-based settings.</summary>
+            [JsonProperty("BindingPath")]
+            private string BindingPath { get; set; }
+
+            /// <summary>Descriptive name of the action shown to the user.</summary>
+            [JsonProperty("ActionName")]
+            private string ActionName { get; set; }
+
+            /// <summary>Returns the legacy key name and action name as a short diagnostic.</summary>
+            /// <returns>A concise representation of this entry.</returns>
             public override string ToString()
             {
                 return $"<{KeyCode}, {ActionName}>";
@@ -115,7 +122,7 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>
-        /// Loads the <see cref="keyBindings"/> from <see cref="keyBindingsPath"/>
+        /// Loads the <see cref="keyBindings"/> from <paramref name="keyBindingsPath"/>
         /// if this file path exists. Otherwise nothing is done.
         ///
         /// Entries with unknown actions, invalid key names, or invalid keyboard paths are skipped with a warning.
@@ -128,8 +135,12 @@ namespace SEE.Controls.KeyActions
         /// that is, <see cref="keyBindings"/> will be the same as before the call
         /// of this method.
         /// </summary>
-        /// <exception cref="Exception">Thrown if there exists at least one
-        /// duplicate control path in the file.</exception>
+        /// <param name="keyBindingsPath">Settings file to import, if it exists.</param>
+        /// <exception cref="InvalidDataException">The file does not contain a binding list.</exception>
+        /// <exception cref="IOException">The settings file cannot be read.</exception>
+        /// <exception cref="UnauthorizedAccessException">The process does not have permission to read the settings file.</exception>
+        /// <exception cref="JsonException">The settings file contains invalid JSON.</exception>
+        /// <exception cref="Exception">The imported bindings contain duplicate control paths.</exception>
         internal void Load(string keyBindingsPath)
         {
             // If the file exists, we can read from it, otherwise we don't do anything.
@@ -160,13 +171,13 @@ namespace SEE.Controls.KeyActions
                 {
                     if (keyData == null || string.IsNullOrWhiteSpace(keyData.ActionName))
                     {
-                        Debug.LogWarning("Ignoring an incomplete entry in the legacy key bindings.");
+                        Debug.LogWarning("Ignoring an incomplete entry in the legacy key bindings.\n");
                         continue;
                     }
                     if (!TryGetKeyActionDescriptorByName(newKeyBindings, keyData.ActionName,
                                                          out KeyActionDescriptor keyActionDescriptor))
                     {
-                        Debug.LogWarning($"Ignoring legacy key binding for unknown action '{keyData.ActionName}'.");
+                        Debug.LogWarning($"Ignoring legacy key binding for unknown action '{keyData.ActionName}'.\n");
                         continue;
                     }
 
@@ -175,13 +186,13 @@ namespace SEE.Controls.KeyActions
                     {
                         if (!KeyBindings.TryKeyboardPathFor(keyData.KeyCode, out bindingPath))
                         {
-                            Debug.LogWarning($"Ignoring invalid legacy key '{keyData.KeyCode}' for action '{keyData.ActionName}'.");
+                            Debug.LogWarning($"Ignoring invalid legacy key '{keyData.KeyCode}' for action '{keyData.ActionName}'.\n");
                             continue;
                         }
                     }
                     else if (!IsValidKeyboardBindingPath(bindingPath))
                     {
-                        Debug.LogWarning($"Ignoring invalid control path '{bindingPath}' for action '{keyData.ActionName}'.");
+                        Debug.LogWarning($"Ignoring invalid control path '{bindingPath}' for action '{keyData.ActionName}'.\n");
                         continue;
                     }
 
@@ -202,6 +213,8 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>Checks that an imported path is a syntactically valid keyboard control path.</summary>
+        /// <param name="path">Control path to validate.</param>
+        /// <returns>True if the path parses as a keyboard control path.</returns>
         private static bool IsValidKeyboardBindingPath(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("<Keyboard>/", StringComparison.OrdinalIgnoreCase))
@@ -274,7 +287,7 @@ namespace SEE.Controls.KeyActions
         /// <typeparam name="T">any type</typeparam>
         /// <param name="enumerable">To be checked for duplicates.</param>
         /// <returns>True if there are duplicate key codes in <paramref name="enumerable"/>.</returns>
-        public static bool ContainsDuplicates<T>(IEnumerable<T> enumerable)
+        internal static bool ContainsDuplicates<T>(IEnumerable<T> enumerable)
         {
             HashSet<T> set = new();
             return !enumerable.All(set.Add);
@@ -314,9 +327,12 @@ namespace SEE.Controls.KeyActions
         /// <summary>
         /// An exception indicating that the attempted rebind would result in a duplicate key binding.
         /// </summary>
-        public class KeyBindingsExistsException : Exception
+        /// <remarks>SEE components catch this exception to report conflicting rebinds.</remarks>
+        internal class KeyBindingsExistsException : Exception
         {
-            public KeyBindingsExistsException(string message) : base(message) { }
+            /// <summary>Creates an exception for a duplicate binding path.</summary>
+            /// <param name="message">Description of the binding conflict.</param>
+            internal KeyBindingsExistsException(string message) : base(message) { }
         };
     }
 }

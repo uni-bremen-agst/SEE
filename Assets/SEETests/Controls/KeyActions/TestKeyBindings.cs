@@ -1,15 +1,16 @@
+﻿using NUnit.Framework;
 using System;
 using System.Linq;
-using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 namespace SEE.Controls.KeyActions
 {
     /// <summary>Checks the shipped keyboard action contract without loading user preferences.</summary>
-    internal class TestKeyBindingsAsset
+    internal class TestKeyBindings
     {
         /// <summary>Loads the same resource requested by the production binding loader.</summary>
+        /// <returns>The action asset shipped with SEE.</returns>
         private static InputActionAsset LoadAsset()
         {
             InputActionAsset asset = Resources.Load<InputActionAsset>("SEE Keyboard Actions");
