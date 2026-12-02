@@ -533,6 +533,22 @@ def show_in_see(see, project_root, probes, hits, show_path):
     return path, ("show_path failed: " if is_error else f"show_path{cut}: ") + message
 
 
+def positive_int(arguments, name, default):
+    """The integer argument name (at least 1), or default if it is missing; ProbeError if it is invalid."""
+    value = arguments.get(name)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ProbeError(f"{name} must be a positive integer, got {json.dumps(value)}.")
+    try:
+        number = int(value)
+    except ValueError:
+        raise ProbeError(f"{name} must be a positive integer, got {json.dumps(value)}.") from None
+    if number < 1:
+        raise ProbeError(f"{name} must be at least 1, got {number}.")
+    return number
+
+
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
@@ -547,8 +563,8 @@ def run_probes(arguments, see):
     project_root = os.path.abspath(arguments.get("root") or project_root_from_see(probes, see))
     if not os.path.isdir(project_root):
         raise ProbeError(f"Project folder not found: {project_root}")
-    timeout_s = int(arguments.get("timeout_s") or DEFAULT_TIMEOUT_S)
-    max_hits = min(max(1, int(arguments.get("max_hits") or DEFAULT_MAX_HITS)), MAX_HITS_LIMIT)
+    timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+    max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
 
     copy = DisposableCopy(project_root)
     try:

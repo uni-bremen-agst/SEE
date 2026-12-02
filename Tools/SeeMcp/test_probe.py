@@ -334,6 +334,13 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(outside, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
 
+    def test_invalid_numbers_are_reported(self):
+        for name, value in [("max_hits", "many"), ("timeout_s", 0), ("max_hits", [5]), ("timeout_s", True)]:
+            with self.subTest(name=name, value=value):
+                is_error, text = probe.run_tool(self.arguments(**{name: value}), no_see)
+                self.assertTrue(is_error)
+                self.assertIn(name, json.loads(text)["message"])
+
     def test_file_outside_project(self):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
         self.assertTrue(is_error)
