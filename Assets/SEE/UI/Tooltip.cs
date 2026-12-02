@@ -1,7 +1,7 @@
-﻿using DG.Tweening;
-using Michsky.UI.ModernUIPack;
-using System;
+﻿using System;
 using System.Linq;
+using DG.Tweening;
+using Michsky.MUIP;
 using TMPro;
 using UnityEngine;
 
@@ -292,7 +292,7 @@ namespace SEE.UI
             tooltipGameObject = PrefabInstantiator.InstantiatePrefab(tooltipPrefab, Canvas.transform, false);
             if (tooltipGameObject.TryGetComponentOrLog(out tooltipManager))
             {
-                tooltipManager.allowUpdating = true;
+                tooltipManager.allowUpdate = true;
                 // Move tooltip to front of layer hierarchy
                 tooltipManager.gameObject.transform.SetAsLastSibling();
                 if (tooltipManager.tooltipObject.transform.Find("Anchor/Content").gameObject.TryGetComponentOrLog(out canvasGroup))
