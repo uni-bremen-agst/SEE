@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using SEE.UI;
 using SEE.UI.Notification;
@@ -42,11 +43,13 @@ namespace SEE.Tools.MeetingSecretary
         /// <summary>
         /// Returns the path of the model file <paramref name="fileName"/>. If the model is
         /// not yet on the local disk, it is downloaded and verified first. If that fails,
-        /// the user is notified and nothing is left on the disk.
+        /// the user is notified and nothing is left on the disk. If the download is
+        /// canceled, nothing is left on the disk either, and the user is not notified.
         /// </summary>
         /// <param name="fileName">The file name of the model, e.g., "ggml-small-q5_1.bin".</param>
+        /// <param name="cancellationToken">Cancels the download of the model.</param>
         /// <returns>The absolute path of the model file, or null if it is not available.</returns>
-        public static async UniTask<string> GetModelPathAsync(string fileName)
+        public static async UniTask<string> GetModelPathAsync(string fileName, CancellationToken cancellationToken)
         {
             if (!WhisperModels.IsValidFileName(fileName))
             {
@@ -70,7 +73,13 @@ namespace SEE.Tools.MeetingSecretary
                 // A leftover of an earlier download that was interrupted.
                 FileIO.DeleteIfExists(partialPath);
 
-                string error = await DownloadAsync(WhisperModels.GetDownloadUrl(fileName), partialPath, fileName);
+                string error = await DownloadAsync(WhisperModels.GetDownloadUrl(fileName), partialPath, fileName,
+                                                   cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    FileIO.DeleteIfExists(partialPath);
+                    return null;
+                }
                 if (error != null)
                 {
                     FileIO.DeleteIfExists(partialPath);
@@ -84,6 +93,11 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     // Computing the checksum of a large file takes a while.
                     bool verified = await UniTask.RunOnThreadPool(() => WhisperModels.HasChecksum(partialPath, checksum));
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        FileIO.DeleteIfExists(partialPath);
+                        return null;
+                    }
                     if (!verified)
                     {
                         FileIO.DeleteIfExists(partialPath);
@@ -118,8 +132,10 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="url">The URL to be downloaded.</param>
         /// <param name="targetPath">The path of the file to be written.</param>
         /// <param name="fileName">The name of the model shown to the user.</param>
+        /// <param name="cancellationToken">Cancels the download.</param>
         /// <returns>Null if the download succeeded; otherwise the reason of the failure.</returns>
-        private static async UniTask<string> DownloadAsync(string url, string targetPath, string fileName)
+        private static async UniTask<string> DownloadAsync(string url, string targetPath, string fileName,
+                                                           CancellationToken cancellationToken)
         {
             // The request is disposed at the end of this method. Only then, the
             // downloaded file is closed and can be verified and renamed by the caller.
@@ -134,6 +150,12 @@ namespace SEE.Tools.MeetingSecretary
                 UnityWebRequestAsyncOperation operation = request.SendWebRequest();
                 while (!operation.isDone)
                 {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        // Otherwise the download would go on although nobody waits for it.
+                        request.Abort();
+                        break;
+                    }
                     updateProgress(request.downloadProgress);
                     await UniTask.Yield();
                 }

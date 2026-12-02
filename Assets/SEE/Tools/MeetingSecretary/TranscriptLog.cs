@@ -75,6 +75,21 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// Puts the transcript back into its initial state: there are no entries and
+        /// nobody is registered for <see cref="OnEntryAdded"/>.
+        /// </summary>
+        /// <remarks>Called by Unity at the start of every play. Static fields survive
+        /// from one play to the next in the editor if reloading the domain is turned off.</remarks>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        public static void Reset()
+        {
+            entries.Clear();
+            OnEntryAdded = null;
+            chatLog = null;
+            warnedAboutMissingChatLog = false;
+        }
+
+        /// <summary>
         /// Shows <paramref name="entry"/> in the chat window, if there is one.
         /// </summary>
         /// <param name="entry">The entry to be shown.</param>

@@ -100,6 +100,27 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// <see cref="TranscriptLog.Reset"/> removes all entries and all those registered
+        /// for <see cref="TranscriptLog.OnEntryAdded"/>; new entries can be added afterwards.
+        /// </summary>
+        [Test]
+        public void TestReset()
+        {
+            TranscriptEntry first = NewEntry("Steve", "One.");
+            TranscriptLog.Add(first);
+            Assert.That(reported, Is.EqualTo(new[] { first }));
+
+            TranscriptLog.Reset();
+            Assert.That(TranscriptLog.Entries, Is.Empty);
+
+            TranscriptEntry second = NewEntry("Anna", "Two.");
+            TranscriptLog.Add(second);
+            Assert.That(TranscriptLog.Entries, Is.EqualTo(new[] { second }));
+            // This test is no longer registered, so the second entry was not reported.
+            Assert.That(reported, Is.EqualTo(new[] { first }));
+        }
+
+        /// <summary>
         /// Stores <paramref name="entry"/> in <see cref="reported"/>.
         /// </summary>
         /// <param name="entry">The entry reported by the transcript.</param>

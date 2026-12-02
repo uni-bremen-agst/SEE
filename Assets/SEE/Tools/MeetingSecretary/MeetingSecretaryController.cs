@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using SEE.Controls.KeyActions;
 using SEE.Net;
@@ -29,6 +30,12 @@ namespace SEE.Tools.MeetingSecretary
         /// The title of the notifications shown to the user.
         /// </summary>
         private const string notificationTitle = "Transcription";
+
+        /// <summary>
+        /// Shown to the user if the transcription cannot be turned on because
+        /// the voice chat is not running.
+        /// </summary>
+        private const string voiceChatNotRunning = "The voice chat is not running. The transcription stays off.";
 
         /// <summary>
         /// The minimal time (in seconds) between two warnings about lost audio.
@@ -71,6 +78,18 @@ namespace SEE.Tools.MeetingSecretary
         /// Called with the new state whenever <see cref="State"/> has changed.
         /// </summary>
         public event Action<TranscriptionState> OnStateChanged;
+
+        /// <summary>
+        /// True if the local player was muted when the audio was processed the last
+        /// time. True at the start, so that the first audio is handled like the
+        /// audio after an unmuting.
+        /// </summary>
+        private bool wasMuted = true;
+
+        /// <summary>
+        /// The generation returned by the last call of <see cref="ReadSamples"/>.
+        /// </summary>
+        private int lastGeneration;
 
         /// <summary>
         /// The value of <see cref="ITranscriptAudioSource.DroppedSamples"/> at the last warning.
@@ -177,13 +196,15 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
-        /// Turns the transcription on: connects to the voice chat, loads the speech
-        /// model and tells all players. If anything is missing, the user is notified
+        /// Turns the transcription on: loads the speech model, connects to the voice
+        /// chat and tells all players. If anything is missing, the user is notified
         /// and the transcription stays off.
         /// </summary>
         private async UniTaskVoid TurnOnAsync()
         {
             stopRequested = false;
+            // The first audio is handled like the audio after an unmuting.
+            wasMuted = true;
             ChangeState(TranscriptionState.Starting);
             try
             {
@@ -192,20 +213,32 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     return;
                 }
-                if (!source.Start())
+                if (!source.IsAvailable)
                 {
-                    ShowNotification.Warn(notificationTitle, "The voice chat is not running. The transcription stays off.");
+                    ShowNotification.Warn(notificationTitle, voiceChatNotRunning);
                     return;
                 }
 
-                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription);
+                // If this component is destroyed while the model is downloaded or
+                // loaded, nobody waits for the model anymore.
+                CancellationToken cancellationToken = this.GetCancellationTokenOnDestroy();
+                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription, cancellationToken);
                 // While the model was loading, this component may have been destroyed,
                 // or the user may have asked to turn the transcription off again. In the
                 // latter case, the other players are not told anything.
-                if (this == null || !started || stopRequested)
+                if (this == null || !started || cancellationToken.IsCancellationRequested || stopRequested)
                 {
-                    source.Stop();
                     transcriber.Stop();
+                    return;
+                }
+
+                // The microphone is listened to only now. Thus, if the start fails or
+                // is canceled before, there is no audio source that must be stopped.
+                if (!source.Start())
+                {
+                    // The voice chat was turned off while the model was loading.
+                    transcriber.Stop();
+                    ShowNotification.Warn(notificationTitle, voiceChatNotRunning);
                     return;
                 }
 
@@ -291,22 +324,27 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private void ProcessAudio()
         {
-            if (audioSource.SampleRate != segmenter.SampleRate)
-            {
-                // The microphone was changed.
-                segmenter = new UtteranceSegmenter(audioSource.SampleRate);
-            }
-
             if (audioSource.IsMuted)
             {
                 // The other players cannot hear the local player, so nothing must be
                 // transcribed either, including an utterance that was just begun.
+                wasMuted = true;
                 DiscardSamples();
                 segmenter.Reset();
                 return;
             }
 
-            int count = audioSource.Read(readBuffer);
+            if (wasMuted)
+            {
+                // The microphone keeps recording while the player is muted. If a frame
+                // took long, audio spoken while muted is still waiting to be read. It
+                // must be removed before anything spoken after the unmuting is accepted.
+                DiscardSamples();
+                segmenter.Reset();
+                wasMuted = false;
+            }
+
+            int count = ReadSamples();
             while (count > 0)
             {
                 IReadOnlyList<float[]> utterances = segmenter.Feed(readBuffer, count);
@@ -314,10 +352,35 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     transcriber.Enqueue(utterances[i], segmenter.SampleRate);
                 }
-                count = audioSource.Read(readBuffer);
+                count = ReadSamples();
             }
 
             WarnAboutLostAudio();
+        }
+
+        /// <summary>
+        /// Reads the next samples of the <see cref="audioSource"/> into <see cref="readBuffer"/>.
+        /// If the audio was interrupted since the last call (the microphone was changed
+        /// or its recording was restarted), the <see cref="segmenter"/> is reset first,
+        /// so that the new samples are not appended to an utterance begun before.
+        /// </summary>
+        /// <returns>The number of samples stored in <see cref="readBuffer"/>.</returns>
+        private int ReadSamples()
+        {
+            int count = audioSource.Read(readBuffer, out int sampleRate, out int generation);
+            if (generation != lastGeneration)
+            {
+                lastGeneration = generation;
+                if (sampleRate != segmenter.SampleRate)
+                {
+                    segmenter = new UtteranceSegmenter(sampleRate);
+                }
+                else
+                {
+                    segmenter.Reset();
+                }
+            }
+            return count;
         }
 
         /// <summary>
@@ -325,7 +388,7 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private void DiscardSamples()
         {
-            while (audioSource.Read(readBuffer) > 0)
+            while (ReadSamples() > 0)
             {
                 // Nothing to be done; the samples are just removed.
             }

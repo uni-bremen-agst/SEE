@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Cysharp.Threading.Tasks;
 using SEE.UI;
 using SEE.UI.Notification;
@@ -82,7 +83,7 @@ namespace SEE.Tools.MeetingSecretary
         private bool processing;
 
         /// <summary>
-        /// Counts the calls of <see cref="Stop"/>. Lets <see cref="StartAsync(Transcription)"/>
+        /// Counts the calls of <see cref="Stop"/>. Lets <see cref="StartAsync(Transcription, CancellationToken)"/>
         /// notice that it was stopped while it was waiting for the model.
         /// </summary>
         private int stopCount;
@@ -101,11 +102,13 @@ namespace SEE.Tools.MeetingSecretary
         /// <summary>
         /// Loads the model named in <paramref name="settings"/>. The model is downloaded
         /// first if it is not yet on this computer. If the model is not available,
-        /// the user is notified.
+        /// the user is notified. If the start is canceled, the download is aborted,
+        /// the model is not kept, and the user is not notified.
         /// </summary>
         /// <param name="settings">The language and the model to be used.</param>
+        /// <param name="cancellationToken">Cancels the start.</param>
         /// <returns>True if this transcriber is running afterwards.</returns>
-        public async UniTask<bool> StartAsync(Transcription settings)
+        public async UniTask<bool> StartAsync(Transcription settings, CancellationToken cancellationToken)
         {
             if (IsRunning)
             {
@@ -120,8 +123,8 @@ namespace SEE.Tools.MeetingSecretary
             int stopCountAtStart = stopCount;
             try
             {
-                string path = await WhisperModelStore.GetModelPathAsync(settings.ModelFileName);
-                if (path == null)
+                string path = await WhisperModelStore.GetModelPathAsync(settings.ModelFileName, cancellationToken);
+                if (path == null || cancellationToken.IsCancellationRequested)
                 {
                     return false;
                 }
@@ -140,6 +143,12 @@ namespace SEE.Tools.MeetingSecretary
                 }
                 await UniTask.SwitchToMainThread();
 
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // Loading a model cannot be interrupted. The loaded model is not
+                    // kept; it is freed once it is no longer referenced.
+                    return false;
+                }
                 if (loaded == null)
                 {
                     ShowNotification.Error(notificationTitle,

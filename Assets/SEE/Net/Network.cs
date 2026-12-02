@@ -1,6 +1,7 @@
 ﻿using Cysharp.Threading.Tasks;
 using SEE.Game.City;
 using SEE.Extensions;
+using SEE.Tools.MeetingSecretary;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
 using SEE.Utils;
@@ -262,6 +263,12 @@ namespace SEE.Net
         public void SetUp()
         {
             NetworkManager.Singleton.OnServerStarted += OnServerStarted;
+            // Unregistered first, so that the callback is registered only once
+            // even if this method is called again.
+            NetworkManager.Singleton.OnClientStopped -= OnSessionStopped;
+            NetworkManager.Singleton.OnClientStopped += OnSessionStopped;
+            NetworkManager.Singleton.OnServerStopped -= OnSessionStopped;
+            NetworkManager.Singleton.OnServerStopped += OnSessionStopped;
             NetworkManager.Singleton.NetworkConfig.ConnectionApproval = true;
             CollectEnvironmentVariables();
 #if UNITY_EDITOR
@@ -547,6 +554,18 @@ namespace SEE.Net
             string hostName = Dns.GetHostName();
             IPHostEntry hostEntry = Dns.GetHostEntry(hostName);
             return hostEntry.AddressList;
+        }
+
+        /// <summary>
+        /// Removes the transcript of the voice chat. Will be called when the client or
+        /// the server was stopped, that is, at the end of a session. What was said in
+        /// one session must not be shown in the next one.
+        /// The <paramref name="wasHost"/> is not used.
+        /// </summary>
+        /// <param name="wasHost">Whether this instance was a host (ignored).</param>
+        private static void OnSessionStopped(bool wasHost)
+        {
+            TranscriptLog.Clear();
         }
 
         /// <summary>
