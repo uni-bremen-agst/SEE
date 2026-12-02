@@ -123,6 +123,13 @@ namespace SEE.Tools.AI
             {
                 return AgentCommandServer.Error(problem);
             }
+            // Checked before anything changes: code windows showing the file assume that
+            // a breakpoint lies within it. Removing is allowed anywhere, so a breakpoint left
+            // behind a file that became shorter can still be removed.
+            if (add && !TryCheckLine(path, line.Value, out problem))
+            {
+                return AgentCommandServer.Error(problem);
+            }
             bool changed = DebugBreakpointManager.SetBreakpoint(path, line.Value, add);
             string what = $"{path}:{line}";
             string message = add
@@ -294,6 +301,33 @@ namespace SEE.Tools.AI
                 absolute = node.AbsolutePlatformPath();
             }
             path = Path.GetFullPath(absolute).Replace('/', '\\');
+            return true;
+        }
+
+        /// <summary>Whether <paramref name="path"/> is a file with at least <paramref name="line"/> lines.</summary>
+        /// <param name="path">The absolute path.</param>
+        /// <param name="line">The line (1-based).</param>
+        /// <param name="problem">Why the line cannot take a breakpoint, or null.</param>
+        /// <returns>Whether the line exists.</returns>
+        private static bool TryCheckLine(string path, int line, out string problem)
+        {
+            problem = null;
+            int lines;
+            try
+            {
+                lines = File.ReadLines(path).Count();
+            }
+            catch (System.Exception e) when (e is IOException or System.UnauthorizedAccessException
+                                                 or System.ArgumentException or System.NotSupportedException)
+            {
+                problem = $"Cannot read '{path}': {e.Message}";
+                return false;
+            }
+            if (line > lines)
+            {
+                problem = $"Line {line} is outside '{path}', which has {lines} line(s).";
+                return false;
+            }
             return true;
         }
 
