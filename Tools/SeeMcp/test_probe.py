@@ -273,6 +273,34 @@ class RunTest(unittest.TestCase):
         self.assertTrue(is_error)
         self.assertIn("only .cs, .py files are supported", json.loads(text)["message"])
 
+    def test_link_leading_out_of_the_copy_is_rejected(self):
+        outside = tempfile.mkdtemp(prefix="see-probe-outside-")
+        self.addCleanup(probe.remove_tree, outside)
+        with open(os.path.join(outside, "app.py"), "w", encoding="utf-8") as stream:
+            stream.write(PROGRAM)
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            link = os.path.join(copy.root, "linked")
+            try:
+                os.symlink(outside, link, target_is_directory=True)
+            except OSError:
+                if os.name != "nt":
+                    self.skipTest("cannot create a symbolic link")
+                import _winapi  # a junction needs no privilege on Windows
+                _winapi.CreateJunction(outside, link)
+            with self.assertRaises(probe.ProbeError) as raised:
+                probe.instrument_copy(copy, [{"file": os.path.join("linked", "app.py"), "line": 4,
+                                              "expressions": [], "language": "python"}])
+            self.assertIn("leading outside the disposable copy", str(raised.exception))
+            if os.path.islink(link):
+                os.unlink(link)
+            else:
+                os.rmdir(link)  # removes the junction, not the folder it leads to
+        finally:
+            copy.close()
+        with open(os.path.join(outside, "app.py"), encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), PROGRAM)
+
     def test_file_outside_project(self):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
         self.assertTrue(is_error)

@@ -199,6 +199,15 @@ def repository_top(directory):
     return os.path.normpath(result.stdout.decode("utf-8").strip())
 
 
+def is_inside(path, folder):
+    """Whether the absolute, normalized path is folder or lies inside it."""
+    try:
+        common = os.path.commonpath([os.path.normcase(path), os.path.normcase(folder)])
+    except ValueError:
+        return False  # e.g. different drives on Windows
+    return common == os.path.normcase(folder)
+
+
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
@@ -238,12 +247,20 @@ class DisposableCopy:
             shutil.copy2(os.path.join(self.top, name), target)
 
     def path_in_copy(self, file):
-        """The copy of file, which is absolute or relative to the project folder and must lie inside it."""
+        """The copy of file, which is absolute or relative to the project folder and must lie inside it.
+
+        The copy is returned with all links resolved. If a link in the copy (e.g. a symbolic link
+        checked out by git) leads outside the copy, ProbeError is raised: writing the probes
+        through it would change the user's files.
+        """
         original = os.path.normpath(os.path.join(self.project_root, file))
-        relative = os.path.relpath(original, self.project_root)
-        if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+        if not is_inside(original, self.project_root):
             raise ProbeError(f"'{file}' is not inside the project folder '{self.project_root}'.")
-        return os.path.join(self.root, relative)
+        copied = os.path.realpath(os.path.join(self.root, os.path.relpath(original, self.project_root)))
+        if not is_inside(copied, os.path.realpath(self.temp)):
+            raise ProbeError(f"'{file}' is a link (or lies in a linked folder) leading outside the disposable "
+                             "copy; probing it would change the original file.")
+        return copied
 
     def close(self):
         """Deletes the copy; never raises."""
