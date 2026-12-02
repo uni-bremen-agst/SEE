@@ -37,17 +37,41 @@ namespace SEE.Tools.AI
             NearestDeclaration
         }
 
-        /// <summary>The nodes of a loaded graph, grouped by file path.</summary>
+        /// <summary>The nodes of a loaded graph declared in one file.</summary>
+        private class SourceFile
+        {
+            /// <summary>The path of the nodes (see <see cref="GraphElement.Path()"/>) with '/' as separator.</summary>
+            internal string Path;
+
+            /// <summary>
+            /// The absolute path of the file with '/' as separator: <see cref="Path"/> resolved
+            /// against the city's source code directory. Null if the city has no source code
+            /// directory and <see cref="Path"/> is relative.
+            /// </summary>
+            internal string Qualified;
+
+            /// <summary>The nodes with a source line declared in the file.</summary>
+            internal List<Node> Nodes;
+
+            /// <summary>
+            /// Identifies the file across cities: <see cref="Qualified"/>, or <see cref="Path"/> if
+            /// that is unknown. Two cities of different projects that both have a node path
+            /// "src/Program.cs" have different identities.
+            /// </summary>
+            internal string Identity => Qualified ?? Path;
+        }
+
+        /// <summary>The nodes of a loaded graph, grouped by file.</summary>
         private class CityFiles
         {
             /// <summary>The graph the groups were built from.</summary>
             internal Graph Graph;
 
-            /// <summary>
-            /// The nodes with a source line, by their path with '/' as separator
-            /// (compared ignoring case).
-            /// </summary>
-            internal Dictionary<string, List<Node>> Files;
+            /// <summary>The source code directory the paths were qualified with, or null.</summary>
+            internal string SourceDirectory;
+
+            /// <summary>The files.</summary>
+            internal List<SourceFile> Files;
         }
 
         /// <summary>The groups per city.</summary>
@@ -57,8 +81,11 @@ namespace SEE.Tools.AI
         /// Finds the node declared at <paramref name="line"/> of <paramref name="file"/>.
         /// </summary>
         /// <param name="file">Absolute or relative path of the file, with '/' or '\' as separator.
-        /// The longest path of a node that matches the end of <paramref name="file"/> (or whose end
-        /// matches <paramref name="file"/>) is used.</param>
+        /// The file of a city is identified by its absolute path: its node path resolved against
+        /// the city's source code directory. An absolute <paramref name="file"/> must equal that
+        /// path; a relative one must match its end at a directory boundary, and the longest such
+        /// match is used. Only if no file matches this way, node paths are matched as given
+        /// (e.g. an absolute path of another checkout ending with a node path).</param>
         /// <param name="line">The line (1-based).</param>
         /// <param name="cityName">Name of the only city to search, or null for all cities.</param>
         /// <param name="node">The node found, or null.</param>
@@ -66,7 +93,7 @@ namespace SEE.Tools.AI
         /// <param name="city">The city whose graph contains <paramref name="node"/>, or null.
         /// If the same file is in several cities, the first one is used.</param>
         /// <param name="problem">Why no node was found, or the candidate files if the file is
-        /// ambiguous; null on success.</param>
+        /// ambiguous (e.g. a relative path found in two projects); null on success.</param>
         /// <returns>Whether a node was found.</returns>
         internal bool TryLocate(string file, int line, string cityName,
                                 out Node node, out MatchKind match, out AbstractSEECity city, out string problem)
@@ -85,22 +112,32 @@ namespace SEE.Tools.AI
                 return false;
             }
 
-            string wanted = Normalize(file);
-            List<(int score, string path, List<Node> nodes, AbstractSEECity city)> candidates = new();
+            string wanted = System.IO.Path.IsPathRooted(file.Trim()) ? FullPath(file.Trim()) ?? Normalize(file) : Normalize(file);
+            List<(int score, int fallbackScore, SourceFile file, AbstractSEECity city)> all = new();
             foreach (AbstractSEECity candidateCity in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(FindObjectsSortMode.None))
             {
                 if (cityName != null && !string.Equals(candidateCity.name, cityName, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
-                foreach ((string path, List<Node> nodes) in FilesOf(candidateCity))
+                foreach (SourceFile sourceFile in FilesOf(candidateCity))
                 {
-                    int score = Score(wanted, path);
-                    if (score > 0)
+                    int score = sourceFile.Qualified != null
+                        ? Score(wanted, sourceFile.Qualified, exactIsBest: true)
+                        : Score(wanted, sourceFile.Path, exactIsBest: false);
+                    int fallbackScore = Score(wanted, sourceFile.Path, exactIsBest: false);
+                    if (score > 0 || fallbackScore > 0)
                     {
-                        candidates.Add((score, path, nodes, candidateCity));
+                        all.Add((score, fallbackScore, sourceFile, candidateCity));
                     }
                 }
+            }
+            // Matches of the qualified paths first; the node paths only if there are none.
+            List<(int score, SourceFile file, AbstractSEECity city)> candidates =
+                all.Where(c => c.score > 0).Select(c => (c.score, c.file, c.city)).ToList();
+            if (candidates.Count == 0)
+            {
+                candidates = all.Where(c => c.fallbackScore > 0).Select(c => (c.fallbackScore, c.file, c.city)).ToList();
             }
 
             if (candidates.Count == 0)
@@ -109,17 +146,19 @@ namespace SEE.Tools.AI
                 return false;
             }
             int best = candidates.Max(c => c.score);
-            List<(int score, string path, List<Node> nodes, AbstractSEECity city)> bestCandidates =
+            List<(int score, SourceFile file, AbstractSEECity city)> bestCandidates =
                 candidates.Where(c => c.score == best).ToList();
-            // The same file in several cities is fine; different files are not.
-            List<string> bestPaths = bestCandidates.Select(c => c.path).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            // The same file in several cities is fine; different files are not, even if their
+            // node paths are equal (the same relative path in two projects).
+            List<string> bestPaths = bestCandidates.Select(c => c.file.Identity).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (bestPaths.Count > 1)
             {
-                problem = $"'{file}' matches several files: {string.Join(", ", bestPaths)}. Give a longer path.";
+                problem = $"'{file}' matches several files: {string.Join(", ", bestPaths)}. "
+                          + "Give a longer or an absolute path, or the city.";
                 return false;
             }
 
-            List<Node> inFile = bestCandidates.SelectMany(c => c.nodes).ToList();
+            List<Node> inFile = bestCandidates.SelectMany(c => c.file.Nodes).ToList();
             node = InnermostEnclosing(inFile, line);
             if (node == null)
             {
@@ -175,12 +214,12 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// The nodes of <paramref name="city"/>'s loaded graph grouped by path; built on first use
-        /// and whenever the city has loaded another graph.
+        /// The nodes of <paramref name="city"/>'s loaded graph grouped by file; built on first use
+        /// and whenever the city has loaded another graph or changed its source code directory.
         /// </summary>
         /// <param name="city">The city.</param>
-        /// <returns>The groups; empty if the city has no loaded graph.</returns>
-        private Dictionary<string, List<Node>> FilesOf(AbstractSEECity city)
+        /// <returns>The files; empty if the city has no loaded graph.</returns>
+        private List<SourceFile> FilesOf(AbstractSEECity city)
         {
             Graph graph = city.LoadedGraph;
             if (graph == null)
@@ -188,12 +227,13 @@ namespace SEE.Tools.AI
                 cache.Remove(city);
                 return new();
             }
-            if (cache.TryGetValue(city, out CityFiles cached) && cached.Graph == graph)
+            string directory = SourceDirectoryOf(city);
+            if (cache.TryGetValue(city, out CityFiles cached) && cached.Graph == graph && cached.SourceDirectory == directory)
             {
                 return cached.Files;
             }
 
-            Dictionary<string, List<Node>> files = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, SourceFile> files = new(StringComparer.OrdinalIgnoreCase);
             foreach (Node node in graph.Nodes())
             {
                 if (string.IsNullOrEmpty(node.Filename) || !node.SourceLine.HasValue)
@@ -201,30 +241,67 @@ namespace SEE.Tools.AI
                     continue;
                 }
                 string path = Normalize(node.Path());
-                if (!files.TryGetValue(path, out List<Node> nodes))
+                if (!files.TryGetValue(path, out SourceFile sourceFile))
                 {
-                    files.Add(path, nodes = new());
+                    files.Add(path, sourceFile = new() { Path = path, Qualified = Qualify(directory, path), Nodes = new() });
                 }
-                nodes.Add(node);
+                sourceFile.Nodes.Add(node);
             }
-            cache[city] = new() { Graph = graph, Files = files };
-            return files;
+            cache[city] = new() { Graph = graph, SourceDirectory = directory, Files = files.Values.ToList() };
+            return cache[city].Files;
         }
 
         /// <summary>
-        /// How well the node path <paramref name="path"/> matches the requested file
+        /// The absolute path of <paramref name="path"/> resolved against <paramref name="directory"/>,
+        /// with '/' as separator.
+        /// </summary>
+        /// <param name="directory">The source code directory of a city, or null.</param>
+        /// <param name="path">A node path, relative to <paramref name="directory"/> or absolute.</param>
+        /// <returns>The absolute path, or null if it cannot be determined.</returns>
+        internal static string Qualify(string directory, string path)
+        {
+            if (System.IO.Path.IsPathRooted(path))
+            {
+                return FullPath(path);
+            }
+            return directory == null ? null : FullPath(System.IO.Path.Combine(directory, path));
+        }
+
+        /// <summary>The absolute, normalized form of <paramref name="path"/> with '/' as separator.</summary>
+        /// <param name="path">A path.</param>
+        /// <returns>The full path, or null if <paramref name="path"/> is not a valid path.</returns>
+        private static string FullPath(string path)
+        {
+            try
+            {
+                return Normalize(System.IO.Path.GetFullPath(path));
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or System.IO.PathTooLongException
+                                          or System.Security.SecurityException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// How well the path <paramref name="path"/> of a file matches the requested file
         /// <paramref name="wanted"/>; both use '/' as separator.
         /// </summary>
         /// <param name="wanted">The requested file, absolute or relative.</param>
-        /// <param name="path">The path of a node, usually relative to the city's source directory.</param>
-        /// <returns><see cref="int.MaxValue"/> if both are equal; the length of the shorter one if
-        /// one ends with the other at a directory boundary; otherwise 0.</returns>
-        private static int Score(string wanted, string path)
+        /// <param name="path">The absolute path of a file, or the path of a node, usually relative
+        /// to the city's source directory.</param>
+        /// <param name="exactIsBest">Whether equal paths identify the file for sure (true for
+        /// absolute paths). A relative node path equal to a relative request is only as good as
+        /// a match of its end, because another project may have the same relative path.</param>
+        /// <returns><see cref="int.MaxValue"/> if both are equal and <paramref name="exactIsBest"/>;
+        /// the length of the shorter one if one ends with the other at a directory boundary or both
+        /// are equal; otherwise 0.</returns>
+        internal static int Score(string wanted, string path, bool exactIsBest)
         {
             const StringComparison ignoreCase = StringComparison.OrdinalIgnoreCase;
             if (wanted.Equals(path, ignoreCase))
             {
-                return int.MaxValue;
+                return exactIsBest ? int.MaxValue : path.Length;
             }
             if (wanted.EndsWith("/" + path, ignoreCase))
             {
