@@ -10,7 +10,7 @@ and audio settings).
 
 Each player transcribes only their own microphone, locally, with Whisper.
 Each recognized sentence is shown to all players with the name of the
-speaker. This snapshot documents 50 test cases in six groups.
+speaker. This snapshot documents 59 test cases in seven groups.
 
 Out of scope: the transcription with LiveKit as the voice chat (not
 available yet) and VR (the feature is available on the desktop only).
@@ -19,8 +19,8 @@ Automated test results are documented separately. A failed manual test is
 not automatically a defect of this feature; existing issues of SEE are
 recorded as such.
 
-**Execution state:** Snapshot of 30.11.2026. The 50 documented cases
-include 31 Passed, 1 Failed, and 18 Not tested. See Test Run Summary.
+**Execution state:** Snapshot of 02.12.2026. The 59 documented cases
+include 43 Passed, 1 Failed, and 15 Not tested. See Test Run Summary.
 
 ## Feature Description
 
@@ -52,6 +52,9 @@ include 31 Passed, 1 Failed, and 18 Not tested. See Test Run Summary.
   - 1048-meeting-secretary-transcript (transcription)
   - 1048-meeting-secretary-ui (user interface)
 - **Commit:** 839205ade4ebfa57007abbb618242525cc7de817 (groups E and F; see the deviations below)
+- **Merge commit:** a1dd509896cfc1823d909bdb1cd2a4d2338e9016 (merge of
+  1048-meeting-secretary-transcript into 1048-meeting-secretary-ui; see the
+  deviations below)
 - **Unity version:** 6000.0.67f1
 - **Whisper package:** com.whisper.unity 1.4.0
 - **Speech model:** ggml-small-q5_1.bin (the default)
@@ -61,7 +64,9 @@ include 31 Passed, 1 Failed, and 18 Not tested. See Test Run Summary.
 - **Mode:** Unity Editor. For the tests with two players: a macOS build
   (Development Build) as the host and the Unity Editor as the client.
 - **Input:** Mouse and keyboard
-- **Dates:** Groups A to D on 27.11.2026 and 28.11.2026; groups E and F on 30.11.2026.
+- **Dates:** Groups A to D on 27.11.2026 and 28.11.2026; groups E and F on
+  30.11.2026; group G on 01.12.2026; second execution on the merge commit on
+  02.12.2026.
 
 **Deviations from this environment:**
 
@@ -72,6 +77,13 @@ include 31 Passed, 1 Failed, and 18 Not tested. See Test Run Summary.
   filtered out of the transcript.
 - Groups E and F were executed on the commit named above.
 - Case E-8 executed case 12 again on the commit named above.
+- Group G was executed on the branch 1048-meeting-secretary-transcript, each
+  case after the commit of the fix it verifies. Cases 7, 17, and 18 were
+  executed together with G-6, G-1, and G-4, respectively.
+- After 1048-meeting-secretary-transcript was merged into
+  1048-meeting-secretary-ui (02.12.2026), groups E, F, and G as well as the
+  cases 12, 13, and 24 to 27 were executed again on the merge commit
+  a1dd509896cfc1823d909bdb1cd2a4d2338e9016, with the same results.
 - On macOS, the in-game Settings were opened with the comma key (key
   binding modified in the local configuration). The default key is Pause/Break.
 
@@ -150,11 +162,12 @@ result column for each tester, platform, or run.
 | Group | Objective | Cases | Passed | Failed | Not tested |
 | --- | --- | --- | --- | --- | --- |
 | [A](#group-a) | Single player, without speaking | 1–4 | 1 | 0 | 3 |
-| [B](#group-b) | Single player, download of the speech model | 5–11 | 2 | 0 | 5 |
-| [C](#group-c) | Single player, speaking | 12–23 | 6 | 0 | 6 |
+| [B](#group-b) | Single player, download of the speech model | 5–11 | 3 | 0 | 4 |
+| [C](#group-c) | Single player, speaking | 12–23 | 8 | 0 | 4 |
 | [D](#group-d) | Two players | 24–32 | 4 | 1 | 4 |
 | [E](#group-e) | State and overlay indicator | E-1–E-8, E-6b | 9 | 0 | 0 |
 | [F](#group-f) | Audio settings | F-1–F-9 | 9 | 0 | 0 |
+| [G](#group-g) | Review fixes | G-1–G-9 | 9 | 0 | 0 |
 
 <a id="group-a"></a>
 
@@ -183,7 +196,7 @@ use and that a damaged or incomplete file is never used.
 | --- | --- | --- | --- |
 | 5 | Empty the folder of the speech models, with the internet connection on. Press J. | A progress bar "Downloading speech model ...", then "Loading speech model...", then "X started the transcription" in orange in the text chat. The folder contains `ggml-small-q5_1.bin` (190,085,487 bytes) and no `.part` file. | Passed |
 | 6 | Press J (off), then J again (on). | "X stopped the transcription"; then the transcription starts again with loading only, without a new download. | Passed |
-| 7 | Delete the model. Press J. Turn the network off during the download. | An error notification. Neither a `.part` nor a `.bin` file is in the folder. | Not tested |
+| 7 | Delete the model. Press J. Turn the network off during the download. | An error notification. Neither a `.part` nor a `.bin` file is in the folder. | Passed (01.12.2026, with G-6) |
 | 8 | Delete the model. Press J. Close Unity during the download. Start again and press J. | The `.part` file left behind is deleted, the download starts from the beginning and succeeds. | Not tested |
 | 9 | Temporarily change one character of the SHA-256 checksum of `ggml-small-q5_1.bin` in WhisperModels.cs. Delete the model. Press J. | After the download: "... is damaged (wrong checksum)". The folder is empty. Restore the correct checksum afterwards. | Not tested |
 | 10 | Replace the `.bin` file with a small text file of the same name. Press J. | Notification "The speech model ... could not be loaded", naming the folder. | Not tested |
@@ -206,8 +219,8 @@ stored.
 | 14 | Stay silent, cough, and tap on the microphone. | No sentence appears. | Passed, after the filtering of annotations such as "[Klack]" |
 | 15 | Speak for 25 seconds without a pause. | Two entries appear (the utterance is cut after 20 seconds). | Not tested |
 | 16 | Speak for one minute without stopping. | SEE stays fluid. At worst, a warning "An utterance was skipped" appears in the Console. | Not tested |
-| 17 | Load a large city while the transcription is running. | No exception. Possibly a warning about lost audio if SEE was blocked for long. | Not tested |
-| 18 | Change the microphone in the audio settings. | No exception. | Not tested |
+| 17 | Load a large city while the transcription is running. | No exception. Possibly a warning about lost audio if SEE was blocked for long. | Passed (01.12.2026, with G-1) |
+| 18 | Change the microphone in the audio settings. | No exception. | Passed (01.12.2026, with G-4) |
 | 19 | Note the frames per second before and during a transcription. Measure the time needed to transcribe a sentence of 5 seconds. | Values to be recorded (no threshold is set); they show the effect of running Whisper on the graphics card. | Not tested |
 | 20 | Turn the transcription on and off five times. | The memory used by Unity does not grow by about 200 MB each time (it may be released with a delay). | Not tested |
 | 21 | After a few sentences, search for a sentence that was said in the Console and in the log file of Unity (on macOS: `~/Library/Logs/Unity/Editor.log`). | The sentence is not there. | Passed |
@@ -286,6 +299,32 @@ and TranscriptionLanguageDropdown).
 | F-8 | While the transcription is on, change the language. | Nothing changes immediately. The new language is used after the transcription was turned off and on again. | Passed |
 | F-9 | Leave Play Mode, with the menu open or closed. | No error from SettingsMenu. | Passed |
 
+<a id="group-g"></a>
+
+## Group G – Review fixes
+
+**Objective:** Verify the fixes made after the review of the transcription:
+audio recorded while muted, interruptions of the microphone audio, a start
+canceled when the player leaves, the transcript at the end of a session, and
+the measuring of the background noise.
+
+**Preconditions:** Voice Chat = Dissonance. The transcription is on, unless
+stated otherwise. For cases G-5 and G-6, delete the speech model first. Case
+G-7 needs a host and a client as described in Preparation, and a debugger
+attached to the client.
+
+| ID | Steps | Expected result | Result (macOS, 2026-12) |
+| --- | --- | --- | --- |
+| G-1 | Mute the voice chat (F5) and say a sentence. Unmute and say a second sentence. Repeat this, but say the first sentence while a city is being loaded, so that SEE is blocked for a moment. | Only the second sentence appears in both runs. Nothing of what was said while muted appears. | Passed |
+| G-2 | Press J (on), J (off), and J (on). Say a sentence. | The sentence appears. | Passed |
+| G-3 | Say two long sentences, separated by a pause. | Both sentences appear completely; neither is cut or missing a part. | Passed |
+| G-4 | Change the microphone while the transcription is on. Say a sentence. | No exception. The sentence appears correctly. | Passed |
+| G-5 | Press J. Leave Play Mode during the download of the speech model. | No `.part` file is left in the folder of the speech models. No error in the Console. | Passed |
+| G-6 | Press J. Turn the Wi-Fi off during the download of the speech model. | An error notification. No `.part` file is left in the folder. | Passed |
+| G-7 | In the client, set a breakpoint on the call of `TranscriptLog.Clear()` in Network.cs. Disconnect the host. | The breakpoint is reached in the client: the transcript is cleared at the end of the session. | Passed |
+| G-8 | Start speaking, press J, and keep on speaking after the transcription has started. | The sentence appears. | Passed |
+| G-9 | Stay silent for one minute. | No entry appears. | Passed |
+
 ## Known Limitations
 
 - The "stopped" notice is sent on a best-effort basis when a player leaves;
@@ -294,8 +333,15 @@ and TranscriptionLanguageDropdown).
   open, the checkbox is not updated immediately; it is correct again when
   the loading is over.
 - A new language is used only the next time the transcription is started.
-- A download of the speech model cannot be interrupted. If the user gives up
-  the start, the download is finished, but the transcription stays off.
+- If the user gives up the start, a running download of the speech model is
+  still finished, but the transcription stays off. The download is aborted
+  only when the player leaves (case G-5).
+- If the player speaks without any pause during the first 0.3 seconds after
+  the start, in which the background noise is measured, the very beginning
+  of the first sentence may be lost.
+- The text chat window of SEE is not cleared at the end of a session, because
+  it also contains the text chat. Only the transcript kept in memory is
+  cleared (case G-7).
 - The microphone icon of the UI overlay shows the state of LiveKit only; it
   does not change with Dissonance.
 - The transcription is not available with LiveKit as the voice chat yet, and
@@ -309,24 +355,27 @@ and TranscriptionLanguageDropdown).
 
 | Total | Passed | Failed | Blocked | Not tested |
 | --- | --- | --- | --- | --- |
-| 50 | 31 | 1 | 0 | 18 |
+| 59 | 43 | 1 | 0 | 15 |
 
 **Tester / platform / date:** Steve Kazock (macOS 27.2.1, Apple Silicon),
 using the Unity Editor 6000.0.67f1 and, for the tests with two players, a
 macOS build (Development Build) as the host. Groups A to D on 27.11.2026 and
-28.11.2026; groups E and F on 30.11.2026.
+28.11.2026; groups E and F on 30.11.2026; group G on 01.12.2026; second
+execution on the merge commit on 02.12.2026.
 
-**Overall result:** 31 Passed, 1 Failed, 0 Blocked, and 18 Not tested.
+**Overall result:** 43 Passed, 1 Failed, 0 Blocked, and 15 Not tested.
 The failed case 32 records an existing issue of SEE in host mode
 ([#1050](https://github.com/uni-bremen-agst/SEE/issues/1050)), not a defect
 of the transcription.
 
 **Fixes retested:** Case 14, after annotations such as "[Klack]" were
-filtered out of the transcript.
+filtered out of the transcript. The fixes made after the review, in group G.
 
-**Not covered by this run:** Windows and Linux; the 18 cases marked as
-Not tested; groups A to D on the commit of the user interface (except for
-case 12, executed again as E-8).
+**Executed again on the merge commit:** Groups E, F, and G, and the cases
+12, 13, and 24 to 27, with the same results.
+
+**Not covered by this run:** Windows and Linux; the 15 cases marked as
+Not tested; the other cases of groups A to D on the merge commit.
 
 Before concluding a run, keep the results in the tables, the index, and
 the totals consistent. A green automated run does not complete a manual case.
