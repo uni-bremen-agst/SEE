@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
@@ -35,7 +36,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// Whether the stack frames and variables of the last stop have been fetched; see
         /// <see cref="stateFetched"/>.
         /// </summary>
-        internal bool StateFetched => stateFetched && !IsRunning;
+        internal bool StateFetched => stateFetched && !IsRunning && !executionPending;
 
         /// <summary>The reason of the last stop (e.g. "Breakpoint", "Step"), or null.</summary>
         internal string LastStopReason => lastStopReason;
@@ -63,17 +64,94 @@ namespace SEE.UI.DebugAdapterProtocol
             return scopes;
         }
 
-        /// <summary>Queues a continue request (like the Continue button).</summary>
-        internal void Continue() => OnContinue();
+        /// <summary>
+        /// Queues a continue request, like the Continue button, and marks it as pending
+        /// (see <see cref="ExecutionPending"/>).
+        /// </summary>
+        internal void Continue() =>
+            RequestExecution(thread => adapterHost.SendRequest(new ContinueRequest { ThreadId = thread },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
 
-        /// <summary>Queues a step-over request (like the Step Over button).</summary>
-        internal void StepOver() => OnNext();
+        /// <summary>Like <see cref="Continue"/>, for a step over (the Step Over button).</summary>
+        internal void StepOver() =>
+            RequestExecution(thread => adapterHost.SendRequest(new NextRequest { ThreadId = thread, Granularity = steppingGranularity },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
 
-        /// <summary>Queues a step-in request (like the Step In button).</summary>
-        internal void StepIn() => OnStepIn();
+        /// <summary>Like <see cref="Continue"/>, for a step in (the Step In button).</summary>
+        internal void StepIn() =>
+            RequestExecution(thread => adapterHost.SendRequest(new StepInRequest { ThreadId = thread, Granularity = steppingGranularity },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
 
-        /// <summary>Queues a step-out request (like the Step Out button).</summary>
-        internal void StepOut() => OnStepOut();
+        /// <summary>Like <see cref="Continue"/>, for a step out (the Step Out button).</summary>
+        internal void StepOut() =>
+            RequestExecution(thread => adapterHost.SendRequest(new StepOutRequest { ThreadId = thread, Granularity = steppingGranularity },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
+
+        /// <summary>
+        /// Whether a continue or step request queued by <see cref="Continue"/>, <see cref="StepOver"/>,
+        /// <see cref="StepIn"/> or <see cref="StepOut"/> has not had an outcome yet: it is queued, or
+        /// the debug adapter has neither answered it nor reported a stop. While it is pending, the
+        /// state of the previous stop is outdated (see <see cref="StateFetched"/>).
+        /// </summary>
+        internal bool ExecutionPending => executionPending;
+
+        /// <summary>Why the last continue or step request failed, or null if it did not.</summary>
+        internal string LastExecutionError => lastExecutionError;
+
+        /// <summary>See <see cref="ExecutionPending"/>.</summary>
+        private volatile bool executionPending;
+
+        /// <summary>See <see cref="LastExecutionError"/>.</summary>
+        private volatile string lastExecutionError;
+
+        /// <summary>
+        /// Marks an execution request as pending, which hides the state of the previous stop at
+        /// once, and queues <paramref name="send"/>, which must send the request for the given
+        /// thread id with <see cref="OnExecutionAccepted"/> and <see cref="OnExecutionFailed"/>
+        /// as callbacks.
+        /// </summary>
+        /// <param name="send">Sends the request.</param>
+        private void RequestExecution(Action<int> send)
+        {
+            lastExecutionError = null;
+            executionPending = true;
+            actions.Enqueue(() =>
+            {
+                if (IsRunning || MainThread == null)
+                {
+                    // Nothing to continue; the request is dropped like that of a button.
+                    executionPending = false;
+                    return;
+                }
+                send(MainThread.Id);
+            });
+        }
+
+        /// <summary>
+        /// Called (on the thread of the debug adapter host) when the debug adapter has accepted
+        /// a pending execution request: the debuggee runs now. Debug adapters need not send a
+        /// continued event for a request, so <see cref="IsRunning"/> is set here. If the stop
+        /// has been reported already, nothing is left to do.
+        /// </summary>
+        private void OnExecutionAccepted()
+        {
+            if (executionPending)
+            {
+                IsRunning = true;
+                executionPending = false;
+            }
+        }
+
+        /// <summary>
+        /// Called (on the thread of the debug adapter host) when the debug adapter has rejected
+        /// a pending execution request; the debuggee stays at the previous stop.
+        /// </summary>
+        /// <param name="error">The reason.</param>
+        private void OnExecutionFailed(Exception error)
+        {
+            lastExecutionError = error.Message;
+            executionPending = false;
+        }
 
         /// <summary>
         /// Records that the state of a new stop is being fetched; called when
@@ -90,11 +168,27 @@ namespace SEE.UI.DebugAdapterProtocol
             }
         }
 
-        /// <summary>Records the reason of a stop.</summary>
+        /// <summary>
+        /// Records the reason of a stop. Called before <see cref="IsRunning"/> is set to false.
+        /// </summary>
         /// <param name="stoppedEvent">The stopped event.</param>
         private void RecordStop(StoppedEvent stoppedEvent)
         {
             lastStopReason = stoppedEvent.Reason.ToString();
+            if (executionPending)
+            {
+                // The stop is reported before the answer to the request. Without a continued
+                // event IsRunning is still false, so setting it to false would not fetch the
+                // state of the new stop; it is set to true first.
+                IsRunning = true;
+                executionPending = false;
+            }
+        }
+
+        /// <summary>Clears a pending execution request when the debuggee has ended.</summary>
+        private void ClearExecutionPending()
+        {
+            executionPending = false;
         }
 
         /// <summary>The breakpoints of <see cref="DebugBreakpointManager"/> as (path, line) pairs.</summary>

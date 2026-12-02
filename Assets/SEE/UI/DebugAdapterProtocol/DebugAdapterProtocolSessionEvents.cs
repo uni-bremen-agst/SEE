@@ -197,6 +197,7 @@ namespace SEE.UI.DebugAdapterProtocol
         private void OnTerminatedEvent(TerminatedEvent terminatedEvent)
         {
             ConsoleWindow.AddMessage("Terminated\n");
+            ClearExecutionPending();
             actions.Enqueue(() => Destroyer.Destroy(this));
         }
 
@@ -208,6 +209,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             OpenConsole();
             ConsoleWindow.AddMessage($"Exited with exit code {exitedEvent.ExitCode}\n", "Program", "Log");
+            ClearExecutionPending();
             actions.Enqueue(() => Destroyer.Destroy(this));
         }
 

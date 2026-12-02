@@ -57,10 +57,21 @@ namespace SEE.Tools.AI
                 return result;
             }
             result["running"] = session.IsDebuggeeRunning;
+            result["request_pending"] = session.ExecutionPending;
             if (!session.IsReady)
             {
                 result["message"] = "The debug session is starting.";
                 return result;
+            }
+            if (session.ExecutionPending)
+            {
+                result["message"] = "A continue or step request is being processed; the state of the previous "
+                                    + "stop is outdated. Ask again.";
+                return result;
+            }
+            if (session.LastExecutionError != null)
+            {
+                result["last_request_error"] = session.LastExecutionError;
             }
             if (session.IsDebuggeeRunning)
             {
@@ -297,9 +308,12 @@ namespace SEE.Tools.AI
                 ? AgentCommandServer.Error("No debug session. Ask the user to start one with the Run button of SEE's debugger.")
                 : !session.IsReady
                     ? AgentCommandServer.Error("The debug session is still starting.")
-                    : session.IsDebuggeeRunning
-                        ? AgentCommandServer.Error("The debuggee is running; it must be stopped at a breakpoint first.")
-                        : null;
+                    : session.ExecutionPending
+                        ? AgentCommandServer.Error("A continue or step request is still being processed; "
+                                                   + "call debug_status until the debuggee has stopped again.")
+                        : session.IsDebuggeeRunning
+                            ? AgentCommandServer.Error("The debuggee is running; it must be stopped at a breakpoint first.")
+                            : null;
             return error == null;
         }
 
