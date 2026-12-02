@@ -425,10 +425,16 @@ namespace SEE.Tools.AI
         /// shows only dependencies that really exist. If none is found within
         /// <see cref="MaxPathSteps"/> steps, the path jumps there and the message says so.
         /// The message lists the complete path, so the agent can report exactly that.
+        ///
+        /// If <paramref name="exact"/> is true, no nodes are inserted: the path consists of exactly
+        /// the given nodes, and consecutive nodes without a drawn edge between them are shown as
+        /// gaps. This is for observed sequences, e.g. the hits of probes, where an inserted node
+        /// would claim an execution that was not observed.
         /// </summary>
         /// <param name="idsOrNames">Node IDs or source names, in path order; at least two.</param>
+        /// <param name="exact">Whether to show exactly the given nodes, without searching connections.</param>
         /// <returns>Success with the node IDs of the complete path, or a failure naming the nodes not found.</returns>
-        internal EffectResult ShowPath(IEnumerable<string> idsOrNames)
+        internal EffectResult ShowPath(IEnumerable<string> idsOrNames, bool exact = false)
         {
             List<GameObject> nodes = new();
             List<string> missing = new();
@@ -471,7 +477,8 @@ namespace SEE.Tools.AI
                     path.Add(to);
                     continue;
                 }
-                List<(GameObject node, EdgeOperator edge)> route = ShortestDrawnRoute(from, to, out bool reversed);
+                bool reversed = false;
+                List<(GameObject node, EdgeOperator edge)> route = exact ? null : ShortestDrawnRoute(from, to, out reversed);
                 if (route != null)
                 {
                     foreach ((GameObject node, EdgeOperator edge) in route)
@@ -502,8 +509,11 @@ namespace SEE.Tools.AI
             }
             if (gaps.Count > 0)
             {
-                message += $" No connection within {MaxPathSteps} steps for: {string.Join("; ", gaps)}; "
-                           + "the path jumps there. Do not claim a dependency for these.";
+                message += exact
+                    ? $" No direct edge for: {string.Join("; ", gaps)}; the path jumps there without "
+                      + "searching connections. Do not claim a dependency for these."
+                    : $" No connection within {MaxPathSteps} steps for: {string.Join("; ", gaps)}; "
+                      + "the path jumps there. Do not claim a dependency for these.";
             }
             if (MoveCameraOnFocus && DesktopPlayerMovement.Local == null)
             {

@@ -143,8 +143,15 @@ TOOLS = [
                        "while the camera follows; ends with an overview of the whole path. Give at least two "
                        "nodes in order; usually just the start and the end. SEE finds the shortest connection "
                        "in the dependency data between nodes that are not directly connected, and the result "
-                       "lists the complete path. Report that path; do not add steps of your own.",
-        "inputSchema": {"type": "object", "properties": {"targets": TARGETS}, "required": ["targets"]},
+                       "lists the complete path. Report that path; do not add steps of your own. With exact, "
+                       "SEE shows exactly the given nodes and leaves gaps where no direct edge exists (for "
+                       "observed sequences such as probe hits).",
+        "inputSchema": {"type": "object",
+                        "properties": {"targets": TARGETS,
+                                       "exact": {"type": "boolean",
+                                                 "description": "Show exactly the given nodes, without "
+                                                                "inserting connections (default false)."}},
+                        "required": ["targets"]},
     },
     {
         "name": "show_neighbors",

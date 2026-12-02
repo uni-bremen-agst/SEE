@@ -434,7 +434,8 @@ def show_in_see(see, project_root, probes, hits, show_path):
     if len(path) < 2:
         return path, "Path not shown: the hits lie in fewer than two SEE nodes."
     shown = path[:MAX_PATH_STEPS]
-    is_error, text = see("show_path", {"targets": shown})
+    # exact: the observed sequence only; SEE must not insert nodes that were never hit.
+    is_error, text = see("show_path", {"targets": shown, "exact": True})
     try:
         message = json.loads(text).get("message", text)
     except json.JSONDecodeError:

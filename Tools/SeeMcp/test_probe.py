@@ -194,7 +194,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual([h["values"].get("i") for h in answer["hits"]], ["1", "2", None])
         self.assertEqual(answer["hits"][-1]["values"], {"total": "183"})
         self.assertEqual(answer["path"], ["n4", "n5"])
-        self.assertEqual(see.calls[-1], ("show_path", {"targets": ["n4", "n5"]}))
+        self.assertEqual(see.calls[-1], ("show_path", {"targets": ["n4", "n5"], "exact": True}))
         with open(os.path.join(self.folder, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
 
