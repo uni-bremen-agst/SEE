@@ -16,6 +16,7 @@ Only the Python standard library is used.
 
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -65,6 +66,64 @@ def statement(language, probe_id, expressions):
     raise ProbeError(f"Unsupported language '{language}'.")
 
 
+CSHARP_HEADER_KEYWORDS = ("if", "for", "foreach", "while", "using", "lock", "fixed")
+"""C# statements whose body may be a single statement without braces, when followed by (...)."""
+
+CSHARP_BARE_HEADERS = re.compile(r"(?:^|\W)(else|do)$")
+"""C# statements whose body may be a single statement without braces, when they end a line."""
+
+MAX_HEADER_LINES = 50
+"""How many lines above a probe are searched for the start of a parenthesized statement header."""
+
+
+def csharp_code(line):
+    """line without string and character literals (kept as empty quotes) and without a // comment."""
+    line = re.sub(r'@"(?:""|[^"])*"', '""', line)
+    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+    line = re.sub(r"'(?:\\.|[^'\\])+'", "''", line)
+    comment = line.find("//")
+    return (line if comment < 0 else line[:comment]).strip()
+
+
+def unbraced_header(lines, index):
+    """The keyword of the C# statement whose unbraced body begins at lines[index], or None.
+
+    A statement inserted there would become the body instead, and the original body would no
+    longer be controlled by the statement (e.g. it would run unconditionally after an if).
+    Blank lines, comment lines and preprocessor lines above the probe are skipped.
+    """
+    code = []  # the code of the lines above, nearest first
+    for candidate in range(index - 1, max(-1, index - 1 - MAX_HEADER_LINES), -1):
+        text = csharp_code(lines[candidate])
+        if not text or text.startswith(("/*", "*", "#")):
+            continue
+        code.append(text)
+    if not code:
+        return None
+    bare = CSHARP_BARE_HEADERS.search(code[0])
+    if bare:
+        return bare.group(1)
+    if not code[0].endswith(")"):
+        return None
+    # Find the "(" matching the final ")" and the word before it.
+    depth = 0
+    for number, text in enumerate(code):
+        for position in range(len(text) - 1, -1, -1):
+            if text[position] == ")":
+                depth += 1
+            elif text[position] == "(":
+                depth -= 1
+                if depth == 0:
+                    before = text[:position].rstrip()
+                    for earlier in code[number + 1:]:
+                        if before:
+                            break
+                        before = earlier
+                    word = re.search(r"(\w+)$", before)
+                    return word.group(1) if word and word.group(1) in CSHARP_HEADER_KEYWORDS else None
+    return None
+
+
 def instrument(text, insertions, language):
     """Inserts log statements into the source text of one file.
 
@@ -72,12 +131,22 @@ def instrument(text, insertions, language):
     (1-based) with the indentation of that line, or of the closest non-blank line above it
     if that line is blank. Insertion runs bottom-up, so the given lines refer to the original file.
     The line ending style of the file is kept.
+
+    A C# line that is the unbraced body of if, else, for, foreach, while, do, using, lock or
+    fixed is rejected: the inserted statement would take the place of the body and change
+    what the program does.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
-    for line, probe_id, expressions in sorted(insertions, key=lambda i: i[0], reverse=True):
+    for line, _, _ in insertions:
         if not 1 <= line <= len(lines):
             raise ProbeError(f"Line {line} is outside the file (1..{len(lines)}).")
+        keyword = unbraced_header(lines, line - 1) if language == "csharp" else None
+        if keyword:
+            raise ProbeError(f"Line {line} is where the body of an '{keyword}' starts; a probe there would become "
+                             f"that body and change what the program does. Probe the line of the '{keyword}' "
+                             "instead, or a line inside its braces.")
+    for line, probe_id, expressions in sorted(insertions, key=lambda i: i[0], reverse=True):
         indentation = ""
         for candidate in range(line - 1, -1, -1):
             if lines[candidate].strip():
@@ -452,7 +521,8 @@ TOOL = {
         "log statements and running the program. Works in a disposable copy of the project (git worktree, "
         "or a folder copy outside git); the user's files are never changed. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
-        "declaration, brace, else or case line) where the expressions are in scope. Supports C# (.cs) and "
+        "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
+        "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
         "from an inserted line: move the probe)."

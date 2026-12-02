@@ -89,6 +89,51 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn("System.Convert.ToString(values[i], System.Globalization.CultureInfo.InvariantCulture)", text)
         self.assertTrue(text.endswith(");"))
 
+    UNBRACED = textwrap.dedent("""\
+        void M(bool enabled, int[] values)
+        {
+            if (enabled)
+                DoWork();
+            if (enabled &&
+                values.Length > 0) // a comment
+                // another comment
+
+                DoWork();
+            foreach (int v in values)
+                DoWork(v);
+            if (enabled) { DoWork(); }
+            else
+                DoWork();
+            do
+                DoWork();
+            while (enabled);
+            if (enabled)
+            {
+                DoWork(")(");
+            }
+            Log(values.Length);
+            DoWork();
+        }
+    """)
+    """C# whose bodies start at lines 4, 9, 11, 14, 16 and 19 (a brace after an if); lines 3, 20, 22, 23 are safe."""
+
+    def test_unbraced_csharp_bodies_are_rejected(self):
+        for line, keyword in [(4, "if"), (9, "if"), (11, "foreach"), (14, "else"), (16, "do"), (19, "if")]:
+            with self.subTest(line=line):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(self.UNBRACED, [(line, 0, [])], "csharp")
+                self.assertIn(f"body of an '{keyword}'", str(raised.exception))
+
+    def test_braced_csharp_lines_are_accepted(self):
+        for line in (3, 20, 22, 23):
+            with self.subTest(line=line):
+                result = probe.instrument(self.UNBRACED, [(line, 0, [])], "csharp").splitlines()
+                self.assertIn("@@SEE-PROBE@@", result[line - 1])
+
+    def test_unbraced_rejection_happens_before_any_insertion(self):
+        with self.assertRaises(probe.ProbeError):
+            probe.instrument(self.UNBRACED, [(22, 0, []), (4, 1, [])], "csharp")
+
     def test_line_outside_file_is_rejected(self):
         with self.assertRaises(probe.ProbeError):
             probe.instrument("x = 1\n", [(5, 0, [])], "python")
