@@ -40,7 +40,7 @@ namespace SEE.Controls.KeyActions
         /// <param name="path">Expected default keyboard control.</param>
         [TestCase("Help", "<Keyboard>/h")]
         [TestCase("ToggleMenu", "<Keyboard>/space")]
-        [TestCase("ToggleSettings", "<Keyboard>/pause")]
+        [TestCase("ToggleSettings", "<Keyboard>/j")]
         [TestCase("ConfigMenu", "<Keyboard>/k")]
         [TestCase("ToggleBrowser", "<Keyboard>/f4")]
         [TestCase("ToggleMirror", "<Keyboard>/f8")]

@@ -44,6 +44,7 @@ Für diesen Zwischenstand kann die Migration als im SEE-Code umgesetzt gelten. `
 ## Aktuelle Risiken
 
 - Press-, Hold- und Release-Zeitpunkte müssen bei den migrierten Interaktionen gleich bleiben.
+- Die Control-Pfade bezeichnen physische Tastenpositionen und verwenden derzeit US-Tastennamen. Auf einer deutschen Tastatur kann die gedrückte Taste Ö daher beispielsweise als `;` angezeigt werden; die Aktion wird trotzdem über dieselbe physische Position ausgelöst.
 - Die jetzige Konfliktprüfung ist auf einzelne Tastaturtasten ausgelegt. Modifier-Kombinationen, mehrere Bindings pro Aktion, Gamepad und weitere Geräte erfordern ein eigenes Verhalten.
 - Bestehende Nutzerbelegungen dürfen beim Wechsel auf das neue Speicherformat nicht zurückgesetzt werden.
 - ZFBrowser, SimpleFileBrowser, Dissonance und verwendete UI-Plugins bestimmen, ob `Both` am Ende entfallen kann.
