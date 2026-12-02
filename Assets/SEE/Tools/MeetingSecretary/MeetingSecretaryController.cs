@@ -5,6 +5,7 @@ using Cysharp.Threading.Tasks;
 using SEE.Controls.KeyActions;
 using SEE.Net;
 using SEE.Net.Actions;
+using SEE.UI;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using Unity.Netcode;
@@ -17,7 +18,7 @@ namespace SEE.Tools.MeetingSecretary
     /// to all players as text.
     ///
     /// The transcription is off at every start and is turned on and off by the
-    /// local player with a keyboard shortcut. Only the player's own microphone
+    /// local player, e.g., with a keyboard shortcut. Only the player's own microphone
     /// is transcribed, and only while the player is not muted. The audio is
     /// processed on this computer and kept in memory only.
     /// </summary>
@@ -62,15 +63,21 @@ namespace SEE.Tools.MeetingSecretary
         private UtteranceSegmenter segmenter;
 
         /// <summary>
-        /// True while the transcription is on.
+        /// True if the user asked to turn the transcription off while it was
+        /// starting. Then it must not be turned on once the speech model is loaded.
         /// </summary>
-        private bool isOn;
+        private bool stopRequested;
 
         /// <summary>
-        /// True while the transcription is being turned on, which may take a while
-        /// if the speech model must be downloaded.
+        /// Whether the transcription is off, starting, or on. Starting may take
+        /// a while if the speech model must be downloaded.
         /// </summary>
-        private bool isTurningOn;
+        public TranscriptionState State { get; private set; } = TranscriptionState.Off;
+
+        /// <summary>
+        /// Called with the new state whenever <see cref="State"/> has changed.
+        /// </summary>
+        public event Action<TranscriptionState> OnStateChanged;
 
         /// <summary>
         /// True if the local player was muted when the audio was processed the last
@@ -108,7 +115,7 @@ namespace SEE.Tools.MeetingSecretary
         private void OnDestroy()
         {
             transcriber.OnTranscribed -= OnTranscribed;
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 TurnOff(leaving: true);
             }
@@ -127,20 +134,65 @@ namespace SEE.Tools.MeetingSecretary
         {
             if (SEEInput.ToggleTranscription())
             {
-                if (isOn)
-                {
-                    TurnOff(leaving: false);
-                }
-                else if (!isTurningOn)
-                {
-                    TurnOnAsync().Forget();
-                }
+                // The shortcut reverses what the user asked for last.
+                bool wantsOn = State == TranscriptionState.Off
+                               || (State == TranscriptionState.Starting && stopRequested);
+                SetActive(wantsOn);
             }
 
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 ProcessAudio();
             }
+        }
+
+        /// <summary>
+        /// Turns the transcription on or off. This is the only way to do so,
+        /// no matter whether the user uses the keyboard shortcut or the settings.
+        /// </summary>
+        /// <param name="active">True to turn the transcription on, false to turn it off.</param>
+        public void SetActive(bool active)
+        {
+            switch (State)
+            {
+                case TranscriptionState.Off:
+                    if (active)
+                    {
+                        TurnOnAsync().Forget();
+                    }
+                    break;
+                case TranscriptionState.Starting:
+                    // The start cannot be interrupted. If the user does not want the
+                    // transcription anymore, it is given up as soon as the start is over.
+                    if (!active && !stopRequested)
+                    {
+                        ShowNotification.Info(notificationTitle, "The transcription will stay off.");
+                    }
+                    stopRequested = !active;
+                    break;
+                case TranscriptionState.On:
+                    if (!active)
+                    {
+                        TurnOff(leaving: false);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Sets <see cref="State"/> to <paramref name="newState"/> and tells
+        /// the user interface about it.
+        /// </summary>
+        /// <param name="newState">The new state.</param>
+        private void ChangeState(TranscriptionState newState)
+        {
+            if (State == newState)
+            {
+                return;
+            }
+            State = newState;
+            UIOverlay.SetTranscriptionState(newState);
+            OnStateChanged?.Invoke(newState);
         }
 
         /// <summary>
@@ -150,9 +202,10 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private async UniTaskVoid TurnOnAsync()
         {
-            isTurningOn = true;
+            stopRequested = false;
             // The first audio is handled like the audio after an unmuting.
             wasMuted = true;
+            ChangeState(TranscriptionState.Starting);
             try
             {
                 ITranscriptAudioSource source = CreateAudioSource();
@@ -170,7 +223,10 @@ namespace SEE.Tools.MeetingSecretary
                 // loaded, nobody waits for the model anymore.
                 CancellationToken cancellationToken = this.GetCancellationTokenOnDestroy();
                 bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription, cancellationToken);
-                if (this == null || !started)
+                // While the model was loading, this component may have been destroyed,
+                // or the user may have asked to turn the transcription off again. In the
+                // latter case, the other players are not told anything.
+                if (this == null || !started || cancellationToken.IsCancellationRequested || stopRequested)
                 {
                     transcriber.Stop();
                     return;
@@ -191,7 +247,7 @@ namespace SEE.Tools.MeetingSecretary
                 // What was said before the players were told must not be transcribed.
                 DiscardSamples();
                 reportedDroppedSamples = source.DroppedSamples;
-                isOn = true;
+                ChangeState(TranscriptionState.On);
 
                 Publish(TranscriptEntryKind.Started, "", DateTime.UtcNow);
                 ShowNotification.Info(notificationTitle,
@@ -199,7 +255,11 @@ namespace SEE.Tools.MeetingSecretary
             }
             finally
             {
-                isTurningOn = false;
+                stopRequested = false;
+                if (this != null && State != TranscriptionState.On)
+                {
+                    ChangeState(TranscriptionState.Off);
+                }
             }
         }
 
@@ -211,7 +271,7 @@ namespace SEE.Tools.MeetingSecretary
         /// is still available.</param>
         private void TurnOff(bool leaving)
         {
-            isOn = false;
+            ChangeState(TranscriptionState.Off);
             audioSource.Stop();
             audioSource = null;
             segmenter = null;
@@ -357,7 +417,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="spokenAt">When the utterance was spoken (UTC).</param>
         private void OnTranscribed(string text, DateTime spokenAt)
         {
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 Publish(TranscriptEntryKind.Speech, text, spokenAt);
             }
