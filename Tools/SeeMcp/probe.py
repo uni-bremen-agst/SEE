@@ -14,6 +14,7 @@ This is source-level instrumentation; it needs no debugger, so it works for ever
 Only the Python standard library is used.
 """
 
+import collections
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
@@ -31,6 +33,13 @@ DEFAULT_TIMEOUT_S = 120
 DEFAULT_MAX_HITS = 200
 MAX_VALUE_LENGTH = 200
 OUTPUT_TAIL_LINES = 40
+MAX_LINE_LENGTH = 64 * 1024
+"""Longer output lines are cut (in bytes while reading)."""
+MAX_HITS_LIMIT = 10_000
+"""Upper bound for max_hits, so the kept hits stay small."""
+READ_SIZE = 64 * 1024
+READER_GRACE_S = 5
+"""How long to wait for the rest of the output after the command has ended."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
 
@@ -290,10 +299,82 @@ def kill_tree(process):
         process.kill()
 
 
-def run_command(command, directory, timeout_s):
-    """Runs command in the system shell in directory; returns (exit code or None, output, timed out).
+class OutputCollector:
+    """Takes the output of the command line by line and keeps only what the answer needs.
 
-    stdout and stderr are merged, so the marker lines keep their order relative to the program output.
+    The output is never kept as a whole, so a probe in a hot loop cannot exhaust the memory:
+    only the first max_hits hits and the last OUTPUT_TAIL_LINES lines without a marker are kept;
+    the other hits are only counted. Lines are cut to MAX_LINE_LENGTH characters.
+    probes: the normalized probes (dicts with file, line, expressions), indexed by probe id.
+    """
+
+    def __init__(self, probes, max_hits):
+        self.probes = probes
+        self.max_hits = max_hits
+        self.hits = []
+        self.total = 0
+        self.counts = [0] * len(probes)
+        self.tail = collections.deque(maxlen=OUTPUT_TAIL_LINES)
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def close(self):
+        """Ignores all further output, e.g. of a process the command left running."""
+        with self.lock:
+            self.closed = True
+
+    def add_line(self, raw):
+        """Takes one line of output (without its line break)."""
+        with self.lock:
+            if not self.closed:
+                self._add_line(raw)
+
+    def _add_line(self, raw):
+        start = raw.find(MARKER)
+        if start < 0:
+            self.tail.append(raw[:MAX_LINE_LENGTH])
+            return
+        fields = raw[start + len(MARKER):].split("\t")[1:]
+        if not fields or not fields[0].isdigit() or int(fields[0]) >= len(self.probes):
+            return
+        probe_id = int(fields[0])
+        self.total += 1
+        self.counts[probe_id] += 1
+        if len(self.hits) < self.max_hits:
+            probe = self.probes[probe_id]
+            values = {expression: shorten(value) for expression, value in zip(probe["expressions"], fields[1:])}
+            self.hits.append({"seq": self.total, "file": probe["file"], "line": probe["line"], "values": values})
+
+    def read(self, stream):
+        """Reads stream (bytes) to its end and adds its lines; a line longer than MAX_LINE_LENGTH bytes is cut."""
+        line = bytearray()
+        cut = False
+        while True:
+            chunk = stream.read1(READ_SIZE) if hasattr(stream, "read1") else stream.read(READ_SIZE)
+            if not chunk:
+                break
+            pieces = chunk.split(b"\n")
+            for index, piece in enumerate(pieces):
+                if not cut:
+                    line += piece[:MAX_LINE_LENGTH - len(line)]
+                    cut = len(line) >= MAX_LINE_LENGTH
+                if index < len(pieces) - 1:  # the piece ended with a line break
+                    self.add_line(line.decode("utf-8", errors="replace").rstrip("\r"))
+                    line.clear()
+                    cut = False
+        if line:
+            self.add_line(line.decode("utf-8", errors="replace").rstrip("\r"))
+
+    def tail_text(self):
+        """The kept lines without a marker."""
+        return "\n".join(self.tail)
+
+
+def run_command(command, directory, timeout_s, collector):
+    """Runs command in the system shell in directory; returns (exit code or None, timed out).
+
+    stdout and stderr are merged, so the marker lines keep their order relative to the program
+    output. The output is passed to collector while the command runs.
     """
     process = subprocess.Popen(
         command, shell=True, cwd=directory,
@@ -301,42 +382,33 @@ def run_command(command, directory, timeout_s):
         env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
         start_new_session=os.name != "nt",
     )
+    reader = threading.Thread(target=collector.read, args=(process.stdout,), daemon=True)
+    reader.start()
     try:
-        output, _ = process.communicate(timeout=timeout_s)
+        process.wait(timeout=timeout_s)
         timed_out = False
     except subprocess.TimeoutExpired:
         kill_tree(process)
-        output, _ = process.communicate()
+        process.wait()
         timed_out = True
-    text = output.decode("utf-8", errors="replace")
-    return (None if timed_out else process.returncode), text, timed_out
+    # A process the command left running in the background may keep the output open;
+    # its output is not waited for.
+    reader.join(READER_GRACE_S)
+    collector.close()
+    if not reader.is_alive():
+        process.stdout.close()
+    return (None if timed_out else process.returncode), timed_out
 
 
 def parse_hits(output, probes, max_hits):
-    """The marker lines in output as hits, in order.
+    """The marker lines in the text output as hits, in order; see OutputCollector.
 
-    probes: the normalized probes (dicts with file, line, expressions), indexed by probe id.
-    Only the first max_hits hits are returned; values are cut to MAX_VALUE_LENGTH characters.
     Returns (hits, total number of hits, number of hits per probe id).
     """
-    hits = []
-    total = 0
-    counts = [0] * len(probes)
+    collector = OutputCollector(probes, max_hits)
     for raw in output.splitlines():
-        start = raw.find(MARKER)
-        if start < 0:
-            continue
-        fields = raw[start + len(MARKER):].split("\t")[1:]
-        if not fields or not fields[0].isdigit() or int(fields[0]) >= len(probes):
-            continue
-        probe = probes[int(fields[0])]
-        total += 1
-        counts[int(fields[0])] += 1
-        if len(hits) < max_hits:
-            values = {expression: shorten(value)
-                      for expression, value in zip(probe["expressions"], fields[1:])}
-            hits.append({"seq": total, "file": probe["file"], "line": probe["line"], "values": values})
-    return hits, total, counts
+        collector.add_line(raw)
+    return collector.hits, collector.total, collector.counts
 
 
 def shorten(value):
@@ -476,16 +548,17 @@ def run_probes(arguments, see):
     if not os.path.isdir(project_root):
         raise ProbeError(f"Project folder not found: {project_root}")
     timeout_s = int(arguments.get("timeout_s") or DEFAULT_TIMEOUT_S)
-    max_hits = int(arguments.get("max_hits") or DEFAULT_MAX_HITS)
+    max_hits = min(max(1, int(arguments.get("max_hits") or DEFAULT_MAX_HITS)), MAX_HITS_LIMIT)
 
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
-        exit_code, output, timed_out = run_command(command, copy.root, timeout_s)
+        collector = OutputCollector(probes, max_hits)
+        exit_code, timed_out = run_command(command, copy.root, timeout_s, collector)
     finally:
         copy.close()
 
-    hits, total, counts = parse_hits(output, probes, max_hits)
+    hits, total, counts = collector.hits, collector.total, collector.counts
     for probe, count in zip(probes, counts):
         probe["hits"] = count
         del probe["language"]
@@ -516,8 +589,7 @@ def run_probes(arguments, see):
         "see": see_message,
     }
     if failed or total == 0 or exit_code != 0:
-        answer["output_tail"] = "\n".join(line for line in output.splitlines()[-OUTPUT_TAIL_LINES:]
-                                          if MARKER not in line)
+        answer["output_tail"] = collector.tail_text()
     return answer
 
 
@@ -570,7 +642,8 @@ TOOL = {
                 },
             },
             "timeout_s": {"type": "integer", "description": f"Time limit in seconds (default {DEFAULT_TIMEOUT_S})."},
-            "max_hits": {"type": "integer", "description": f"Maximum hits returned (default {DEFAULT_MAX_HITS})."},
+            "max_hits": {"type": "integer", "description": f"Maximum hits returned (default {DEFAULT_MAX_HITS}, "
+                                                                f"at most {MAX_HITS_LIMIT}); further hits are only counted."},
             "show_path": {"type": "boolean", "description": "Show the execution path in SEE (default true)."},
         },
         "required": ["command", "probes"],

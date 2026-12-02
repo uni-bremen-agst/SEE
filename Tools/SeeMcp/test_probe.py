@@ -3,6 +3,7 @@
 Run from the repository root: python -m unittest discover -s Tools/SeeMcp
 """
 
+import io
 import json
 import os
 import subprocess
@@ -162,6 +163,29 @@ class ParseTest(unittest.TestCase):
         hits, total, _ = probe.parse_hits("@@SEE-PROBE@@\t7\n@@SEE-PROBE@@\tx\n", self.PROBES, 10)
         self.assertEqual((hits, total), ([], 0))
 
+    def test_streamed_output_keeps_only_requested_hits_and_a_bounded_tail(self):
+        long_line = b"y" * (probe.MAX_LINE_LENGTH + 1000)
+        data = (b"@@SEE-PROBE@@\t0\t1\t2\r\n" * 1000 + long_line + b"\n"
+                + b"".join(b"line %d\r\n" % n for n in range(100)) + b"last without line break")
+        collector = probe.OutputCollector(self.PROBES, 3)
+        collector.read(io.BufferedReader(io.BytesIO(data), buffer_size=7))  # lines span many chunks
+        self.assertEqual((len(collector.hits), collector.total, collector.counts), (3, 1000, [1000, 0]))
+        self.assertEqual(collector.hits[0]["values"], {"i": "1", "total": "2"})
+        self.assertEqual(len(collector.tail), probe.OUTPUT_TAIL_LINES)
+        self.assertEqual(collector.tail[-1], "last without line break")
+        self.assertEqual(collector.tail[-2], "line 99")
+
+    def test_long_lines_are_cut(self):
+        collector = probe.OutputCollector(self.PROBES, 3)
+        collector.read(io.BytesIO(b"y" * (probe.MAX_LINE_LENGTH * 3) + b"\nnext\n"))
+        self.assertEqual(list(collector.tail), ["y" * probe.MAX_LINE_LENGTH, "next"])
+
+    def test_output_after_close_is_ignored(self):
+        collector = probe.OutputCollector(self.PROBES, 3)
+        collector.close()
+        collector.add_line("@@SEE-PROBE@@\t1")
+        self.assertEqual((collector.total, list(collector.tail)), (0, []))
+
     def test_collapse(self):
         self.assertEqual(probe.collapse(["a", "a", None, "b", "b", "a"]), ["a", "b", "a"])
 
@@ -222,6 +246,15 @@ class RunTest(unittest.TestCase):
                                   no_see)
         self.assertFalse(answer["ok"])
         self.assertIn("NameError", answer["output_tail"])
+
+    def test_hot_loop_counts_all_hits_but_keeps_max_hits(self):
+        with open(os.path.join(self.folder, "hot.py"), "w", encoding="utf-8") as stream:
+            stream.write("for i in range(200000):\n    pass\n")
+        answer = probe.run_probes(self.arguments(command=f'"{sys.executable}" hot.py', max_hits=5,
+                                                 probes=[{"file": "hot.py", "line": 2, "expressions": ["i"]}]), no_see)
+        self.assertTrue(answer["ok"], answer["message"])
+        self.assertEqual((answer["hits_total"], len(answer["hits"])), (200000, 5))
+        self.assertEqual(answer["hits"][-1]["values"], {"i": "4"})
 
     def test_timeout(self):
         with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
