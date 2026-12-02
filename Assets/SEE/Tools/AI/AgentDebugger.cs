@@ -126,7 +126,9 @@ namespace SEE.Tools.AI
             // Checked before anything changes: code windows showing the file assume that
             // a breakpoint lies within it. Removing is allowed anywhere, so a breakpoint left
             // behind a file that became shorter can still be removed.
-            if (add && !TryCheckLine(path, line.Value, out problem))
+            // path uses '\' like the code window's breakpoint keys; the file is read with the
+            // separator of the platform.
+            if (add && !TryCheckLine(path.Replace('\\', Path.DirectorySeparatorChar), line.Value, out problem))
             {
                 return AgentCommandServer.Error(problem);
             }
