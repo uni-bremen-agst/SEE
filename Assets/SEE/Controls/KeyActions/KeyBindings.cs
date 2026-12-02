@@ -328,7 +328,13 @@ namespace SEE.Controls.KeyActions
             }
 
             string candidatePath = null;
-            activeRebinding = action.PerformInteractiveRebinding()
+            bool actionWasEnabled = action.enabled;
+            if (actionWasEnabled)
+            {
+                action.Disable();
+            }
+
+            InputActionRebindingExtensions.RebindingOperation rebindOperation = action.PerformInteractiveRebinding()
                 .WithControlsHavingToMatchPath("<Keyboard>")
                 .WithCancelingThrough("<Keyboard>/escape")
                 // Keep the action unchanged until the user confirms the new binding.
@@ -338,6 +344,10 @@ namespace SEE.Controls.KeyActions
                     string path = candidatePath;
                     operation.Dispose();
                     activeRebinding = null;
+                    if (actionWasEnabled)
+                    {
+                        action.Enable();
+                    }
                     if (string.IsNullOrEmpty(path))
                     {
                         cancelled?.Invoke();
@@ -351,18 +361,37 @@ namespace SEE.Controls.KeyActions
                 {
                     operation.Dispose();
                     activeRebinding = null;
+                    if (actionWasEnabled)
+                    {
+                        action.Enable();
+                    }
                     cancelled?.Invoke();
                 });
-            activeRebinding.Start();
+            activeRebinding = rebindOperation;
+            try
+            {
+                rebindOperation.Start();
+            }
+            catch
+            {
+                activeRebinding = null;
+                rebindOperation.Dispose();
+                if (actionWasEnabled)
+                {
+                    action.Enable();
+                }
+                throw;
+            }
         }
 
         internal static void CancelInteractiveRebind()
         {
             if (activeRebinding != null)
             {
-                activeRebinding.Cancel();
-                activeRebinding.Dispose();
+                InputActionRebindingExtensions.RebindingOperation operation = activeRebinding;
                 activeRebinding = null;
+                // Cancel invokes the registered callback synchronously, which owns disposal.
+                operation.Cancel();
             }
         }
 
