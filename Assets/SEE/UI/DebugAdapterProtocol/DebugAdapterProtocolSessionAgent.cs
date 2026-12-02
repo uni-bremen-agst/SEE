@@ -123,7 +123,15 @@ namespace SEE.UI.DebugAdapterProtocol
                     executionPending = false;
                     return;
                 }
-                send(MainThread.Id);
+                try
+                {
+                    send(MainThread.Id);
+                }
+                catch (Exception e)
+                {
+                    // E.g. the adapter host has stopped; without this the request would stay pending.
+                    OnExecutionFailed(e);
+                }
             });
         }
 
