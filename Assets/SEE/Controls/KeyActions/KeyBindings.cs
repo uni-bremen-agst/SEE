@@ -53,11 +53,11 @@ namespace SEE.Controls.KeyActions
         {
             /// <summary>Schema version, serialized under the existing lowercase JSON field name.</summary>
             [JsonProperty("version")]
-            private int Version { get; set; }
+            internal int Version { get; set; }
 
             /// <summary>Override payload, serialized under the existing lowercase JSON field name.</summary>
             [JsonProperty("overrides")]
-            private string Overrides { get; set; }
+            internal string Overrides { get; set; }
         }
 
         /// <summary>

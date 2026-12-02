@@ -103,15 +103,15 @@ namespace SEE.Controls.KeyActions
         {
             /// <summary>Legacy Unity key name, when importing old settings.</summary>
             [JsonProperty("KeyCode")]
-            private string KeyCode { get; set; }
+            internal string KeyCode { get; set; }
 
             /// <summary>Input System control path, when present in path-based settings.</summary>
             [JsonProperty("BindingPath")]
-            private string BindingPath { get; set; }
+            internal string BindingPath { get; set; }
 
             /// <summary>Descriptive name of the action shown to the user.</summary>
             [JsonProperty("ActionName")]
-            private string ActionName { get; set; }
+            internal string ActionName { get; set; }
 
             /// <summary>Returns the legacy key name and action name as a short diagnostic.</summary>
             /// <returns>A concise representation of this entry.</returns>
