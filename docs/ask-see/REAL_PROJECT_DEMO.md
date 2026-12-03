@@ -69,31 +69,22 @@ dotnet Demo\bin\Debug\net8.0\Demo.dll
 
 The program prints two lines and then hangs on the empty key (Ctrl+C to stop).
 
-If the build of the 2019 `Algorithms.csproj` fails because of old analyzers or StyleCop
-warnings treated as errors, add `-p:TreatWarningsAsErrors=false` to the build command.
+With the .NET 8 SDK (8.0.428), the 2019 projects build with 0 warnings, StyleCop included.
 
-**Load it in SEE:**
+**Load it in SEE:** I used a GXL file rather than the LSP import, because the LSP import
+needs OmniSharp and has not been tried with SEE here. A small Roslyn tool (kept in
+`C:\SEE\real-demo\gxlgen`) generates `C:\SEE\real-demo\Vigenere.gxl` for `Demo` and
+`Algorithms\Encoders`: namespaces, classes, methods with line ranges and metrics, and call
+edges. Regenerate it after code changes:
 
-1. Play the scene **SEENewWorld** and select the `CodeCity` object.
-2. Under Data, use an LSP graph provider (`LSPGraphProvider`, server Omnisharp) and set
-   the source path to `C:\SEE\real-demo\vigenere\Algorithms` (only that folder, so the city
-   stays small). I did not try this import myself; if the field names differ, look for
-   "LSP" in the provider list.
-3. Load Data, then Draw Data.
-4. If OmniSharp is not available, use a GXL produced by another tool instead, like
-   `C:\SEE\debug-demo\DebugDemo.gxl`. The source path must still point at the clone so
-   the code windows work.
+```powershell
+dotnet run --project C:\SEE\real-demo\gxlgen -- C:\SEE\real-demo\vigenere C:\SEE\real-demo\Vigenere.gxl Vigenere Demo Algorithms/Encoders
+```
 
-**Ask SEE (example prompts):**
-
-- "Why does Encode hang for an empty key? Use probe_run in AppendKey with
-  `keyBuilder.Length` and `length`; command
-  `dotnet build Demo -c Debug && dotnet Demo/bin/Debug/net8.0/Demo.dll`, timeout 60."
-  Expected: many hits with `keyBuilder.Length == 0`; probe_run stops at `max_hits` or the
-  timeout and SEE shows the path `Encode → Cipher → AppendKey`.
-- "Start the demo under the debugger (debug_start, program
-  `C:\SEE\real-demo\vigenere\Demo\bin\Debug\net8.0\Demo.dll`), stop in AppendKey when key is
-  empty and show me the variables."
+`C:\SEE\real-demo\Vigenere.cfg` is `C:\SEE\debug-demo\DebugDemo.cfg` with its three paths
+changed: the config itself, the project folder `C:/SEE/real-demo/vigenere`, and the GXL.
+Load it like DebugDemo.cfg. The steps and the demo question are in [TEST_PLAN.md](TEST_PLAN.md),
+part D.
 
 ## Candidates 2 and 3, short version
 
