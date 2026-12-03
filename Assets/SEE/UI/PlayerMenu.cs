@@ -235,10 +235,17 @@ namespace SEE.UI
                     && selectedTool != null)
                 {
                     // Undoing a context-menu action must not replace
-                    // the tool the user had selected.
-                    if (GlobalActionHistory.Current() != selectedTool)
+                    // the tool the user had selected. While an interrupted
+                    // context-menu action was running, the player menu showed
+                    // that action, so restore the tool active before it instead.
+                    ActionStateType toolToRestore =
+                        contextAction.CurrentProgress() != IReversibleAction.Progress.Completed
+                        && contextAction.ActionStateBeforeContextMenu != null
+                            ? contextAction.ActionStateBeforeContextMenu
+                            : selectedTool;
+                    if (GlobalActionHistory.Current() != toolToRestore)
                     {
-                        GlobalActionHistory.Execute(selectedTool);
+                        GlobalActionHistory.Execute(toolToRestore);
                     }
                 }
                 else if (GlobalActionHistory.IsEmpty())

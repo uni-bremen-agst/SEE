@@ -987,6 +987,7 @@ namespace SEE.UI
             if (action is AbstractPlayerAction playerAction)
             {
                 playerAction.WasExecutedViaContextMenu = true;
+                playerAction.ActionStateBeforeContextMenu = previousAction;
             }
 
             await UniTask.WaitUntil(() =>
