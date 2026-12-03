@@ -2,22 +2,23 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using SEE.Audio;
-using SEE.Graphs;
+using SEE.Components.GraphElements;
+using SEE.Controls.KeyActions;
+using SEE.Controls.Modifiers;
+using SEE.Extensions;
 using SEE.Game;
 using SEE.Game.City;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.Graphs.Reflexion;
+using SEE.Net.Actions.GraphElement;
+using SEE.ReversibleActionHistory;
 using SEE.SceneManipulation;
-using SEE.Extensions;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
+using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
-using SEE.GraphElementRefs;
-using SEE.UserSettings;
-using SEE.Net.Actions.GraphElement;
-using SEE.Controls.Modifiers;
-using SEE.Controls.KeyActions;
-using SEE.Components.GraphElements;
-using SEE.Graphs.Reflexion;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -40,6 +41,20 @@ namespace SEE.Controls.ReversibleActions
         /// The offset of the cursor to the pivot of <see cref="GrabbedGameObject"/>.
         /// </summary>
         private Vector3 cursorOffset = Vector3.zero;
+
+        /// <summary>
+        /// The desktop mouse position at pickup until the first cursor movement occurs.
+        /// Null if movement has started or the action is not controlled by the desktop mouse.
+        /// </summary>
+        private Vector2? mousePositionAtPickup;
+
+        /// <summary>
+        /// True if an interrupted movement could not take back its grab when it was
+        /// resumed because another player has grabbed the node in the meantime.
+        /// Such a movement is finished by the next <see cref="Update"/> instead of
+        /// dragging a node held by someone else.
+        /// </summary>
+        private bool grabTakenByOtherPlayer;
 
         #region ReversibleAction
         /// <summary>
@@ -64,12 +79,13 @@ namespace SEE.Controls.ReversibleActions
         /// Returns the set of IDs of all game objects changed by this action.
         /// <see cref="IReversibleAction.GetChangedObjects"/>
         /// </summary>
-        /// <returns>Returns the ID of the currently grabbed object if any; otherwise
+        /// <returns>Returns the ID of the moved object if the action has an effect; otherwise
         /// the empty set.</returns>
         public override HashSet<string> GetChangedObjects()
         {
-            return grabbedObject.IsGrabbed ? new HashSet<string> { grabbedObject.Name }
-                                           : new HashSet<string>();
+            return CurrentState != IReversibleAction.Progress.NoEffect && !string.IsNullOrEmpty(grabbedObject.Name)
+                ? new HashSet<string> { grabbedObject.Name }
+                : new HashSet<string>();
         }
 
         /// <summary>
@@ -90,11 +106,38 @@ namespace SEE.Controls.ReversibleActions
         /// of city, re-parenting is always hierarchically interpreted. A hierarchical
         /// re-parenting means that the moved node becomes a child of the target node
         /// both in the game-node hierarchy as well as in the underlying graph.
+        /// Actual movement changes invalidate Redo, including after resumption.
+        /// On desktop, the first movement step requires a change of the mouse position after pickup.
         /// <seealso cref="IReversibleAction.Update"/>.
         /// </summary>
         /// <returns>True if completed.</returns>
         public override bool Update()
         {
+            // Another player has grabbed the node while this action was stopped.
+            // The node now belongs to that player and must not be touched.
+            if (grabTakenByOtherPlayer)
+            {
+                grabTakenByOtherPlayer = false;
+                return AbandonMovement();
+            }
+            // The grabbed game object was destroyed in the meantime, e.g., by a redraw
+            // of the city. The graph node may still have the parent it was given by this
+            // movement, so the movement must not be discarded. It is finished once the
+            // game objects have been re-created; until then, its memento is preserved.
+            if (grabbedObject.IsGrabbed && grabbedObject.GrabbedGameNode == null)
+            {
+                if (CurrentState == IReversibleAction.Progress.NoEffect)
+                {
+                    // Nothing to preserve.
+                    return FinishMovement();
+                }
+                if (!grabbedObject.ResolveAfterRedraw())
+                {
+                    return false;
+                }
+                return FinishMovement();
+            }
+
             if (Raycasting.IsMouseOverGUI())
             {
                 return false;
@@ -109,20 +152,19 @@ namespace SEE.Controls.ReversibleActions
                     && !ExecuteViaContextMenu)
                 {
                     // Very first initiation of the movement.
-                    if (Raycasting.RaycastInteractableObject(out RaycastHit raycastHit, out InteractableObject io) != HitGraphElement.Node)
+                    if (Raycasting.RaycastInteractableObject(out RaycastHit raycastHit, out InteractableObject io)
+                        != HitGraphElement.Node)
                     {
                         return false;
                     }
                     cursorOffset = raycastHit.point - io.gameObject.transform.position;
 
                     // An object to be grabbed must be representing a node that is not the root.
-                    if (io.gameObject.TryGetNode(out Node node) && !node.IsRoot() && !node.IsArchitectureOrImplementationRoot())
+                    if (io.gameObject.TryGetNode(out Node node) && !node.IsRoot()
+                        && !node.IsArchitectureOrImplementationRoot())
                     {
-                        XRSEEActions.Selected = false;
-                        activeAction = true;
-                        grabbedObject.Grab(io.gameObject);
+                        BeginMovement(io.gameObject);
                         AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.PickupSound, io.gameObject, true);
-                        CurrentState = IReversibleAction.Progress.InProgress;
                     }
                     else
                     {
@@ -130,7 +172,7 @@ namespace SEE.Controls.ReversibleActions
                         return false;
                     }
                 }
-                else if ((!movementRequested || UserSetting.IsVR) && ExecuteViaContextMenu)
+                else if (ExecuteViaContextMenu && (UserSetting.IsVR || !SEEInput.LeftMouseInteraction()))
                 {
                     // User starts dragging object selected via context menu.
                     // Override the initial cursorOffset based on new mouse position to reduce jump
@@ -149,22 +191,26 @@ namespace SEE.Controls.ReversibleActions
                             objectPosition.z + 0.5f * objectSize.z);
                         cursorOffset = anchorPosition - objectPosition;
                     }
-                    XRSEEActions.Selected = false;
-                    grabbedObject.Grab(contextMenuGameNodeToMove);
-                    activeAction = true;
-                    CurrentState = IReversibleAction.Progress.InProgress;
+                    BeginMovement(contextMenuGameNodeToMove);
                 }
             }
             // Drag grabbed object
-            else if (
-                    ((UserSetting.IsDesktop && (movementRequested ^ ExecuteViaContextMenu)) // exclusive OR
-                        || (UserSetting.IsVR && !XRSEEActions.Selected))
-                    && activeAction)
+            else if (((UserSetting.IsDesktop
+                       && (ExecuteViaContextMenu ? !SEEInput.LeftMouseInteraction() : movementRequested))
+                      || (UserSetting.IsVR && !XRSEEActions.Selected)) && activeAction)
             {
+                if (UserSetting.IsDesktop && !HasMovementInput(Input.mousePosition))
+                {
+                    return false;
+                }
+
                 Raycasting.RaycastLowestNode(out RaycastHit? targetObjectHit, out Node _, grabbedObject.Node, false);
                 if (targetObjectHit.HasValue)
                 {
                     GameObject newTarget = targetObjectHit.Value.transform.gameObject;
+                    Transform movedTransform = grabbedObject.GrabbedGameNode.transform;
+                    Vector3 previousPosition = movedTransform.position;
+                    Transform previousParent = movedTransform.parent;
                     grabbedObject.MoveToTarget(newTarget, targetObjectHit.Value.point - cursorOffset);
                     // The grabbed node is not yet at its final destination. The user is still moving
                     // it. We will run a what-if reflexion analysis to give immediate feedback on the
@@ -172,40 +218,186 @@ namespace SEE.Controls.ReversibleActions
                     // is currently aiming at.
                     grabbedObject.Reparent(newTarget, true);
                     grabbedObject.NewParentID = newTarget.name;
+                    ReportMovement(previousPosition, previousParent);
                 }
             }
             // End dragging
             else
             {
-                if (grabbedObject.GrabbedGameNode != null)
-                {
-                    AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.DropSound,
-                        grabbedObject.GrabbedGameNode, true);
-                }
-                activeAction = false;
-                ExecuteViaContextMenu = false;
-                XRSEEActions.Selected = false;
-                bool wasMoved = grabbedObject.UnGrab();
-                // Action is finished.
-                CurrentState = wasMoved ? IReversibleAction.Progress.Completed : IReversibleAction.Progress.NoEffect;
-                if (wasMoved && grabbedObject.GrabbedGameNode != null)
-                {
-                    TracingHelperService.Instance?.TrackMoveAction(grabbedObject.GrabbedGameNode,
-                        grabbedObject.GrabbedGameNode.transform.position, grabbedObject.NewParent);
-                }
-
-                return wasMoved;
+                return FinishMovement();
             }
             return false;
         }
 
         /// <summary>
+        /// Grabs the node without recording a movement effect.
+        /// On desktop, the first movement step waits for a change of the mouse position.
+        /// </summary>
+        /// <param name="gameObject">The valid non-root game node to be grabbed.</param>
+        private void BeginMovement(GameObject gameObject)
+        {
+            mousePositionAtPickup = UserSetting.IsDesktop ? (Vector2)Input.mousePosition : (Vector2?)null;
+            XRSEEActions.Selected = false;
+            activeAction = true;
+            grabbedObject.Grab(gameObject);
+        }
+
+        /// <summary>
+        /// Allows desktop movement once the mouse has moved since pickup.
+        /// After the first cursor movement, subsequent movement steps are no longer restricted.
+        /// </summary>
+        /// <param name="mousePosition">The current mouse position in screen coordinates.</param>
+        /// <returns>True if the movement step may be performed; false if the mouse has not moved yet.</returns>
+        private bool HasMovementInput(Vector2 mousePosition)
+        {
+            if (!mousePositionAtPickup.HasValue)
+            {
+                return true;
+            }
+            if (mousePositionAtPickup.Value.Equals(mousePosition))
+            {
+                return false;
+            }
+
+            mousePositionAtPickup = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Finishes the current movement and records whether a changed placement remains.
+        /// Signals context-menu cancellation if no effect remains.
+        /// </summary>
+        /// <returns>True if the movement has completed with an effect; false otherwise.</returns>
+        private bool FinishMovement()
+        {
+            if (grabbedObject.GrabbedGameNode != null)
+            {
+                AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.DropSound,
+                    grabbedObject.GrabbedGameNode, true);
+            }
+            activeAction = false;
+            ExecuteViaContextMenu = false;
+            XRSEEActions.Selected = false;
+            bool wasMoved = grabbedObject.UnGrab();
+            // Action is finished.
+            CurrentState = wasMoved ? IReversibleAction.Progress.Completed : IReversibleAction.Progress.NoEffect;
+            if (wasMoved && grabbedObject.GrabbedGameNode != null)
+            {
+                TracingHelperService.Instance?.TrackMoveAction(grabbedObject.GrabbedGameNode,
+                    grabbedObject.GrabbedGameNode.transform.position, grabbedObject.NewParent);
+            }
+            else if (WasExecutedViaContextMenu)
+            {
+                IsCanceled = true;
+            }
+
+            return wasMoved;
+        }
+
+        /// <summary>
+        /// Ends an interrupted movement whose node has been grabbed by another player
+        /// in the meantime. Unlike <see cref="FinishMovement"/>, the live node is neither
+        /// validated nor changed, because its placement is now controlled by the other
+        /// player. Only the local interaction is released. The last placement recorded
+        /// by this action before it was stopped is kept as the result of the movement
+        /// and serves as the destination for <see cref="Redo"/>.
+        /// </summary>
+        /// <returns>True if the movement had an effect before it was stopped and is
+        /// thus completed; false otherwise.</returns>
+        private bool AbandonMovement()
+        {
+            activeAction = false;
+            ExecuteViaContextMenu = false;
+            XRSEEActions.Selected = false;
+            grabbedObject.AbandonGrab();
+            if (CurrentState == IReversibleAction.Progress.InProgress)
+            {
+                CurrentState = IReversibleAction.Progress.Completed;
+                return true;
+            }
+            CurrentState = IReversibleAction.Progress.NoEffect;
+            if (WasExecutedViaContextMenu)
+            {
+                IsCanceled = true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Reports a new movement effect after the node has been moved and reparented.
+        /// Redo is invalidated even if the action was already in progress before this movement.
+        /// </summary>
+        /// <param name="previousPosition">The node's world-space position before this movement.</param>
+        /// <param name="previousParent">The node's game-object parent before this movement.</param>
+        private void ReportMovement(Vector3 previousPosition, Transform previousParent)
+        {
+            Transform movedTransform = grabbedObject.GrabbedGameNode.transform;
+            if (movedTransform.position == previousPosition && movedTransform.parent == previousParent)
+            {
+                return;
+            }
+
+            CurrentState = IReversibleAction.Progress.InProgress;
+            GlobalActionHistory.InvalidateRedoHistory(this);
+            if (!grabbedObject.HasEffect())
+            {
+                CurrentState = IReversibleAction.Progress.NoEffect;
+            }
+        }
+
+        /// <summary>
+        /// Stops this action and releases an unchanged grabbed object before the action can be discarded.
+        /// An action with an effect retains its state so that it can be resumed, but its grab is
+        /// no longer shown to this or other players while the action is stopped.
+        /// </summary>
+        public override void Stop()
+        {
+            base.Stop();
+            if (grabbedObject.IsGrabbed)
+            {
+                if (CurrentState == IReversibleAction.Progress.NoEffect)
+                {
+                    grabbedObject.ReleaseGrab();
+                    activeAction = false;
+                    ExecuteViaContextMenu = false;
+                    XRSEEActions.Selected = false;
+                }
+                else
+                {
+                    grabbedObject.HideGrab();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resumes an interrupted movement by showing its grab again for this and
+        /// other players. This reverses <see cref="GrabbedObject.HideGrab"/> called by
+        /// <see cref="Stop"/>. Unlike <see cref="GrabbedObject.Grab"/>, the original
+        /// placement memorized for <see cref="Undo"/> is kept.
+        /// If another player has grabbed the node in the meantime, the movement is
+        /// finished by the next <see cref="Update"/> (see <see cref="grabTakenByOtherPlayer"/>).
+        /// </summary>
+        public override void Start()
+        {
+            base.Start();
+            grabTakenByOtherPlayer = grabbedObject.IsGrabbed && !grabbedObject.ShowGrab();
+        }
+
+        /// <summary>
         /// <see cref="IReversibleAction.Undo"/>.
+        /// Releases the grabbed node if the move was interrupted before placement.
         /// </summary>
         public override void Undo()
         {
             base.Undo();
             grabbedObject.Undo();
+            if (grabbedObject.IsGrabbed)
+            {
+                grabbedObject.ReleaseGrab();
+                activeAction = false;
+                ExecuteViaContextMenu = false;
+                XRSEEActions.Selected = false;
+            }
         }
 
         /// <summary>
@@ -263,9 +455,23 @@ namespace SEE.Controls.ReversibleActions
             internal bool IsGrabbed { private set; get; }
 
             /// <summary>
-            /// The name of the grabbed object if any was grabbed; otherwise the empty string.
+            /// Whether the grab of this player is currently shown via
+            /// <see cref="InteractableObject.SetGrab"/>. It is hidden while the
+            /// move action is stopped (see <see cref="HideGrab"/>).
             /// </summary>
-            internal readonly string Name => GrabbedGameNode != null ? GrabbedGameNode.name : string.Empty;
+            private bool grabShown;
+
+            /// <summary>
+            /// Whether the game objects referenced by this grab were re-created by a
+            /// redraw while the node was grabbed (see <see cref="ResolveAfterRedraw"/>).
+            /// </summary>
+            private bool redrawn;
+
+            /// <summary>
+            /// The name of the grabbed object if any was grabbed; otherwise the empty string.
+            /// The identifier is retained even after a redraw.
+            /// </summary>
+            internal readonly string Name => grabbedObjID ?? string.Empty;
 
             /// <summary>
             /// The node reference associated with the grabbed object. May be null if no
@@ -335,11 +541,16 @@ namespace SEE.Controls.ReversibleActions
                     }
                     originalParentID = originalParent.name;
                     originalWorldPosition = gameObject.transform.position;
+                    currentPositionOfGrabbedObject = originalWorldPosition;
+                    NewParent = null;
+                    NewParentID = null;
+                    redrawn = false;
                     IsGrabbed = true;
                     if (gameObject.TryGetComponent(out InteractableObject interactableObject))
                     {
                         interactableObject.SetGrab(grab: true, isInitiator: true);
                     }
+                    grabShown = true;
 
                     // We need to know whether we are in a reflexion city in order to
                     // interpret the re-parenting of a node properly.
@@ -359,14 +570,24 @@ namespace SEE.Controls.ReversibleActions
             }
 
             /// <summary>
+            /// Checks whether the grabbed node differs from its original placement.
+            /// </summary>
+            /// <returns>True if the node's position or actual parent differs from its original state.</returns>
+            internal readonly bool HasEffect()
+            {
+                return GrabbedGameNode != null
+                    && (GrabbedGameNode.transform.position != originalWorldPosition
+                        || GrabbedGameNode.transform.parent != originalParent);
+            }
+
+            /// <summary>
             /// Ends the move action by making the new position final.
             /// <para>
-            /// The grabbed object will be reset to its original position if placement at the current position is not possible.
+            /// The grabbed object will be reset to its original position if placement at the current
+            /// position is not possible.
             /// </para>
             /// </summary>
-            /// <returns>True if the object has been placed, or false if placement has been reset.</returns>
-            /// <exception cref="InvalidOperationException">Thrown if no object is currently
-            /// grabbed.</exception>
+            /// <returns>True if a changed placement remains; false if unchanged or reset.</returns>
             public bool UnGrab()
             {
                 if (!IsGrabbed)
@@ -374,32 +595,138 @@ namespace SEE.Controls.ReversibleActions
                     return false;
                 }
 
-                bool wasMoved = originalWorldPosition != currentPositionOfGrabbedObject;
-                if (NewParent != null)
+                bool wasMoved = HasEffect();
+                // After a redraw, the node has been placed by the layout, which is
+                // not to be validated against the placement rules for dragging.
+                if (NewParent != null && GrabbedGameNode != null && !redrawn && !CanBePlaced())
                 {
-                    if (CanBePlaced())
-                    {
-                        UnHighlightTarget();
-                    }
-                    else
-                    {
-                        // Node does not fit, resetting…
-                        UnReparent();
-                        XRSEEActions.OldParent = null;
-                        wasMoved = false;
-                    }
+                    // Node does not fit, resetting…
+                    UnReparent();
+                    XRSEEActions.OldParent = null;
+                    wasMoved = false;
                 }
 
-                if (GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
+                if (wasMoved)
                 {
-                    interactableObject.SetGrab(grab: false, isInitiator: true);
+                    currentPositionOfGrabbedObject = GrabbedGameNode.transform.position;
+                    NewParent = GrabbedGameNode.transform.parent.gameObject;
+                    NewParentID = NewParent.name;
                 }
-                ShowLabel.Off(GrabbedGameNode);
-                IsGrabbed = false;
+
+                ReleaseGrab();
                 // Note: We do not set grabbedObject to null because we may need its
                 // value later for Undo/Redo.
 
                 return wasMoved;
+            }
+
+            /// <summary>
+            /// Releases the grabbed node and removes the interaction highlights without changing its placement.
+            /// </summary>
+            public void ReleaseGrab()
+            {
+                if (!IsGrabbed)
+                {
+                    return;
+                }
+
+                HideGrab();
+                IsGrabbed = false;
+            }
+
+            /// <summary>
+            /// Removes the visible effects of the grab for this and other players:
+            /// the target highlighting, the grab state, and the label.
+            /// Unlike <see cref="ReleaseGrab"/>, the object remains grabbed, so that
+            /// an interrupted movement can be finished when the move action is resumed.
+            /// </summary>
+            public void HideGrab()
+            {
+                UnHighlightTarget();
+                if (GrabbedGameNode != null)
+                {
+                    // If the grab is already hidden, the node may have been grabbed by
+                    // another player in the meantime, whose grab must not be released.
+                    if (grabShown && GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
+                    {
+                        interactableObject.SetGrab(grab: false, isInitiator: true);
+                    }
+                    ShowLabel.Off(GrabbedGameNode);
+                }
+                grabShown = false;
+            }
+
+            /// <summary>
+            /// Resolves the game objects of the grabbed node, its original parent, and its
+            /// new parent by their retained IDs after they were destroyed and re-created
+            /// by a redraw.
+            /// </summary>
+            /// <returns>False if the grabbed node or its original parent does not exist
+            /// (yet), for instance, because the redraw is still in progress; true if
+            /// all references could be resolved.</returns>
+            internal bool ResolveAfterRedraw()
+            {
+                GameObject node = GrabbedGameNode != null ? GrabbedGameNode : GraphElementIDMap.Find(grabbedObjID);
+                if (node == null)
+                {
+                    return false;
+                }
+                if (originalParent == null)
+                {
+                    GameObject parent = GraphElementIDMap.Find(originalParentID);
+                    if (parent == null)
+                    {
+                        return false;
+                    }
+                    originalParent = parent.transform;
+                }
+                GrabbedGameNode = node;
+                if (NewParent == null && !string.IsNullOrEmpty(NewParentID))
+                {
+                    NewParent = GraphElementIDMap.Find(NewParentID);
+                }
+                // The grab was shown on the destroyed game object, not on the re-created one.
+                grabShown = false;
+                redrawn = true;
+                return true;
+            }
+
+            /// <summary>
+            /// Gives up the grab locally without touching <see cref="GrabbedGameNode"/>,
+            /// because another player has grabbed it in the meantime.
+            /// The placement recorded so far (<see cref="currentPositionOfGrabbedObject"/>
+            /// and <see cref="NewParent"/>) is kept for <see cref="Undo"/> and <see cref="Redo"/>.
+            /// </summary>
+            public void AbandonGrab()
+            {
+                UnHighlightTarget();
+                grabShown = false;
+                IsGrabbed = false;
+            }
+
+            /// <summary>
+            /// Shows the grab hidden by <see cref="HideGrab"/> again for this and other
+            /// players, without changing the placement memorized by <see cref="Grab"/>.
+            /// Does nothing if the grab is shown already or the node no longer exists.
+            /// </summary>
+            /// <returns>False if the grab could not be shown because another player
+            /// has grabbed the node in the meantime; otherwise true.</returns>
+            public bool ShowGrab()
+            {
+                if (grabShown || GrabbedGameNode == null)
+                {
+                    return true;
+                }
+                if (GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
+                {
+                    if (interactableObject.IsGrabbed)
+                    {
+                        return false;
+                    }
+                    interactableObject.SetGrab(grab: true, isInitiator: true);
+                }
+                grabShown = true;
+                return true;
             }
 
             /// <summary>

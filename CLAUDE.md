@@ -1,0 +1,4 @@
+- Run `./GitScripts/run_all` to execute the GitScript checks.
+- Keep Unity text assets (.meta, .asset, .prefab, .unity, .mat, .anim, .asmdef) with LF line endings.
+- Keep third-party code out of the `SEE` namespace.
+- Treat `.png` and `.jpg` files as binary; they should not be modified.
