@@ -22,7 +22,7 @@ namespace SEE.Net
         {
             Debug.Log($"[{nameof(TestInitialStart)}] Started.\n");
             // All the checked assertions are already in SetUp. There is
-            // nothing be checked here.
+            // nothing to be checked here.
             Debug.Log($"[{nameof(TestInitialStart)}] Finished.\n");
 
         }
@@ -35,7 +35,7 @@ namespace SEE.Net
         {
             Debug.Log($"[{nameof(TestRestart)}] Started.\n");
             // All the checked assertions are already in SetUp. There is
-            // nothing be checked here.
+            // nothing to be checked here.
             Debug.Log($"[{nameof(TestRestart)}] Finished\n");
         }
     }
