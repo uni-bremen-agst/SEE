@@ -308,6 +308,22 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
+        /// Restores the interaction grab when an interrupted movement resumes,
+        /// without replacing the original movement snapshot.
+        /// </summary>
+        public override void Start()
+        {
+            base.Start();
+            if (grabbedObject.IsGrabbed
+                && grabbedObject.GrabbedGameNode != null
+                && grabbedObject.GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject)
+                && !interactableObject.IsGrabbed)
+            {
+                interactableObject.SetGrab(grab: true, isInitiator: true);
+            }
+        }
+
+        /// <summary>
         /// <see cref="IReversibleAction.Undo"/>.
         /// Releases the grabbed node if the move was interrupted before placement.
         /// </summary>
