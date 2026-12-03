@@ -17,7 +17,7 @@ namespace SEE.Net
         /// move from one test case to the next one without any problem of
         /// the set-up and tear-down in <see cref="TestSEEGame"/>.
         /// </summary>
-        [Test]
+        [Test, Order(1)]
         public void TestInitialStart()
         {
             Debug.Log($"[{nameof(TestInitialStart)}] Started.\n");
@@ -30,7 +30,7 @@ namespace SEE.Net
         /// <summary>
         /// Tests the re-entering of the play mode.
         /// </summary>
-        [Test]
+        [Test, Order(2)]
         public void TestRestart()
         {
             Debug.Log($"[{nameof(TestRestart)}] Started.\n");
