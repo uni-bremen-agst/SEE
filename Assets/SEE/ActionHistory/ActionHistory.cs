@@ -553,7 +553,8 @@ namespace SEE.ReversibleActionHistory
                     RedoHistory.Pop();
                     Replace(lastUndoneAction, new GlobalHistoryEntry(false, HistoryType.UndoneAction,
                         lastUndoneAction.ActionID, lastUndoneAction.ChangedObjects), false);
-                    CurrentAction.Start();
+                    // Resume the action stopped above; there may be none.
+                    CurrentAction?.Start();
                     throw new RedoImpossible("Redo not possible. Someone else has made a change on the same object.");
                 }
 

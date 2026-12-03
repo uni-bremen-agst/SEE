@@ -4,6 +4,7 @@ using SEE.Controls.ReversibleActions;
 using SEE.Controls.KeyActions;
 using SEE.Game;
 using SEE.UI.Menu;
+using SEE.UI.Notification;
 using SEE.UI.StateIndicator;
 using SEE.Utils;
 using SEE.Extensions;
@@ -224,7 +225,16 @@ namespace SEE.UI
                 ActionStateType selectedTool = GetSelectedTool();
                 IReversibleAction runningAction = GlobalActionHistory.CurrentAction();
 
-                IReversibleAction undoneAction = GlobalActionHistory.Undo();
+                IReversibleAction undoneAction = null;
+                try
+                {
+                    undoneAction = GlobalActionHistory.Undo();
+                }
+                catch (UndoImpossible e)
+                {
+                    // Continue so that the menu reflects the action resumed by the history.
+                    ShowNotification.Warn("Undo not possible", e.Message);
+                }
 
                 ActionStateType toolToRestore = null;
 
@@ -262,9 +272,20 @@ namespace SEE.UI
                 ActionStateType selectedTool = GetSelectedTool();
                 IReversibleAction actionToRedo = GlobalActionHistory.NextRedoAction;
 
-                GlobalActionHistory.Redo();
+                bool redone = false;
+                try
+                {
+                    GlobalActionHistory.Redo();
+                    redone = true;
+                }
+                catch (RedoImpossible e)
+                {
+                    // Continue so that the menu reflects the action resumed by the history.
+                    ShowNotification.Warn("Redo not possible", e.Message);
+                }
 
-                if (actionToRedo is AbstractPlayerAction contextAction
+                if (redone
+                    && actionToRedo is AbstractPlayerAction contextAction
                     && contextAction.WasExecutedViaContextMenu
                     && selectedTool != null
                     && GlobalActionHistory.Current() != selectedTool)
@@ -273,6 +294,12 @@ namespace SEE.UI
                     // context-menu action. The completed action remains
                     // in the undo history.
                     GlobalActionHistory.Execute(selectedTool);
+                }
+                else if (GlobalActionHistory.IsEmpty())
+                {
+                    // A failed Redo may leave no action to resume.
+                    modeMenu.ResetToBase();
+                    GlobalActionHistory.Execute(ActionStateTypes.FirstActionStateType());
                 }
 
                 ActionStateType currentAction = GlobalActionHistory.Current();
