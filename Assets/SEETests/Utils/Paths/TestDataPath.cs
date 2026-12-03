@@ -52,12 +52,10 @@ namespace SEE.Utils.Paths
         public IEnumerator LoadFromOurBackend() =>
             UniTask.ToCoroutine(async () =>
             {
-                Regex errorMessages = new($"^(.*Apparently, our backend server is not running. This test cannot be run then.*|.*There is no {typeof(UserSetting)} component in the current scene!.*)");
-                // We expect two error messages, one for the missing UserSetting component
-                // and one for the backend server not running. Yet, the order does not
-                // matter, so we use the same regex for both.
-                LogAssert.Expect(LogType.Error, errorMessages);
-                LogAssert.Expect(LogType.Error, errorMessages);
+                // The missing UserSetting component is always reported. An error
+                // about the backend server is expected only if the download fails
+                // (see the catch clause below).
+                LogAssert.Expect(LogType.Error, new Regex($".*There is no {typeof(UserSetting)} component in the current scene!.*"));
 
                 const string filename = "solution.sln";
                 DataPath dataPath = new()
@@ -78,9 +76,11 @@ namespace SEE.Utils.Paths
                     }
                     FileIO.DeleteIfExists(filename);
                 }
-                catch (System.Net.Http.HttpRequestException _)
+                catch (System.Net.Http.HttpRequestException)
                 {
-                    Debug.LogError("Apparently, our backend server is not running. This test cannot be run then.\n");
+                    const string backendUnavailable = "Apparently, our backend server is not running. This test cannot be run then.";
+                    LogAssert.Expect(LogType.Error, new Regex(Regex.Escape(backendUnavailable)));
+                    Debug.LogError(backendUnavailable + "\n");
                 }
             });
 
