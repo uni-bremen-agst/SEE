@@ -120,9 +120,21 @@ namespace SEE.Controls.ReversibleActions
                 grabTakenByOtherPlayer = false;
                 return AbandonMovement();
             }
-            // The grabbed node was destroyed in the meantime (e.g., by a redraw of the city).
+            // The grabbed game object was destroyed in the meantime, e.g., by a redraw
+            // of the city. The graph node may still have the parent it was given by this
+            // movement, so the movement must not be discarded. It is finished once the
+            // game objects have been re-created; until then, its memento is preserved.
             if (grabbedObject.IsGrabbed && grabbedObject.GrabbedGameNode == null)
             {
+                if (CurrentState == IReversibleAction.Progress.NoEffect)
+                {
+                    // Nothing to preserve.
+                    return FinishMovement();
+                }
+                if (!grabbedObject.ResolveAfterRedraw())
+                {
+                    return false;
+                }
                 return FinishMovement();
             }
 
@@ -450,6 +462,12 @@ namespace SEE.Controls.ReversibleActions
             private bool grabShown;
 
             /// <summary>
+            /// Whether the game objects referenced by this grab were re-created by a
+            /// redraw while the node was grabbed (see <see cref="ResolveAfterRedraw"/>).
+            /// </summary>
+            private bool redrawn;
+
+            /// <summary>
             /// The name of the grabbed object if any was grabbed; otherwise the empty string.
             /// The identifier is retained even after a redraw.
             /// </summary>
@@ -526,6 +544,7 @@ namespace SEE.Controls.ReversibleActions
                     currentPositionOfGrabbedObject = originalWorldPosition;
                     NewParent = null;
                     NewParentID = null;
+                    redrawn = false;
                     IsGrabbed = true;
                     if (gameObject.TryGetComponent(out InteractableObject interactableObject))
                     {
@@ -577,7 +596,9 @@ namespace SEE.Controls.ReversibleActions
                 }
 
                 bool wasMoved = HasEffect();
-                if (NewParent != null && GrabbedGameNode != null && !CanBePlaced())
+                // After a redraw, the node has been placed by the layout, which is
+                // not to be validated against the placement rules for dragging.
+                if (NewParent != null && GrabbedGameNode != null && !redrawn && !CanBePlaced())
                 {
                     // Node does not fit, resetting…
                     UnReparent();
@@ -633,6 +654,41 @@ namespace SEE.Controls.ReversibleActions
                     ShowLabel.Off(GrabbedGameNode);
                 }
                 grabShown = false;
+            }
+
+            /// <summary>
+            /// Resolves the game objects of the grabbed node, its original parent, and its
+            /// new parent by their retained IDs after they were destroyed and re-created
+            /// by a redraw.
+            /// </summary>
+            /// <returns>False if the grabbed node or its original parent does not exist
+            /// (yet), for instance, because the redraw is still in progress; true if
+            /// all references could be resolved.</returns>
+            internal bool ResolveAfterRedraw()
+            {
+                GameObject node = GrabbedGameNode != null ? GrabbedGameNode : GraphElementIDMap.Find(grabbedObjID);
+                if (node == null)
+                {
+                    return false;
+                }
+                if (originalParent == null)
+                {
+                    GameObject parent = GraphElementIDMap.Find(originalParentID);
+                    if (parent == null)
+                    {
+                        return false;
+                    }
+                    originalParent = parent.transform;
+                }
+                GrabbedGameNode = node;
+                if (NewParent == null && !string.IsNullOrEmpty(NewParentID))
+                {
+                    NewParent = GraphElementIDMap.Find(NewParentID);
+                }
+                // The grab was shown on the destroyed game object, not on the re-created one.
+                grabShown = false;
+                redrawn = true;
+                return true;
             }
 
             /// <summary>
