@@ -58,6 +58,16 @@ namespace SEE.Controls.ReversibleActions
         private List<ActionHistory.GlobalHistoryEntry> globalEntries;
 
         /// <summary>
+        /// The production field controlling whether the history is synchronized over the network.
+        /// </summary>
+        private FieldInfo syncField;
+
+        /// <summary>
+        /// Whether the history was synchronized over the network before the test.
+        /// </summary>
+        private bool previousSync;
+
+        /// <summary>
         /// Node whose transform is modified during each simulated drag.
         /// </summary>
         private GameObject node;
@@ -84,6 +94,12 @@ namespace SEE.Controls.ReversibleActions
             previousRedoActions = redoStack.ToArray();
             previousGlobalEntries = new List<ActionHistory.GlobalHistoryEntry>(globalEntries);
 
+            syncField = typeof(ActionHistory).GetField("syncOverNetwork", privateInstance);
+            Assert.That(syncField, Is.Not.Null);
+            previousSync = (bool)syncField.GetValue(history);
+            // Completed test actions must not be broadcast to other clients.
+            syncField.SetValue(history, false);
+
             history.CurrentAction?.Stop();
             undoStack.Clear();
             redoStack.Clear();
@@ -105,6 +121,7 @@ namespace SEE.Controls.ReversibleActions
             RestoreStack(redoStack, previousRedoActions);
             globalEntries.Clear();
             globalEntries.AddRange(previousGlobalEntries);
+            syncField?.SetValue(history, previousSync);
 
             if (node != null)
             {
@@ -166,10 +183,7 @@ namespace SEE.Controls.ReversibleActions
             node.transform.localScale = new Vector3(1.5f, 1f, 1f);
             NotifyResizeChanging(resize);
 
-            SimulatedAction secondAction = new SimulatedAction();
-            history.Execute(secondAction);
-            secondAction.SimulateEffect();
-            history.Undo();
+            SimulatedAction secondAction = PrepareRedo();
 
             Assert.That(history.CurrentAction, Is.SameAs(resize));
             Assert.That(history.NextRedoAction, Is.SameAs(secondAction));
@@ -183,14 +197,16 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
-        /// Creates a redoable interrupted action without modifying real scene objects.
+        /// Creates a redoable completed action without modifying real scene objects.
+        /// Interrupted actions cannot serve this purpose because they are not redoable.
         /// </summary>
         /// <returns>The action retained at the top of the redo stack.</returns>
         private SimulatedAction PrepareRedo()
         {
             SimulatedAction action = new SimulatedAction();
             history.Execute(action);
-            action.SimulateEffect();
+            action.SimulateCompletion();
+            history.Update();
             history.Undo();
             Assert.That(history.NextRedoAction, Is.SameAs(action));
             return action;
@@ -253,7 +269,7 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
-        /// Provides a reversible in-progress action for constructing redo history entries.
+        /// Provides a completable reversible action for constructing redo history entries.
         /// </summary>
         private sealed class SimulatedAction : AbstractPlayerAction
         {
@@ -266,20 +282,20 @@ namespace SEE.Controls.ReversibleActions
             }
 
             /// <summary>
-            /// Simulates a preliminary effect without completing the action.
+            /// Simulates a completed effect that can be undone and redone.
             /// </summary>
-            public void SimulateEffect()
+            public void SimulateCompletion()
             {
-                CurrentState = IReversibleAction.Progress.InProgress;
+                CurrentState = IReversibleAction.Progress.Completed;
             }
 
             /// <summary>
-            /// Keeps the simulated action in progress.
+            /// Reports completion once the simulated effect has been completed.
             /// </summary>
-            /// <returns>False because the action never completes.</returns>
+            /// <returns>True if the action is completed; false otherwise.</returns>
             public override bool Update()
             {
-                return false;
+                return CurrentState == IReversibleAction.Progress.Completed;
             }
 
             /// <summary>

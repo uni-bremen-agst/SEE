@@ -222,27 +222,26 @@ namespace SEE.UI
             if (SEEInput.Undo())
             {
                 ActionStateType selectedTool = GetSelectedTool();
-                IReversibleAction previousRedoAction = GlobalActionHistory.NextRedoAction;
+                IReversibleAction runningAction = GlobalActionHistory.CurrentAction();
 
-                GlobalActionHistory.Undo();
+                IReversibleAction undoneAction = GlobalActionHistory.Undo();
 
-                IReversibleAction undoneAction = GlobalActionHistory.NextRedoAction;
+                ActionStateType toolToRestore = null;
 
-                if (undoneAction != null
-                    && !ReferenceEquals(undoneAction, previousRedoAction)
-                    && undoneAction is AbstractPlayerAction contextAction
-                    && contextAction.WasExecutedViaContextMenu
-                    && selectedTool != null)
+                if (undoneAction is AbstractPlayerAction contextAction
+                    && contextAction.WasExecutedViaContextMenu)
                 {
-                    // Undoing a context-menu action must not replace
-                    // the tool the user had selected. While an interrupted
-                    // context-menu action was running, the player menu showed
-                    // that action, so restore the tool active before it instead.
-                    ActionStateType toolToRestore =
-                        contextAction.CurrentProgress() != IReversibleAction.Progress.Completed
+                    // Undoing a context-menu action must not replace the tool the user
+                    // had selected. While the context-menu action was still running,
+                    // the player menu showed that action, so restore the tool active before it.
+                    toolToRestore = ReferenceEquals(contextAction, runningAction)
                         && contextAction.ActionStateBeforeContextMenu != null
                             ? contextAction.ActionStateBeforeContextMenu
                             : selectedTool;
+                }
+
+                if (toolToRestore != null)
+                {
                     if (GlobalActionHistory.Current() != toolToRestore)
                     {
                         GlobalActionHistory.Execute(toolToRestore);

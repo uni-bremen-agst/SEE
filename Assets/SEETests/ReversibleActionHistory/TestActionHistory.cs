@@ -184,7 +184,8 @@ namespace SEE.ReversibleActionHistory
         }
 
         /// <summary>
-        /// Verifies that an action with preliminary effects can be undone and restarted with a fresh instance.
+        /// Verifies that an action with preliminary effects can be undone,
+        /// but is not made available for Redo.
         /// </summary>
         [Test]
         public void OneAction()
@@ -199,32 +200,22 @@ namespace SEE.ReversibleActionHistory
             hist.Update();
             CheckCalls(c, value: true, awake: 1, start: 1, update: 2, stop: 0);
 
-            // Undo stops c, removes its preliminary effect, and makes it available for Redo.
-            hist.Undo();
+            // Undo stops c and removes its preliminary effect like a cancellation.
+            IReversibleAction undone = hist.Undo();
+            Assert.That(undone, Is.SameAs(c));
             CheckCalls(c, value: false, awake: 1, start: 1, update: 2, stop: 1);
             Assert.That(hist.UndoCount(), Is.EqualTo(0));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-
-            // Redo starts a new action instead of restoring the old effects.
-            hist.Redo();
-            TestAction restarted = (TestAction)hist.CurrentAction;
-            Assert.That(restarted, Is.Not.SameAs(c));
-            CheckCalls(c, value: false, awake: 1, start: 1, update: 2, stop: 1);
-            CheckCalls(restarted, value: false, awake: 1, start: 1, update: 0, stop: 0);
-            Assert.That(hist.UndoCount(), Is.EqualTo(1));
             Assert.That(hist.RedoCount(), Is.EqualTo(0));
 
-            hist.Update();
-            CheckCalls(restarted, value: true, awake: 1, start: 1, update: 1, stop: 0);
-            CheckCalls(c, value: false, awake: 1, start: 1, update: 2, stop: 1);
+            Assert.Throws<RedoImpossible>(() => hist.Redo());
         }
 
         /// <summary>
-        /// Verifies that Redo restarts an interrupted action without restoring its effects
-        /// or changing the effects of a previously completed action.
+        /// Verifies that undoing an interrupted action reverts its preliminary effects
+        /// without making it redoable or changing the effects of a previously completed action.
         /// </summary>
         [Test]
-        public void RedoInterruptedActionStartsFresh()
+        public void UndoneInterruptedActionIsNotRedoable()
         {
             hist.Execute(new Increment());
             hist.Update();
@@ -236,20 +227,45 @@ namespace SEE.ReversibleActionHistory
             CheckCalls(interruptedAction, value: true, awake: 1, start: 1, update: 1, stop: 0);
             Assert.That(interruptedAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.InProgress));
 
-            hist.Undo();
+            IReversibleAction undone = hist.Undo();
+            Assert.That(undone, Is.SameAs(interruptedAction));
             CheckCalls(interruptedAction, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            Assert.That(Counter.Value, Is.EqualTo(1));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-
-            hist.Redo();
-            Assert.That(hist.CurrentAction, Is.InstanceOf<TestAction>());
-            TestAction restartedAction = (TestAction)hist.CurrentAction;
-            Assert.That(restartedAction, Is.Not.SameAs(interruptedAction));
-            CheckCalls(interruptedAction, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedAction, value: false, awake: 1, start: 1, update: 0, stop: 0);
-            Assert.That(restartedAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.NoEffect));
             Assert.That(Counter.Value, Is.EqualTo(1));
             Assert.That(hist.RedoCount(), Is.EqualTo(0));
+            Assert.That(hist.CurrentAction, Is.InstanceOf<Increment>());
+
+            Assert.Throws<RedoImpossible>(() => hist.Redo());
+            Assert.That(Counter.Value, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Verifies that undoing an interrupted action preserves the redo history
+        /// of a previously undone completed action.
+        /// </summary>
+        [Test]
+        public void UndoingInterruptedActionPreservesEarlierRedo()
+        {
+            Increment completed = new();
+            hist.Execute(completed);
+            hist.Update();
+            hist.Undo();
+            Assert.That(Counter.Value, Is.EqualTo(0));
+            Assert.That(hist.RedoCount(), Is.EqualTo(1));
+
+            // An interrupted action whose preliminary effect does not invalidate Redo
+            // because it is reported without the regular history update.
+            TestAction interruptedAction = new();
+            hist.Execute(interruptedAction);
+            interruptedAction.Update();
+            Assert.That(interruptedAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.InProgress));
+            Assert.That(hist.RedoCount(), Is.EqualTo(1));
+
+            Assert.That(hist.Undo(), Is.SameAs(interruptedAction));
+            Assert.That(hist.RedoCount(), Is.EqualTo(1));
+            Assert.That(hist.NextRedoAction, Is.SameAs(completed));
+
+            hist.Redo();
+            Assert.That(Counter.Value, Is.EqualTo(1));
         }
 
         /// <summary>
@@ -343,39 +359,6 @@ namespace SEE.ReversibleActionHistory
         }
 
         /// <summary>
-        /// Verifies that choosing an unused tool preserves the option to restart an interrupted action.
-        /// </summary>
-        [Test]
-        public void SwitchingToolsPreservesRedoOfInProgressAction()
-        {
-            TestAction action = new();
-
-            hist.Execute(action);
-            hist.Update();
-            CheckCalls(action, value: true, awake: 1, start: 1, update: 1, stop: 0);
-            Assert.That(action.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.InProgress));
-
-            hist.Undo();
-            CheckCalls(action, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-
-            TestAction unusedTool = new();
-            hist.Execute(unusedTool);
-            CheckCalls(unusedTool, value: false, awake: 1, start: 1, update: 0, stop: 0);
-            Assert.That(hist.CurrentAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.NoEffect));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1), "An unused tool must preserve an interrupted action.");
-
-            hist.Redo();
-            TestAction restarted = (TestAction)hist.CurrentAction;
-            Assert.That(restarted, Is.Not.SameAs(action));
-            Assert.That(restarted, Is.Not.SameAs(unusedTool));
-            CheckCalls(action, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(unusedTool, value: false, awake: 1, start: 1, update: 0, stop: 1);
-            CheckCalls(restarted, value: false, awake: 1, start: 1, update: 0, stop: 0);
-            Assert.That(hist.RedoCount(), Is.EqualTo(0));
-        }
-
-        /// <summary>
         /// Verifies that a newly completed modification invalidates
         /// the redo history after an earlier action was undone.
         /// </summary>
@@ -437,41 +420,37 @@ namespace SEE.ReversibleActionHistory
 
         /// <summary>
         /// Verifies that updating a resumed action preserves Redo when its progress state stays InProgress.
-        /// An interrupted action is restarted with a fresh instance rather than replaying its effects.
         /// </summary>
         [Test]
         public void ResumingInProgressActionPreservesRedoHistory()
         {
             TestAction first = new();
-            TestAction second = new();
 
             hist.Execute(first);
             hist.Update();
             CheckCalls(first, value: true, awake: 1, start: 1, update: 1, stop: 0);
 
-            hist.Execute(second);
+            hist.Execute(new Increment());
             hist.Update();
             CheckCalls(first, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(second, value: true, awake: 1, start: 1, update: 1, stop: 0);
+            Assert.That(Counter.Value, Is.EqualTo(1));
 
+            // Undo the completed Increment and resume the interrupted first action.
             hist.Undo();
             CheckCalls(first, value: true, awake: 1, start: 2, update: 1, stop: 1);
-            CheckCalls(second, value: false, awake: 1, start: 1, update: 1, stop: 1);
+            Assert.That(hist.CurrentAction, Is.SameAs(first));
             Assert.That(first.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.InProgress));
+            Assert.That(Counter.Value, Is.EqualTo(0));
             Assert.That(hist.RedoCount(), Is.EqualTo(1));
 
             // The current test action has no new visible change when updated again.
             hist.Update();
             CheckCalls(first, value: true, awake: 1, start: 2, update: 2, stop: 1);
-            CheckCalls(second, value: false, awake: 1, start: 1, update: 1, stop: 1);
             Assert.That(hist.RedoCount(), Is.EqualTo(1));
 
             hist.Redo();
-            TestAction restartedSecond = (TestAction)hist.CurrentAction;
-            Assert.That(restartedSecond, Is.Not.SameAs(second));
             CheckCalls(first, value: true, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(second, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedSecond, value: false, awake: 1, start: 1, update: 0, stop: 0);
+            Assert.That(Counter.Value, Is.EqualTo(1));
             Assert.That(hist.RedoCount(), Is.EqualTo(0));
         }
 
@@ -540,10 +519,9 @@ namespace SEE.ReversibleActionHistory
             Assert.That(Counter.Value, Is.EqualTo(1));
         }
 
-
         /// <summary>
-        /// Verifies the complete lifecycle of multiple actions, including undo, fresh redo restarts,
-        /// preservation of earlier effects, and invalidation of remaining redo entries.
+        /// Verifies the complete lifecycle of multiple interrupted actions, including undo,
+        /// resumption of earlier actions, and the absence of redo entries for interrupted actions.
         /// </summary>
         [Test]
         public void MultipleActions()
@@ -590,10 +568,10 @@ namespace SEE.ReversibleActionHistory
             CheckCalls(c3, value: true, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c4, value: true, awake: 1, start: 1, update: 1, stop: 0);
 
-            // Undo c4 and resume c3.
+            // Undo c4 and resume c3. The interrupted c4 is not redoable.
             hist.Undo();
             Assert.That(hist.UndoCount(), Is.EqualTo(3));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
+            Assert.That(hist.RedoCount(), Is.EqualTo(0));
             CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c2, value: true, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c3, value: true, awake: 1, start: 2, update: 1, stop: 1);
@@ -604,10 +582,10 @@ namespace SEE.ReversibleActionHistory
             CheckCalls(c3, value: true, awake: 1, start: 2, update: 2, stop: 1);
             CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
 
-            // Undo c3 and resume c2.
+            // Undo c3 and resume c2. The interrupted c3 is not redoable either.
             hist.Undo();
             Assert.That(hist.UndoCount(), Is.EqualTo(2));
-            Assert.That(hist.RedoCount(), Is.EqualTo(2));
+            Assert.That(hist.RedoCount(), Is.EqualTo(0));
             CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c2, value: true, awake: 1, start: 2, update: 1, stop: 1);
             CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
@@ -618,170 +596,47 @@ namespace SEE.ReversibleActionHistory
             CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
             CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
 
-            // Redo c3 starts a fresh action without restoring the old preliminary effect.
-            hist.Redo();
-            TestAction restartedC3 = (TestAction)hist.CurrentAction;
-            Assert.That(restartedC3, Is.Not.SameAs(c3));
-            Assert.That(hist.UndoCount(), Is.EqualTo(3));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedC3, value: false, awake: 1, start: 1, update: 0, stop: 0);
+            Assert.Throws<RedoImpossible>(() => hist.Redo());
 
-            // Redo c4 before the fresh c3 produces any new effect.
-            hist.Redo();
-            TestAction restartedC4 = (TestAction)hist.CurrentAction;
-            Assert.That(restartedC4, Is.Not.SameAs(c4));
-            Assert.That(hist.UndoCount(), Is.EqualTo(3));
-            Assert.That(hist.RedoCount(), Is.EqualTo(0));
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedC3, value: false, awake: 1, start: 1, update: 0, stop: 1);
-            CheckCalls(restartedC4, value: false, awake: 1, start: 1, update: 0, stop: 0);
-
-            hist.Update();
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedC3, value: false, awake: 1, start: 1, update: 0, stop: 1);
-            CheckCalls(restartedC4, value: true, awake: 1, start: 1, update: 1, stop: 0);
-
-            // Undo restarted c4; the unused restarted c3 is skipped.
-            hist.Undo();
-            Assert.That(hist.CurrentAction, Is.SameAs(c2));
-            Assert.That(hist.UndoCount(), Is.EqualTo(2));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 3, update: 2, stop: 2);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedC3, value: false, awake: 1, start: 1, update: 0, stop: 1);
-            CheckCalls(restartedC4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-
-            // A newly selected unused action preserves the remaining redo.
+            // A new action c5 interrupts c2.
             TestAction c5 = new();
             CheckCalls(c5, value: false, awake: 0, start: 0, update: 0, stop: 0);
             hist.Execute(c5);
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 3, update: 2, stop: 3);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
+            CheckCalls(c2, value: true, awake: 1, start: 2, update: 2, stop: 2);
             CheckCalls(c5, value: false, awake: 1, start: 1, update: 0, stop: 0);
-
-            // A new effect from c5 invalidates the remaining redo history.
             hist.Update();
-            Assert.That(hist.RedoCount(), Is.EqualTo(0));
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 3, update: 2, stop: 3);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c5, value: true, awake: 1, start: 1, update: 1, stop: 0);
 
             // Undo c5 and resume c2.
             hist.Undo();
             Assert.That(hist.CurrentAction, Is.SameAs(c2));
+            Assert.That(hist.RedoCount(), Is.EqualTo(0));
             CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 4, update: 2, stop: 3);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
+            CheckCalls(c2, value: true, awake: 1, start: 3, update: 2, stop: 2);
             CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
 
             hist.Update();
-            CheckCalls(c1, value: true, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c2, value: true, awake: 1, start: 4, update: 3, stop: 3);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
+            CheckCalls(c2, value: true, awake: 1, start: 3, update: 3, stop: 2);
 
             // Undo c2 and resume c1.
             hist.Undo();
             Assert.That(hist.CurrentAction, Is.SameAs(c1));
             CheckCalls(c1, value: true, awake: 1, start: 2, update: 1, stop: 1);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
+            CheckCalls(c2, value: false, awake: 1, start: 3, update: 3, stop: 3);
 
             hist.Update();
             CheckCalls(c1, value: true, awake: 1, start: 2, update: 2, stop: 1);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
 
-            // Undo c1 and verify that no effect-bearing action remains.
+            // Undo c1 and verify that no action remains.
             hist.Undo();
             Assert.That(hist.UndoCount(), Is.EqualTo(0));
-            Assert.That(hist.RedoCount(), Is.EqualTo(3));
-            CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-
-            hist.Update();
-            CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-
-            // An unused c6 does not invalidate undone actions.
-            TestAction c6 = new();
-            CheckCalls(c6, value: false, awake: 0, start: 0, update: 0, stop: 0);
-            hist.Execute(c6);
-            Assert.That(hist.RedoCount(), Is.EqualTo(3));
-            CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c6, value: false, awake: 1, start: 1, update: 0, stop: 0);
-
-            hist.Update();
             Assert.That(hist.RedoCount(), Is.EqualTo(0));
             CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
+            CheckCalls(c2, value: false, awake: 1, start: 3, update: 3, stop: 3);
             CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
             CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
             CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c6, value: true, awake: 1, start: 1, update: 1, stop: 0);
-
-            // Undo c6 and verify that its previous effect stays undone.
-            hist.Undo();
-            CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c6, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            Assert.That(hist.UndoCount(), Is.EqualTo(0));
-            Assert.That(hist.RedoCount(), Is.EqualTo(1));
-
-            hist.Update();
-            CheckCalls(c1, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c2, value: false, awake: 1, start: 4, update: 3, stop: 4);
-            CheckCalls(c3, value: false, awake: 1, start: 2, update: 2, stop: 2);
-            CheckCalls(c4, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c5, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(c6, value: false, awake: 1, start: 1, update: 1, stop: 1);
-
-            // Redo c6 starts over rather than restoring the old effect.
-            hist.Redo();
-            TestAction restartedC6 = (TestAction)hist.CurrentAction;
-            Assert.That(restartedC6, Is.Not.SameAs(c6));
-            CheckCalls(c6, value: false, awake: 1, start: 1, update: 1, stop: 1);
-            CheckCalls(restartedC6, value: false, awake: 1, start: 1, update: 0, stop: 0);
-            Assert.That(hist.RedoCount(), Is.EqualTo(0));
-
-            hist.Update();
-            CheckCalls(restartedC6, value: true, awake: 1, start: 1, update: 1, stop: 0);
+            Assert.Throws<RedoImpossible>(() => hist.Redo());
         }
 
         /// <summary>

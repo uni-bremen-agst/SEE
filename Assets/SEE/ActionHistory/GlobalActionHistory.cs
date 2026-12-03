@@ -54,13 +54,15 @@ namespace SEE.ReversibleActionHistory
         /// Undoes the currently active action (if there is any).
         /// Invalidates pending context-menu restorations before processing Undo.
         /// </summary>
-        public static void Undo()
+        /// <returns>The action whose effects were reverted, or null if nothing was undone.</returns>
+        public static IReversibleAction Undo()
         {
             if (history.UndoCount() > 0)
             {
                 ActionTransitionVersion++;
-                history.Undo();
+                return history.Undo();
             }
+            return null;
         }
 
         /// <summary>

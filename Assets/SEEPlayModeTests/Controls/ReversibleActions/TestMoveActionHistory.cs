@@ -58,6 +58,16 @@ namespace SEE.Controls.ReversibleActions
         private List<ActionHistory.GlobalHistoryEntry> previousGlobalEntries;
 
         /// <summary>
+        /// The production field controlling whether the history is synchronized over the network.
+        /// </summary>
+        private FieldInfo syncField;
+
+        /// <summary>
+        /// Whether the history was synchronized over the network before the test.
+        /// </summary>
+        private bool previousSync;
+
+        /// <summary>
         /// Whether the original history has been captured.
         /// </summary>
         private bool historyCaptured;
@@ -103,6 +113,11 @@ namespace SEE.Controls.ReversibleActions
             previousRedoActions = redoStack.ToArray();
             previousGlobalEntries = new List<ActionHistory.GlobalHistoryEntry>(globalEntries);
             previousSelection = XRSEEActions.Selected;
+            syncField = typeof(ActionHistory).GetField("syncOverNetwork", privateInstance);
+            Assert.That(syncField, Is.Not.Null);
+            previousSync = (bool)syncField.GetValue(history);
+            // Completed test actions must not be broadcast to other clients.
+            syncField.SetValue(history, false);
             historyCaptured = true;
             history.CurrentAction?.Stop();
             undoStack.Clear();
@@ -133,6 +148,7 @@ namespace SEE.Controls.ReversibleActions
                 globalEntries.AddRange(previousGlobalEntries);
                 history.CurrentAction?.Start();
                 XRSEEActions.Selected = previousSelection;
+                syncField.SetValue(history, previousSync);
                 historyCaptured = false;
             }
 
@@ -358,14 +374,16 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
-        /// Creates an interrupted action and undoes it to provide a redo entry.
+        /// Creates a completed action and undoes it to provide a redo entry.
+        /// Interrupted actions cannot serve this purpose because they are not redoable.
         /// </summary>
         /// <returns>The action at the top of the redo stack.</returns>
         private SimulatedAction PrepareRedo()
         {
             SimulatedAction action = new SimulatedAction();
             history.Execute(action);
-            action.SimulateEffect();
+            action.SimulateCompletion();
+            history.Update();
             history.Undo();
             Assert.That(history.NextRedoAction, Is.SameAs(action));
             return action;
@@ -477,20 +495,23 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
-        /// An interrupted action used to construct redo entries without changing scene objects.
+        /// A completable action used to construct redo entries without changing scene objects.
         /// </summary>
         private sealed class SimulatedAction : AbstractPlayerAction
         {
             /// <summary>
-            /// Simulates an effect that can be undone.
+            /// Simulates a completed effect that can be undone and redone.
             /// </summary>
-            public void SimulateEffect()
+            public void SimulateCompletion()
             {
-                CurrentState = IReversibleAction.Progress.InProgress;
+                CurrentState = IReversibleAction.Progress.Completed;
             }
 
-            /// <inheritdoc/>
-            public override bool Update() => false;
+            /// <summary>
+            /// Reports completion once the simulated effect has been completed.
+            /// </summary>
+            /// <returns>True if the action is completed; false otherwise.</returns>
+            public override bool Update() => CurrentState == IReversibleAction.Progress.Completed;
 
             /// <inheritdoc/>
             public override IReversibleAction NewInstance() => new SimulatedAction();

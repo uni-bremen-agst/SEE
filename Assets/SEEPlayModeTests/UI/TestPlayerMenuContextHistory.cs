@@ -1,24 +1,24 @@
 ﻿using Cysharp.Threading.Tasks;
-using System.Threading.Tasks;
+using NUnit.Framework;
+using SEE.Controls.KeyActions;
+using SEE.Controls.ReversibleActions;
+using SEE.Game;
+using SEE.Graphs;
+using SEE.ReversibleActionHistory;
+using SEE.UI.Menu;
+using SEE.UI.PropertyDialog;
+using SEE.UserSettings;
+using SEE.XR;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-using NUnit.Framework;
-using SEE.Controls.ReversibleActions;
-using SEE.Game;
-using SEE.ReversibleActionHistory;
-using SEE.UI.Menu;
-using SEE.UserSettings;
-using SEE.XR;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.TestTools;
-using SEE.Controls.KeyActions;
-using SEE.Graphs;
-using SEE.UI.PropertyDialog;
 using EditPropertyDialog = SEE.UI.PropertyDialog.PropertyDialog;
-using System;
 
 namespace SEE.UI
 {
@@ -100,6 +100,16 @@ namespace SEE.UI
         private List<ActionHistory.GlobalHistoryEntry> originalGlobalEntries;
 
         /// <summary>
+        /// The production field controlling whether the history is synchronized over the network.
+        /// </summary>
+        private FieldInfo syncField;
+
+        /// <summary>
+        /// Whether the history was synchronized over the network before the test.
+        /// </summary>
+        private bool originalSync;
+
+        /// <summary>
         /// Initializes the real player menu and saves the existing history
         /// so that the tests do not leave their actions behind.
         /// </summary>
@@ -133,6 +143,17 @@ namespace SEE.UI
 
             originalGlobalEntries =
                 new List<ActionHistory.GlobalHistoryEntry>(globalEntries);
+
+            syncField = typeof(ActionHistory).GetField(
+                "syncOverNetwork",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+
+            Assert.That(syncField, Is.Not.Null);
+
+            originalSync = (bool)syncField.GetValue(history);
+
+            // Completed test actions must not be broadcast to other clients.
+            syncField.SetValue(history, false);
 
             previousLocalPlayer = LocalPlayer.Instance;
 
@@ -213,6 +234,8 @@ namespace SEE.UI
                 globalEntries.AddRange(originalGlobalEntries);
             }
 
+            syncField?.SetValue(history, originalSync);
+
             LocalPlayer.Instance = previousLocalPlayer;
 
             if (playerObject != null)
@@ -234,7 +257,7 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Verifies that redoing an interrupted context-menu action preserves the selected Move tool.
+        /// Verifies that undoing and redoing a completed context-menu action preserves the selected Move tool.
         /// </summary>
         /// <returns>An enumerator for the Unity Test Runner.</returns>
         [UnityTest]
@@ -244,7 +267,7 @@ namespace SEE.UI
             SimulatedAction action = PrepareAction(fromContextMenu: true);
 
             AssertSelectedTool(ActionStateTypes.Move);
-            Assert.That(action.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.InProgress));
+            Assert.That(action.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.Completed));
 
             InvokeHistoryShortcut(undo: true);
 
@@ -255,7 +278,7 @@ namespace SEE.UI
 
             InvokeHistoryShortcut(undo: false);
 
-            Assert.That(action.IsUndone, Is.True);
+            Assert.That(action.IsUndone, Is.False);
             Assert.That(history.CurrentAction, Is.Not.SameAs(action));
             Assert.That(redoStack.Count, Is.EqualTo(0));
             AssertSelectedTool(ActionStateTypes.Move);
@@ -264,7 +287,56 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Verifies that redoing an interrupted regular action activates a fresh instance of its tool.
+        /// Verifies that undoing a still running context-menu action cancels it, restores the tool
+        /// that was active before the context menu was used, and does not make the action redoable.
+        /// </summary>
+        /// <returns>An enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator UndoOfRunningContextActionRestoresToolBeforeContextMenu()
+        {
+            GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+            playerMenu.UpdateActiveEntry();
+
+            GlobalActionHistory.Execute(CreateSimulatedType());
+            SimulatedAction action = (SimulatedAction)GlobalActionHistory.CurrentAction();
+            action.WasExecutedViaContextMenu = true;
+            action.ActionStateBeforeContextMenu = ActionStateTypes.NewEdge;
+            action.SimulateEffect();
+
+            bool previousIndicatorChange = RadialSelection.IndicatorChange;
+            try
+            {
+                // The context menu shows the running context-menu action in the player menu.
+                // UpdateActiveEntry cannot be used here because selecting the menu entry
+                // would execute the real Delete action and replace the simulated one.
+                RadialSelection.IndicatorChange = true;
+                InvokeHistoryShortcut(undo: null);
+
+                Assert.That(GlobalActionHistory.CurrentAction(), Is.SameAs(action));
+                Assert.That(selectionMenu.ActiveEntry.Title, Is.EqualTo(ActionStateTypes.Delete.Name));
+
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(action.IsUndone, Is.True);
+                Assert.That(redoStack.Count, Is.Zero);
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+
+                InvokeHistoryShortcut(undo: false);
+
+                Assert.That(action.IsUndone, Is.True);
+                AssertSelectedTool(ActionStateTypes.NewEdge);
+            }
+            finally
+            {
+                RadialSelection.IndicatorChange = previousIndicatorChange;
+            }
+
+            yield return null;
+        }
+
+        /// <summary>
+        /// Verifies that redoing a completed regular action activates a fresh instance of its tool.
         /// </summary>
         /// <returns>An enumerator for the Unity Test Runner.</returns>
         [UnityTest]
@@ -283,7 +355,7 @@ namespace SEE.UI
 
             InvokeHistoryShortcut(undo: false);
 
-            Assert.That(action.IsUndone, Is.True);
+            Assert.That(action.IsUndone, Is.False);
             Assert.That(redoStack.Count, Is.EqualTo(0));
             Assert.That(GlobalActionHistory.CurrentAction(), Is.InstanceOf<SimulatedAction>());
 
@@ -732,26 +804,35 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Creates an in-progress simulated Delete action and selects Move afterward.
-        /// The action has a preliminary effect but remains incomplete for the undo/redo scenario.
+        /// Creates an unregistered action state type named like Delete whose factory
+        /// produces simulated actions.
         /// </summary>
-        /// <param name="fromContextMenu">Whether the simulated action originates from the context menu.</param>
-        /// <returns>The original simulated action retained in the undo history.</returns>
-        private SimulatedAction PrepareAction(bool fromContextMenu)
+        /// <returns>The simulated action state type.</returns>
+        private static ActionStateType CreateSimulatedType()
         {
-            ActionStateType simulatedType = new(
+            return new(
                 name: ActionStateTypes.Delete.Name,
                 description: "Simulated reversible action",
                 color: Color.white,
                 icon: ' ',
                 createReversible: () => new SimulatedAction(),
                 register: false);
+        }
 
-            GlobalActionHistory.Execute(simulatedType);
+        /// <summary>
+        /// Creates a completed simulated Delete action and selects Move afterward.
+        /// The completed action can be undone and redone.
+        /// </summary>
+        /// <param name="fromContextMenu">Whether the simulated action originates from the context menu.</param>
+        /// <returns>The original simulated action retained in the undo history.</returns>
+        private SimulatedAction PrepareAction(bool fromContextMenu)
+        {
+            GlobalActionHistory.Execute(CreateSimulatedType());
 
             SimulatedAction action = (SimulatedAction)GlobalActionHistory.CurrentAction();
             action.WasExecutedViaContextMenu = fromContextMenu;
-            action.SimulateEffect();
+            action.SimulateCompletion();
+            history.Update();
 
             GlobalActionHistory.Execute(ActionStateTypes.Move);
             playerMenu.UpdateActiveEntry();

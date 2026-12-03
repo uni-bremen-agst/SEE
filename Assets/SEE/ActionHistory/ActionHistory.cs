@@ -440,13 +440,15 @@ namespace SEE.ReversibleActionHistory
         /// Undoes the last action with an effect.
         /// Actions without effects are discarded rather than added to the redo history.
         /// Completed actions can be redone by restoring their effects.
-        /// Interrupted actions are undone, but redo starts a new instance without replaying their previous effects.
+        /// Interrupted actions are undone like a cancellation and are not added to the redo history.
         /// The previous action is resumed when another action with an effect remains in the undo history.
         /// </summary>
+        /// <returns>The action whose effects were reverted, or null if no action
+        /// with an effect remained to be undone.</returns>
         /// <exception cref="UndoImpossible">
         /// Thrown if there is no action to undo or conflicting changes prevent undo.
         /// </exception>
-        public void Undo()
+        public IReversibleAction Undo()
         {
             ActionStateType previousActionState = CurrentAction?.GetActionStateType();
 
@@ -459,13 +461,11 @@ namespace SEE.ReversibleActionHistory
             // multiple Undos occur in a row. For the very first Undo without
             // prior Undo the action is still running and is not yet completed.
             // In that case, it may have had some preliminary effects already
-            // or not. If it has had preliminary effects,
-            // we will treat it similarly to a completed action, that is, undo
-            // its effects and push it onto the RedoStack. Redo then starts
-            // a new instance of the interrupted action without restoring its effects.
-            // If the action has had no effect yet, it is not added to the RedoStack.
-            // Instead, we will just pop it off the UndoStack and continue with the next action
-            // on the UndoStack. The reason for this decision is as follows: It would
+            // or not. If it has had preliminary effects, we undo them, but do not
+            // push the action onto the RedoStack because an interrupted action
+            // cannot be meaningfully resumed from its intermediate state.
+            // If the action has had no effect yet, we just pop it off the UndoStack
+            // and continue with the next action on the UndoStack. The reason for this decision is as follows: It would
             // be confusing for a user if we would undo actions without any effect
             // as normal actions because the user would not get any visible
             // feedback of her/his Undo decision because that kind of action has
@@ -476,7 +476,7 @@ namespace SEE.ReversibleActionHistory
             if (current == null)
             {
                 NotifyActionStateChanged(previousActionState, null);
-                return;
+                return null;
             }
 
             if (ActionHasConflicts(current.GetChangedObjects(), current.GetId()))
@@ -496,17 +496,15 @@ namespace SEE.ReversibleActionHistory
             else
             {
                 current.Undo();
-                RedoHistory.Push(current);
                 UndoHistory.Pop();
-
-                /// The global action history contains only those actions whose
-                /// execution is completed. The current action could still
-                /// be running (we know that it has already had an effect,
-                /// that is, its current progress cannot be <see cref="IReversibleAction.Progress.NoEffect"/>,
-                /// otherwise we would not have arrived here). If it is still
-                /// running, it cannot be found in the global history.
+                // An interrupted action is undone like a cancellation: its preliminary
+                // effects are reverted, but it is not made available for Redo because
+                // its intermediate state cannot be meaningfully resumed. Such an
+                // action is not contained in the global history either.
                 if (current.CurrentProgress() == IReversibleAction.Progress.Completed)
                 {
+                    RedoHistory.Push(current);
+
                     /// current is a fully executed action contained in <see cref="globalHistory"/>
                     GlobalHistoryEntry lastAction = globalHistory[GetIndexOfAction(current.GetId())];
                     RemoveFromGlobalHistory(lastAction);
@@ -518,9 +516,9 @@ namespace SEE.ReversibleActionHistory
                         new NetActionHistory().Push(undoneAction.ActionType, undoneAction.ActionID, undoneAction.ChangedObjects);
                     }
                 }
-                // current has been undone and moved on the RedoStack.
-                // We will resume with the next top-element of the stack that
+                // current has been undone. We will resume with the next top-element of the stack that
                 // has had an effect if there is any.
+                IReversibleAction undone = current;
                 current = LastActionWithEffect();
                 NotifyActionStateChanged(previousActionState, current?.GetActionStateType());
 
@@ -528,12 +526,13 @@ namespace SEE.ReversibleActionHistory
                 {
                     Resume(current);
                 }
+                return undone;
             }
         }
 
         /// <summary>
         /// Redoes the last undone action of a specific player.
-        /// Completed actions restore their effects; interrupted actions restart without replaying their effects.
+        /// Only completed actions are contained in the redo history.
         /// </summary>
         /// <exception cref="RedoImpossible">Thrown if no action can be redone or a conflict exists.</exception>
         public void Redo()
@@ -546,15 +545,7 @@ namespace SEE.ReversibleActionHistory
             }
             else
             {
-                if (RedoHistory.Peek().CurrentProgress() == IReversibleAction.Progress.InProgress)
-                {
-                    IReversibleAction interruptedAction = RedoHistory.Pop();
-                    Execute(interruptedAction.NewInstance());
-                    return;
-                }
-
                 CurrentAction?.Stop();
-                // Incomplete actions do not have an entry in the global history.
                 GlobalHistoryEntry lastUndoneAction = FindLastActionOfPlayer(HistoryType.UndoneAction);
                 if (lastUndoneAction.ActionID != null
                     && ActionHasConflicts(lastUndoneAction.ChangedObjects, lastUndoneAction.ActionID))
@@ -576,7 +567,6 @@ namespace SEE.ReversibleActionHistory
                 UnityEngine.Assertions.Assert.IsTrue(RedoHistory.Count == 0
                     || RedoHistory.Peek().CurrentProgress() != IReversibleAction.Progress.NoEffect);
 
-                // Only completed actions are contained in the global history.
                 if (lastUndoneAction.ActionID != null)
                 {
                     GlobalHistoryEntry redoneAction = new GlobalHistoryEntry(
