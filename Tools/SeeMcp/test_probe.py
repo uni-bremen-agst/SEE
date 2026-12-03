@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import probe  # noqa: E402  (needs the path above)
@@ -46,6 +47,8 @@ class FakeSee:
 
     def __call__(self, tool, args):
         self.calls.append((tool, args))
+        if tool == "logpoints_set":
+            return True, json.dumps({"ok": False, "supported": False, "message": "No debug session runs."})
         if tool == "node_at":
             located = [self.locate(loc) for loc in args["locations"]]
             return False, json.dumps({"ok": any(l["ok"] for l in located), "locations": located})
@@ -345,6 +348,146 @@ class RunTest(unittest.TestCase):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
         self.assertTrue(is_error)
         self.assertIn("not inside the project folder", json.loads(text)["message"])
+
+
+class DebuggingSee(FakeSee):
+    """A SEE whose debug session supports logpoints.
+
+    polls: the answers of logpoints_poll in order (the last one repeats); running: whether the
+    debuggee runs when the logpoints are set. Locations are mapped like FakeSee.
+    """
+
+    def __init__(self, polls, running=False, supported=True):
+        super().__init__()
+        self.polls = list(polls)
+        self.running = running
+        self.supported = supported
+
+    def __call__(self, tool, args):
+        if tool == "logpoints_set":
+            self.calls.append((tool, args))
+            if not self.supported:
+                return True, json.dumps({"ok": False, "supported": False,
+                                         "message": "The debug adapter does not support logpoints."})
+            return False, json.dumps({"ok": True, "supported": True, "running": self.running,
+                                      "request_pending": False,
+                                      "probes": [{"ok": True, "file": p["file"], "line": p["line"],
+                                                  "path": "/abs/" + os.path.basename(p["file"])}
+                                                 for p in args["probes"]]})
+        if tool == "logpoints_poll":
+            self.calls.append((tool, args))
+            poll = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+            return False, json.dumps(dict({"ok": True, "lines": [], "dropped": 0, "ended": False,
+                                           "running": True, "request_pending": False}, **poll))
+        if tool in ("logpoints_clear", "debug_continue"):
+            self.calls.append((tool, args))
+            return False, json.dumps({"ok": True, "message": "done"})
+        return super().__call__(tool, args)
+
+    def tools(self):
+        """The names of the tools called, in order."""
+        return [tool for tool, _ in self.calls]
+
+
+class LogpointTest(unittest.TestCase):
+    """probe_run with logpoints in SEE's debug session (mode auto and logpoints)."""
+
+    PROBES = [{"file": "Program.cs", "line": 25, "expressions": ["sum", "i"]},
+              {"file": "Program.cs", "line": 30, "expressions": []}]
+
+    def setUp(self):
+        patcher = unittest.mock.patch.object(probe, "LOGPOINT_POLL_S", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_message_uses_braces_for_expressions(self):
+        self.assertEqual(probe.logpoint_message(3, ["sum", "values[i]"]), "@@SEE-PROBE@@\t3\t{sum}\t{values[i]}")
+
+    def test_paused_debuggee_is_continued_and_hits_are_collected(self):
+        see = DebuggingSee([
+            {"running": False, "request_pending": True},
+            {"lines": ["@@SEE-PROBE@@\t0\t72\t1", "@@SEE-PROBE@@\t0\t167\t2"]},
+            {"lines": ["@@SEE-PROBE@@\t1"], "ended": True},
+        ])
+        answer = probe.run_probes({"probes": self.PROBES}, see)  # no command needed
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["mode"], "logpoints")
+        self.assertEqual(answer["hits_total"], 3)
+        self.assertEqual(answer["hits"][1]["values"], {"sum": "167", "i": "2"})
+        self.assertEqual(answer["stopped_by"], "the debug session ended")
+        self.assertEqual([p["file"] for p in answer["probes"]], ["/abs/Program.cs"] * 2)
+        tools = see.tools()
+        self.assertLess(tools.index("logpoints_set"), tools.index("debug_continue"))
+        self.assertEqual(tools[-2:], ["node_at", "show_path"])
+        self.assertIn("logpoints_clear", tools)
+        set_args = see.calls[0][1]["probes"]
+        self.assertEqual(set_args[0]["message"], "@@SEE-PROBE@@\t0\t{sum}\t{i}")
+
+    def test_running_debuggee_is_not_continued_and_a_pause_ends_waiting(self):
+        see = DebuggingSee([{"lines": ["@@SEE-PROBE@@\t1"], "running": False, "stop_reason": "Breakpoint"}],
+                           running=True)
+        answer = probe.run_probes({"probes": self.PROBES, "mode": "logpoints"}, see)
+        self.assertNotIn("debug_continue", see.tools())
+        self.assertEqual(answer["stopped_by"], "the debuggee paused (Breakpoint)")
+        self.assertEqual(answer["hits_total"], 1)
+
+    def test_timeout_removes_the_logpoints(self):
+        now = [0.0]
+        see = DebuggingSee([{}], running=True)
+        probes = probe.normalize_probes(self.PROBES)
+        answer, reason = probe.run_logpoints({}, probes, see, timeout_s=5, max_hits=10,
+                                             sleep=lambda s: now.__setitem__(0, now[0] + 1), clock=lambda: now[0])
+        self.assertIsNone(reason)
+        self.assertTrue(answer["timed_out"])
+        self.assertFalse(answer["ok"])
+        self.assertEqual(see.tools()[-1], "logpoints_clear")
+
+    def test_logpoints_are_removed_when_see_disappears(self):
+        see = DebuggingSee([{}], running=True)
+        original = see.__call__
+
+        def vanish(tool, args):
+            if tool == "logpoints_poll":
+                see.calls.append((tool, args))
+                return True, "SEE is not reachable."
+            return original(tool, args)
+        answer = probe.run_probes({"probes": self.PROBES}, vanish)
+        self.assertEqual(answer["stopped_by"], "SEE not reachable")
+        self.assertIn("logpoints_clear", see.tools())
+
+    def test_falls_back_to_source_insertion_with_command(self):
+        folder = tempfile.mkdtemp(prefix="see-probe-test-")
+        self.addCleanup(probe.remove_tree, folder)
+        with open(os.path.join(folder, "app.py"), "w", encoding="utf-8") as stream:
+            stream.write(PROGRAM)
+        see = DebuggingSee([{}], supported=False)
+        answer = probe.run_probes({"command": f'"{sys.executable}" app.py', "root": folder,
+                                   "probes": [{"file": "app.py", "line": 4, "expressions": ["i"]}]}, see)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["mode"], "source")
+        self.assertIn("does not support logpoints", answer["logpoints_not_used"])
+        self.assertEqual(answer["hits_total"], 2)
+
+    def test_without_logpoints_and_command_the_error_says_what_to_do(self):
+        is_error, text = probe.run_tool({"probes": self.PROBES}, DebuggingSee([{}], supported=False))
+        self.assertTrue(is_error)
+        self.assertIn("Give command", json.loads(text)["message"])
+
+    def test_mode_source_does_not_use_logpoints(self):
+        folder = tempfile.mkdtemp(prefix="see-probe-test-")
+        self.addCleanup(probe.remove_tree, folder)
+        with open(os.path.join(folder, "app.py"), "w", encoding="utf-8") as stream:
+            stream.write(PROGRAM)
+        see = DebuggingSee([{}])
+        answer = probe.run_probes({"probes": [{"file": "app.py", "line": 4}], "mode": "source",
+                                   "command": f'"{sys.executable}" app.py', "root": folder}, see)
+        self.assertEqual(answer["mode"], "source")
+        self.assertNotIn("logpoints_set", see.tools())
+
+    def test_unknown_mode(self):
+        is_error, text = probe.run_tool({"probes": self.PROBES, "mode": "magic"}, no_see)
+        self.assertTrue(is_error)
+        self.assertIn("Unknown mode", json.loads(text)["message"])
 
 
 DOCKER_IMAGE = "python:3.12-alpine"

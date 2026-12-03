@@ -293,6 +293,132 @@ namespace SEE.Tools.AI
                               .FirstOrDefault();
         }
 
+        /// <summary>
+        /// Sets logpoints for probe_run in the running debug session (replacing earlier ones):
+        /// each logs its message, with {expressions} evaluated by the debug adapter, instead of
+        /// stopping. Used by probe_run, not offered to the agent as a tool of its own.
+        /// </summary>
+        /// <param name="args">"probes": objects with file, line and message.</param>
+        /// <returns>The JSON answer: per probe its absolute file, or why it was not set; "supported"
+        /// is false if there is no session or the adapter cannot log.</returns>
+        internal JObject SetLogpoints(JObject args)
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session == null || !session.IsReady)
+            {
+                return Unsupported(session == null ? "No debug session runs." : "The debug session is still starting.");
+            }
+            if (!session.SupportsLogPoints)
+            {
+                return Unsupported("The debug adapter does not support logpoints.");
+            }
+            if (args["probes"] is not JArray probes || probes.Count == 0)
+            {
+                return AgentCommandServer.Error("logpoints_set needs probes: [{file, line, message}].");
+            }
+
+            List<(string path, int line, string message)> wanted = new();
+            JArray results = new();
+            foreach (JObject probe in probes.OfType<JObject>())
+            {
+                string file = (string)probe["file"];
+                int line = probe["line"]?.Type == JTokenType.Integer ? (int)probe["line"] : 0;
+                string message = (string)probe["message"];
+                JObject result = new() { ["file"] = file, ["line"] = line };
+                results.Add(result);
+                if (string.IsNullOrWhiteSpace(file) || line < 1 || string.IsNullOrEmpty(message))
+                {
+                    result["ok"] = false;
+                    result["message"] = "Needs file, line (at least 1) and message.";
+                }
+                else if (!TryAbsolutePath(file, line, out string path, out string problem)
+                         || !TryCheckLine(path.Replace('\\', Path.DirectorySeparatorChar), line, out problem))
+                {
+                    result["ok"] = false;
+                    result["message"] = problem;
+                }
+                else
+                {
+                    result["ok"] = true;
+                    result["path"] = path;
+                    wanted.Add((path, line, message));
+                }
+            }
+            if (results.Count != probes.Count)
+            {
+                return AgentCommandServer.Error("Each probe must be an object with file, line and message.");
+            }
+            if (wanted.Count < probes.Count)
+            {
+                // All or nothing: probe_run then falls back to inserted log statements.
+                return new()
+                {
+                    ["ok"] = false,
+                    ["supported"] = true,
+                    ["message"] = "Not every probe could be set as a logpoint.",
+                    ["probes"] = results
+                };
+            }
+            List<(string path, int line)> skipped = session.SetLogpoints(wanted);
+            foreach (JObject result in results.OfType<JObject>())
+            {
+                if (skipped.Contains(((string)result["path"], (int)result["line"])))
+                {
+                    result["ok"] = false;
+                    result["message"] = "The user has a breakpoint on this line; it stops there instead of logging.";
+                }
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["supported"] = true,
+                ["message"] = $"{wanted.Count - skipped.Count} logpoint(s) set.",
+                ["probes"] = results,
+                ["running"] = session.IsDebuggeeRunning,
+                ["request_pending"] = session.ExecutionPending
+            };
+
+            static JObject Unsupported(string why) => new() { ["ok"] = false, ["supported"] = false, ["message"] = why };
+        }
+
+        /// <summary>
+        /// The logpoint lines written since the last call, and the state of the debuggee, so that
+        /// probe_run knows when to stop waiting.
+        /// </summary>
+        /// <returns>The JSON answer with lines, dropped, ended, running and request_pending.</returns>
+        internal JObject PollLogpoints()
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session == null)
+            {
+                return new() { ["ok"] = true, ["ended"] = true, ["lines"] = new JArray(), ["dropped"] = 0 };
+            }
+            List<string> lines = session.TakeLogpointLines(out int dropped);
+            return new()
+            {
+                ["ok"] = true,
+                ["ended"] = false,
+                ["lines"] = new JArray(lines),
+                ["dropped"] = dropped,
+                ["running"] = session.IsDebuggeeRunning,
+                ["request_pending"] = session.ExecutionPending,
+                ["stop_reason"] = session.IsDebuggeeRunning ? null : session.LastStopReason
+            };
+        }
+
+        /// <summary>Removes the logpoints of probe_run.</summary>
+        /// <returns>The JSON answer.</returns>
+        internal JObject ClearLogpoints()
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session != null && session.HasLogpoints)
+            {
+                session.ClearLogpoints();
+                return new() { ["ok"] = true, ["message"] = "Logpoints removed." };
+            }
+            return new() { ["ok"] = true, ["message"] = "No logpoints were set." };
+        }
+
         /// <summary>Lets the paused debuggee continue; returns immediately.</summary>
         /// <returns>The JSON answer.</returns>
         internal JObject Continue()
