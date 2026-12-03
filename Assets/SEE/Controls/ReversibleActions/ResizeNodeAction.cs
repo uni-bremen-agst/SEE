@@ -213,12 +213,15 @@ namespace SEE.Controls.ReversibleActions
                 if (CurrentState == IReversibleAction.Progress.InProgress)
                 {
                     finished = true;
+                    return;
                 }
-                else if (WasExecutedViaContextMenu && CurrentState == IReversibleAction.Progress.NoEffect)
+                if (WasExecutedViaContextMenu)
                 {
                     IsCanceled = true;
+                    return;
                 }
-                return;
+                // Nothing was resized yet, so the regular tool continues with the new selection.
+                Start();
             }
 
             // Incompatible type
