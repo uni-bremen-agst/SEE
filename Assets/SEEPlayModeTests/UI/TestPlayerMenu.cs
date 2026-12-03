@@ -463,19 +463,10 @@ namespace SEE.UI
         [LoadScene]
         public IEnumerator CompletedContextActionPreservesRadialTool()
         {
-            FieldInfo syncField = typeof(ActionHistory).GetField(
-                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(syncField, Is.Not.Null);
-
-            bool previousSync = (bool)syncField.GetValue(history);
             bool previousIndicatorChange = RadialSelection.IndicatorChange;
 
             try
             {
-                // Exercise completed actions without broadcasting test entries to other clients.
-                syncField.SetValue(history, false);
-                Assert.That(syncField.GetValue(history), Is.EqualTo(false));
-
                 SimulatedAction action = new SimulatedAction();
                 history.Execute(action);
                 action.WasExecutedViaContextMenu = true;
@@ -512,7 +503,6 @@ namespace SEE.UI
             }
             finally
             {
-                syncField.SetValue(history, previousSync);
                 RadialSelection.IndicatorChange = previousIndicatorChange;
             }
             yield return null;
@@ -526,44 +516,31 @@ namespace SEE.UI
         [LoadScene]
         public IEnumerator AbandonedContextCancellationDoesNotRestoreToolAfterUndo()
         {
-            FieldInfo syncField = typeof(ActionHistory).GetField(
-                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(syncField, Is.Not.Null);
-            bool previousSync = (bool)syncField.GetValue(history);
+            SimulatedAction completedAction = new SimulatedAction();
+            history.Execute(completedAction);
+            completedAction.SimulateCompletion();
+            history.Update();
 
-            try
-            {
-                syncField.SetValue(history, false);
-                SimulatedAction completedAction = new SimulatedAction();
-                history.Execute(completedAction);
-                completedAction.SimulateCompletion();
-                history.Update();
+            GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+            playerMenu.UpdateActiveEntry();
 
-                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
-                playerMenu.UpdateActiveEntry();
+            SimulatedAction abandonedAction = new SimulatedAction();
+            history.Execute(abandonedAction);
+            Task restoration = BeginContextRestoration(abandonedAction, ActionStateTypes.NewEdge);
 
-                SimulatedAction abandonedAction = new SimulatedAction();
-                history.Execute(abandonedAction);
-                Task restoration = BeginContextRestoration(abandonedAction, ActionStateTypes.NewEdge);
+            InvokeHistoryShortcut(undo: true);
+            ActionStateType toolAfterUndo = GlobalActionHistory.Current();
 
-                InvokeHistoryShortcut(undo: true);
-                ActionStateType toolAfterUndo = GlobalActionHistory.Current();
+            abandonedAction.SimulateCancellation();
+            yield return null;
+            yield return null;
 
-                abandonedAction.SimulateCancellation();
-                yield return null;
-                yield return null;
-
-                Assert.That(restoration.IsCompleted, Is.True);
-                restoration.GetAwaiter().GetResult();
-                Assert.That(completedAction.IsUndone, Is.True);
-                Assert.That(history.NextRedoAction, Is.SameAs(completedAction));
-                Assert.That(toolAfterUndo, Is.EqualTo(ActionStateTypes.Move));
-                AssertSelectedTool(ActionStateTypes.Move);
-            }
-            finally
-            {
-                syncField.SetValue(history, previousSync);
-            }
+            Assert.That(restoration.IsCompleted, Is.True);
+            restoration.GetAwaiter().GetResult();
+            Assert.That(completedAction.IsUndone, Is.True);
+            Assert.That(history.NextRedoAction, Is.SameAs(completedAction));
+            Assert.That(toolAfterUndo, Is.EqualTo(ActionStateTypes.Move));
+            AssertSelectedTool(ActionStateTypes.Move);
         }
 
         /// <summary>
@@ -827,39 +804,26 @@ namespace SEE.UI
         [LoadScene]
         public IEnumerator CompletedContextActionRestoresPreviousTool()
         {
-            FieldInfo syncField = typeof(ActionHistory).GetField(
-                "syncOverNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(syncField, Is.Not.Null);
-            bool previousSync = (bool)syncField.GetValue(history);
+            GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
+            playerMenu.UpdateActiveEntry();
 
-            try
-            {
-                syncField.SetValue(history, false);
-                GlobalActionHistory.Execute(ActionStateTypes.NewEdge);
-                playerMenu.UpdateActiveEntry();
+            SimulatedAction action = new SimulatedAction();
+            history.Execute(action);
+            Task restoration = BeginContextRestoration(action, ActionStateTypes.NewEdge);
 
-                SimulatedAction action = new SimulatedAction();
-                history.Execute(action);
-                Task restoration = BeginContextRestoration(action, ActionStateTypes.NewEdge);
+            action.SimulateCompletion();
+            history.Update();
 
-                action.SimulateCompletion();
-                history.Update();
+            yield return null;
+            yield return null;
 
-                yield return null;
-                yield return null;
-
-                Assert.That(restoration.IsCompleted, Is.True);
-                restoration.GetAwaiter().GetResult();
-                AssertSelectedTool(ActionStateTypes.NewEdge);
-                Assert.That(undoStack.Contains(action), Is.True);
-                Assert.That(globalEntries.Count, Is.EqualTo(1));
-                Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
-                Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.Action));
-            }
-            finally
-            {
-                syncField.SetValue(history, previousSync);
-            }
+            Assert.That(restoration.IsCompleted, Is.True);
+            restoration.GetAwaiter().GetResult();
+            AssertSelectedTool(ActionStateTypes.NewEdge);
+            Assert.That(undoStack.Contains(action), Is.True);
+            Assert.That(globalEntries.Count, Is.EqualTo(1));
+            Assert.That(globalEntries[0].ActionID, Is.EqualTo(action.GetId()));
+            Assert.That(globalEntries[0].ActionType, Is.EqualTo(ActionHistory.HistoryType.Action));
         }
 
         /// <summary>
