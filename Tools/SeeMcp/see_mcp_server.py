@@ -49,8 +49,10 @@ probe_run uses the source directory of the city containing the probed file.
 Report only the values and order that probe_run returned. For a project you do not trust, or when
 the user asks for isolation, pass runner "docker" with an image that fits the project
 (e.g. mcr.microsoft.com/dotnet/sdk:8.0); the command then runs in /bin/sh without network.
-While a debug session that supports logpoints runs in SEE, probe_run (mode auto) sets logpoints
-in that program instead of changing files; pass mode "source" to probe a different program.
+probe_run inserts log statements by default. If a debug session that supports logpoints runs in
+SEE and the probed files belong to the debugged program, it sets logpoints in that program instead
+(no command needed; a paused program is continued). Pass mode "logpoints" only when the user wants
+logpoints in the running session anyway.
 
 To debug a built .NET program, set breakpoints, then start it with debug_start (or the user presses
 Run in SEE's debugger); then use set_breakpoint, debug_continue,

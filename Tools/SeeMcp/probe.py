@@ -667,12 +667,14 @@ def see_json(see, tool, args):
     return answer if isinstance(answer, dict) else None
 
 
-def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock=None):
+def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock=None, only_session_program=False):
     """Runs the probes as logpoints in SEE's running debug session instead of inserting statements.
 
     The debug adapter logs each probe's expressions without stopping and without changing any
     file; no command runs. If the debuggee is paused, it is continued. Waits until it ends, pauses
     (e.g. at a breakpoint of the user) or timeout_s passes, then removes the logpoints.
+    With only_session_program, SEE refuses the logpoints unless every probed file belongs to the
+    debugged program (lies in its project folder), so that an unrelated program is not continued.
     Returns (answer, None), or (None, reason) if logpoints cannot be used.
     sleep and clock replace time.sleep and time.monotonic in tests.
     """
@@ -685,7 +687,10 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
     root = arguments.get("root")
     wanted = [{"file": os.path.join(root, p["file"]) if root else p["file"], "line": p["line"],
                "message": logpoint_message(i, p["expressions"])} for i, p in enumerate(probes)]
-    answer = see_json(see, "logpoints_set", {"probes": wanted})
+    request = {"probes": wanted}
+    if only_session_program:
+        request["only_session_program"] = True
+    answer = see_json(see, "logpoints_set", request)
     if answer is None:
         return None, "SEE is not reachable."
     if not answer.get("ok"):
@@ -759,8 +764,9 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
-    mode auto (default) uses logpoints if SEE's debug session supports them, and falls back to
-    inserted log statements (which need command) otherwise; mode logpoints or source forces one.
+    mode auto (default) inserts log statements (which need command), unless SEE's debug session
+    supports logpoints and debugs the program the probed files belong to; then it uses logpoints.
+    mode logpoints uses logpoints in any debug session; mode source never does.
     Returns the answer as a dict; ok is false if the probes could not run or the command failed
     without reaching any probe.
     """
@@ -774,7 +780,8 @@ def run_probes(arguments, see):
     if mode in ("auto", "logpoints"):
         timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
         max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
-        answer, fallback = run_logpoints(arguments, probes, see, timeout_s, max_hits)
+        answer, fallback = run_logpoints(arguments, probes, see, timeout_s, max_hits,
+                                         only_session_program=mode == "auto")
         if answer is not None:
             return answer
         if mode == "logpoints" or not has_command:
@@ -859,10 +866,11 @@ TOOL = {
         "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
-        "from an inserted line: move the probe). If SEE's debug session supports logpoints (mode auto), the "
-        "probes become logpoints in the debugged program instead: no file is changed, command is not run, a "
-        "paused debuggee is continued, and probe_run waits until it ends or pauses (at most timeout_s). Without "
-        "such a session it inserts log statements and runs command; use mode source to always do that."
+        "from an inserted line: move the probe). If SEE's debug session supports logpoints and the probed "
+        "files belong to the debugged program (mode auto), or with mode logpoints, the probes become "
+        "logpoints in that program instead: no file is changed, command is not run, a paused debuggee is "
+        "continued, and probe_run waits until it ends or pauses (at most timeout_s). Otherwise it inserts "
+        "log statements and runs command."
     ),
     "inputSchema": {
         "type": "object",
@@ -873,9 +881,10 @@ TOOL = {
                                        "of root (runner local: cmd.exe on Windows, so chain with &&; "
                                        "runner docker: /bin/sh in the container)."},
             "mode": {"type": "string", "enum": ["auto", "logpoints", "source"],
-                     "description": "auto (default): logpoints in SEE's debug session if it supports them, "
-                                    "otherwise inserted log statements (needs command). logpoints or source "
-                                    "forces one of them."},
+                     "description": "auto (default): inserted log statements (needs command), or logpoints "
+                                    "if SEE's debug session supports them and debugs the program the probed "
+                                    "files belong to. logpoints: logpoints in SEE's debug session whatever it "
+                                    "debugs. source: always inserted log statements."},
             "runner": {"type": "string", "enum": ["local", "docker"],
                        "description": "Where the command runs. local (default): on this computer. docker: in a "
                                       "throw-away container without network that sees only the copy; needs image "

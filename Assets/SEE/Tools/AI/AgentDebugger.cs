@@ -298,7 +298,8 @@ namespace SEE.Tools.AI
         /// each logs its message, with {expressions} evaluated by the debug adapter, instead of
         /// stopping. Used by probe_run, not offered to the agent as a tool of its own.
         /// </summary>
-        /// <param name="args">"probes": objects with file, line and message.</param>
+        /// <param name="args">"probes": objects with file, line and message; "only_session_program":
+        /// if true, nothing is set unless every file lies in the project folder of the debugged program.</param>
         /// <returns>The JSON answer: per probe its absolute file, or why it was not set; "supported"
         /// is false if there is no session or the adapter cannot log.</returns>
         internal JObject SetLogpoints(JObject args)
@@ -348,6 +349,26 @@ namespace SEE.Tools.AI
             {
                 return AgentCommandServer.Error("Each probe must be an object with file, line and message.");
             }
+            if (wanted.Count == probes.Count && ((bool?)args["only_session_program"] ?? false))
+            {
+                // probe_run's default mode: logpoints only for the program being debugged.
+                string directory = SessionProjectDirectory(session, out string why);
+                string outside = directory == null ? null
+                    : wanted.Select(w => w.path).FirstOrDefault(p => !IsInside(p, directory));
+                if (directory == null || outside != null)
+                {
+                    return new()
+                    {
+                        ["ok"] = false,
+                        ["supported"] = true,
+                        ["in_session_program"] = false,
+                        ["message"] = directory == null
+                            ? $"It is unknown which files belong to the debugged program: {why}"
+                            : $"{outside} is not part of the debugged program (its project folder is {directory}).",
+                        ["probes"] = results
+                    };
+                }
+            }
             if (wanted.Count < probes.Count)
             {
                 // All or nothing: probe_run then falls back to inserted log statements.
@@ -379,6 +400,57 @@ namespace SEE.Tools.AI
             };
 
             static JObject Unsupported(string why) => new() { ["ok"] = false, ["supported"] = false, ["message"] = why };
+        }
+
+        /// <summary>
+        /// The project folder of the debugged program: the source code directory of the session's
+        /// city. For netcoredbg, the launched program (or its working directory) must lie in it too,
+        /// since the city may just be the default one and unrelated to the program.
+        /// </summary>
+        /// <param name="session">The active session.</param>
+        /// <param name="why">Why the folder is unknown, or null.</param>
+        /// <returns>The folder, or null if unknown.</returns>
+        private static string SessionProjectDirectory(DebugAdapterProtocolSession session, out string why)
+        {
+            string directory = SourceLocator.SourceDirectoryOf(session.City);
+            if (directory == null)
+            {
+                why = "the debug session's city has no source code directory.";
+                return null;
+            }
+            if (session.Adapter is NetCoreDebugAdapter netCore)
+            {
+                (string program, string cwd) = netCore.LaunchTarget;
+                if (!IsInside(program, directory) && !IsInside(cwd, directory))
+                {
+                    why = $"the debugged program {program} does not lie in {directory}, the source folder "
+                          + $"of the debug session's city '{session.City.name}'.";
+                    return null;
+                }
+            }
+            why = null;
+            return directory;
+        }
+
+        /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> or lies within it.</summary>
+        /// <param name="path">An absolute path, or null.</param>
+        /// <param name="directory">An absolute directory.</param>
+        /// <returns>Whether it lies inside; false for null or invalid paths.</returns>
+        private static bool IsInside(string path, string directory)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+            {
+                return false;
+            }
+            try
+            {
+                string Normalize(string p) => Path.GetFullPath(p).Replace('\\', '/').TrimEnd('/') + "/";
+                return Normalize(path).StartsWith(Normalize(directory), System.StringComparison.OrdinalIgnoreCase);
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
         }
 
         /// <summary>

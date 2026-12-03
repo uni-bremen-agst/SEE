@@ -179,6 +179,12 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
             launchSessionId = Guid.NewGuid().ToString();
         }
 
+        /// <summary>
+        /// The program of the current launch configuration, as it is passed to netcoredbg
+        /// (<c>${cwd}</c> replaced), and its working directory.
+        /// </summary>
+        internal (string program, string cwd) LaunchTarget => (launchProgram?.Replace("${cwd}", launchCwd), launchCwd);
+
         public override void SaveLaunchConfig()
         {
             launchProgram = launchProgramProperty.Value;

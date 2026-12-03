@@ -354,14 +354,17 @@ class DebuggingSee(FakeSee):
     """A SEE whose debug session supports logpoints.
 
     polls: the answers of logpoints_poll in order (the last one repeats); running: whether the
-    debuggee runs when the logpoints are set. Locations are mapped like FakeSee.
+    debuggee runs when the logpoints are set; in_program: whether the probed files belong to the
+    debugged program (checked only if probe_run asks with only_session_program). Locations are
+    mapped like FakeSee.
     """
 
-    def __init__(self, polls, running=False, supported=True):
+    def __init__(self, polls, running=False, supported=True, in_program=True):
         super().__init__()
         self.polls = list(polls)
         self.running = running
         self.supported = supported
+        self.in_program = in_program
 
     def __call__(self, tool, args):
         if tool == "logpoints_set":
@@ -369,6 +372,9 @@ class DebuggingSee(FakeSee):
             if not self.supported:
                 return True, json.dumps({"ok": False, "supported": False,
                                          "message": "The debug adapter does not support logpoints."})
+            if args.get("only_session_program") and not self.in_program:
+                return True, json.dumps({"ok": False, "supported": True, "in_session_program": False,
+                                         "message": "/other/app.py is not part of the debugged program."})
             return False, json.dumps({"ok": True, "supported": True, "running": self.running,
                                       "request_pending": False,
                                       "probes": [{"ok": True, "file": p["file"], "line": p["line"],
@@ -420,8 +426,9 @@ class LogpointTest(unittest.TestCase):
         self.assertLess(tools.index("logpoints_set"), tools.index("debug_continue"))
         self.assertEqual(tools[-2:], ["node_at", "show_path"])
         self.assertIn("logpoints_clear", tools)
-        set_args = see.calls[0][1]["probes"]
-        self.assertEqual(set_args[0]["message"], "@@SEE-PROBE@@\t0\t{sum}\t{i}")
+        set_args = see.calls[0][1]
+        self.assertEqual(set_args["probes"][0]["message"], "@@SEE-PROBE@@\t0\t{sum}\t{i}")
+        self.assertTrue(set_args["only_session_program"])  # mode auto
 
     def test_running_debuggee_is_not_continued_and_a_pause_ends_waiting(self):
         see = DebuggingSee([{"lines": ["@@SEE-PROBE@@\t1"], "running": False, "stop_reason": "Breakpoint"}],
@@ -483,6 +490,35 @@ class LogpointTest(unittest.TestCase):
                                    "command": f'"{sys.executable}" app.py', "root": folder}, see)
         self.assertEqual(answer["mode"], "source")
         self.assertNotIn("logpoints_set", see.tools())
+
+    def test_auto_uses_source_for_files_outside_the_debugged_program(self):
+        folder = tempfile.mkdtemp(prefix="see-probe-test-")
+        self.addCleanup(probe.remove_tree, folder)
+        with open(os.path.join(folder, "app.py"), "w", encoding="utf-8") as stream:
+            stream.write(PROGRAM)
+        see = DebuggingSee([{}], in_program=False)
+        answer = probe.run_probes({"command": f'"{sys.executable}" app.py', "root": folder,
+                                   "probes": [{"file": "app.py", "line": 4, "expressions": ["i"]}]}, see)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["mode"], "source")
+        self.assertIn("not part of the debugged program", answer["logpoints_not_used"])
+        self.assertEqual(answer["hits_total"], 2)
+        # The user's paused program was neither continued nor given logpoints.
+        self.assertNotIn("debug_continue", see.tools())
+        self.assertNotIn("logpoints_poll", see.tools())
+
+    def test_auto_without_command_outside_the_debugged_program_is_an_error(self):
+        is_error, text = probe.run_tool({"probes": self.PROBES}, DebuggingSee([{}], in_program=False))
+        self.assertTrue(is_error)
+        message = json.loads(text)["message"]
+        self.assertIn("not part of the debugged program", message)
+        self.assertIn("Give command", message)
+
+    def test_mode_logpoints_does_not_require_the_debugged_program(self):
+        see = DebuggingSee([{"ended": True}], running=True, in_program=False)
+        answer = probe.run_probes({"probes": self.PROBES, "mode": "logpoints"}, see)
+        self.assertEqual(answer["mode"], "logpoints")
+        self.assertNotIn("only_session_program", see.calls[0][1])
 
     def test_expression_with_braces_is_not_used_as_logpoint(self):
         see = DebuggingSee([{}])
