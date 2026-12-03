@@ -52,7 +52,12 @@ namespace SEE.Utils.Paths
         public IEnumerator LoadFromOurBackend() =>
             UniTask.ToCoroutine(async () =>
             {
-                LogAssert.Expect(LogType.Error, new Regex($".*There is no {typeof(UserSetting)} component in the current scene!.*"));
+                Regex errorMessages = new($"^(.*Apparently, our backend server is not running. This test cannot be run then.*|.*There is no {typeof(UserSetting)} component in the current scene!.*)");
+                // We expect two error messages, one for the missing UserSetting component
+                // and one for the backend server not running. Yet, the order does not
+                // matter, so we use the same regex for both.
+                LogAssert.Expect(LogType.Error, errorMessages);
+                LogAssert.Expect(LogType.Error, errorMessages);
 
                 const string filename = "solution.sln";
                 DataPath dataPath = new()
