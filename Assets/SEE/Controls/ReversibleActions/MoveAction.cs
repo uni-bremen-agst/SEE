@@ -113,13 +113,16 @@ namespace SEE.Controls.ReversibleActions
         /// <returns>True if completed.</returns>
         public override bool Update()
         {
-            // A movement that cannot be continued is finished: either another player
-            // has grabbed the node while this action was stopped, or the grabbed node
-            // was destroyed in the meantime (e.g., by a redraw of the city).
-            if (grabTakenByOtherPlayer
-                || (grabbedObject.IsGrabbed && grabbedObject.GrabbedGameNode == null))
+            // Another player has grabbed the node while this action was stopped.
+            // The node now belongs to that player and must not be touched.
+            if (grabTakenByOtherPlayer)
             {
                 grabTakenByOtherPlayer = false;
+                return AbandonMovement();
+            }
+            // The grabbed node was destroyed in the meantime (e.g., by a redraw of the city).
+            if (grabbedObject.IsGrabbed && grabbedObject.GrabbedGameNode == null)
+            {
                 return FinishMovement();
             }
 
@@ -277,6 +280,35 @@ namespace SEE.Controls.ReversibleActions
             }
 
             return wasMoved;
+        }
+
+        /// <summary>
+        /// Ends an interrupted movement whose node has been grabbed by another player
+        /// in the meantime. Unlike <see cref="FinishMovement"/>, the live node is neither
+        /// validated nor changed, because its placement is now controlled by the other
+        /// player. Only the local interaction is released. The last placement recorded
+        /// by this action before it was stopped is kept as the result of the movement
+        /// and serves as the destination for <see cref="Redo"/>.
+        /// </summary>
+        /// <returns>True if the movement had an effect before it was stopped and is
+        /// thus completed; false otherwise.</returns>
+        private bool AbandonMovement()
+        {
+            activeAction = false;
+            ExecuteViaContextMenu = false;
+            XRSEEActions.Selected = false;
+            grabbedObject.AbandonGrab();
+            if (CurrentState == IReversibleAction.Progress.InProgress)
+            {
+                CurrentState = IReversibleAction.Progress.Completed;
+                return true;
+            }
+            CurrentState = IReversibleAction.Progress.NoEffect;
+            if (WasExecutedViaContextMenu)
+            {
+                IsCanceled = true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -601,6 +633,19 @@ namespace SEE.Controls.ReversibleActions
                     ShowLabel.Off(GrabbedGameNode);
                 }
                 grabShown = false;
+            }
+
+            /// <summary>
+            /// Gives up the grab locally without touching <see cref="GrabbedGameNode"/>,
+            /// because another player has grabbed it in the meantime.
+            /// The placement recorded so far (<see cref="currentPositionOfGrabbedObject"/>
+            /// and <see cref="NewParent"/>) is kept for <see cref="Undo"/> and <see cref="Redo"/>.
+            /// </summary>
+            public void AbandonGrab()
+            {
+                UnHighlightTarget();
+                grabShown = false;
+                IsGrabbed = false;
             }
 
             /// <summary>
