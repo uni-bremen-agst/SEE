@@ -71,7 +71,7 @@ namespace SEE.Game.Avatars
         /// This value is used to determine how long the hand must remain sufficiently visible before
         /// its presence is considered confirmed for animation.
         /// </summary>
-        private const float acceptableHandPresenceProbability = 0.7f;
+        private const float acceptableHandPresenceProbability = 0.6f;
 
         /// <summary>
         /// The minimum hand presence and visibility probability required to animate the avatar's hand.
@@ -80,7 +80,7 @@ namespace SEE.Game.Avatars
         /// actual movements due to detection confidence fluctuations. Values below this threshold are considered
         /// too ureliable and may cause chaotic hand movemnts.
         /// </summary>
-        private const float minimumAcceptableHandPresenceProbability = 0.2f;
+        private const float minimumAcceptableHandPresenceProbability = 0.25f;
 
         /// <summary>
         /// If true, the avatar's hands to have reached their start positions and are ready for live animation.
@@ -171,13 +171,13 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// Maximum duration a hand can remain undetected before assigning the neutral hand position to the avatar.
         /// </summary>
-        private const float maxLostTime = 1f;
+        private const float maxLostTime = 1.5f;
 
         /// <summary>
         /// Minimum duration a hand must remain continuously detected before
         /// its presence is considered valid and movement is animated.
         /// </summary>
-        private const float minDetectedTime = 0.5f;
+        private const float minDetectedTime = 1f;
 
         /// <summary>
         /// The time the left hand gesture has been continuously detected.
@@ -494,6 +494,8 @@ namespace SEE.Game.Avatars
             RightHandTransformState.NewMediapipeCoordinates.y = mediapipeRightHandPosition.y;
             RightHandTransformState.NewMediapipeCoordinates.z = mediapipeRightHandPosition.z;
 
+            String detectedHandSide = DetermineDetectedHandSide(mediapipeLeftHandPosition, mediapipeRightHandPosition);
+
             // Increase the detection duration and reduce the lost duration when hand presence and visibility are reliable.
             if (mediapipeLeftHandPosition.presence > acceptableHandPresenceProbability && mediapipeLeftHandPosition.visibility > acceptableHandPresenceProbability)
             {
@@ -521,7 +523,8 @@ namespace SEE.Game.Avatars
 
             // Continue animating the hand as long as its presence and visibility remain above the minimum acceptable threshold.
             if (mediapipeLeftHandPosition.presence >= minimumAcceptableHandPresenceProbability
-                && mediapipeLeftHandPosition.visibility >= minimumAcceptableHandPresenceProbability)
+                && mediapipeLeftHandPosition.visibility >= minimumAcceptableHandPresenceProbability
+                && (detectedHandSide == "Left" || detectedHandSide == "Both"))
             {
                 // Animate the hand if it has been detected for a sufficient duration or if a gesture was recognized.
                 if (leftHandDetectedTime >= minDetectedTime || wasLeftHandGestureRecognized)
@@ -654,7 +657,8 @@ namespace SEE.Game.Avatars
 
             // Continue animating the hand as long as its presence and visibility remain above the minimum acceptable threshold.
             if (mediapipeRightHandPosition.presence >= minimumAcceptableHandPresenceProbability
-                && mediapipeRightHandPosition.visibility >= minimumAcceptableHandPresenceProbability)
+                && mediapipeRightHandPosition.visibility >= minimumAcceptableHandPresenceProbability
+                && (detectedHandSide == "Right" || detectedHandSide == "Both"))
             {
                 // Animate the hand if it has been detected for a sufficient duration or if a gesture was recognized.
                 if (rightHandDetectedTime > minDetectedTime || wasRightHandGestureRecognized)
@@ -778,6 +782,35 @@ namespace SEE.Game.Avatars
             RightHandTransformState.BendGoalConstraintWeight = ik.solver.rightArmChain.bendConstraint.weight;
             RightHandTransformState.HandIKPositionWeight = ik.solver.rightHandEffector.positionWeight;
             RightHandTransformState.HandIKRotationWeight = ik.solver.rightHandEffector.rotationWeight;
+        }
+
+        /// <summary>
+        /// Determines which hand was most likely detected by MediaPipe when neither hand meets the
+        /// acceptable visibility threshold.
+        /// </summary>
+        /// <param name="leftHand">MediaPipe landmark representing the left hand.</param>
+        /// <param name="rightHand">MediaPipe landmark representing the right hand.</param>
+        /// <returns><c>"Left"</c> if the left hand has a higher visibility probability,
+        /// <c>"Right"</c> if the right hand has a higher visibility probability,
+        /// or <c>"Both"</c> if at least one hand meets the acceptable visibility threshold.</returns>
+        private string DetermineDetectedHandSide(Landmark leftHand, Landmark rightHand)
+        {
+            if (leftHand.visibility < acceptableHandPresenceProbability
+                && rightHand.visibility < acceptableHandPresenceProbability)
+            {
+                if (leftHand.visibility > rightHand.visibility)
+                {
+                    return "Left";
+                }
+                else
+                {
+                    return "Right";
+                }
+            }
+            else
+            {
+                return "Both";
+            }
         }
 
         /// <summary>
