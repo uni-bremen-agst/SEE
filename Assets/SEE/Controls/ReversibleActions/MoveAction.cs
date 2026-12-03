@@ -48,6 +48,14 @@ namespace SEE.Controls.ReversibleActions
         /// </summary>
         private Vector2? mousePositionAtPickup;
 
+        /// <summary>
+        /// True if an interrupted movement could not take back its grab when it was
+        /// resumed because another player has grabbed the node in the meantime.
+        /// Such a movement is finished by the next <see cref="Update"/> instead of
+        /// dragging a node held by someone else.
+        /// </summary>
+        private bool grabTakenByOtherPlayer;
+
         #region ReversibleAction
         /// <summary>
         /// This is true if the user is dragging an object.
@@ -105,6 +113,16 @@ namespace SEE.Controls.ReversibleActions
         /// <returns>True if completed.</returns>
         public override bool Update()
         {
+            // A movement that cannot be continued is finished: either another player
+            // has grabbed the node while this action was stopped, or the grabbed node
+            // was destroyed in the meantime (e.g., by a redraw of the city).
+            if (grabTakenByOtherPlayer
+                || (grabbedObject.IsGrabbed && grabbedObject.GrabbedGameNode == null))
+            {
+                grabTakenByOtherPlayer = false;
+                return FinishMovement();
+            }
+
             if (Raycasting.IsMouseOverGUI())
             {
                 return false;
@@ -308,19 +326,17 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
-        /// Restores the interaction grab when an interrupted movement resumes,
-        /// without replacing the original movement snapshot.
+        /// Resumes an interrupted movement by showing its grab again for this and
+        /// other players. This reverses <see cref="GrabbedObject.HideGrab"/> called by
+        /// <see cref="Stop"/>. Unlike <see cref="GrabbedObject.Grab"/>, the original
+        /// placement memorized for <see cref="Undo"/> is kept.
+        /// If another player has grabbed the node in the meantime, the movement is
+        /// finished by the next <see cref="Update"/> (see <see cref="grabTakenByOtherPlayer"/>).
         /// </summary>
         public override void Start()
         {
             base.Start();
-            if (grabbedObject.IsGrabbed
-                && grabbedObject.GrabbedGameNode != null
-                && grabbedObject.GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject)
-                && !interactableObject.IsGrabbed)
-            {
-                interactableObject.SetGrab(grab: true, isInitiator: true);
-            }
+            grabTakenByOtherPlayer = grabbedObject.IsGrabbed && !grabbedObject.ShowGrab();
         }
 
         /// <summary>
@@ -393,6 +409,13 @@ namespace SEE.Controls.ReversibleActions
             /// <remarks>The default value for bool is false, which is exactly
             /// what we need.</remarks>
             internal bool IsGrabbed { private set; get; }
+
+            /// <summary>
+            /// Whether the grab of this player is currently shown via
+            /// <see cref="InteractableObject.SetGrab"/>. It is hidden while the
+            /// move action is stopped (see <see cref="HideGrab"/>).
+            /// </summary>
+            private bool grabShown;
 
             /// <summary>
             /// The name of the grabbed object if any was grabbed; otherwise the empty string.
@@ -476,6 +499,7 @@ namespace SEE.Controls.ReversibleActions
                     {
                         interactableObject.SetGrab(grab: true, isInitiator: true);
                     }
+                    grabShown = true;
 
                     // We need to know whether we are in a reflexion city in order to
                     // interpret the re-parenting of a node properly.
@@ -521,7 +545,7 @@ namespace SEE.Controls.ReversibleActions
                 }
 
                 bool wasMoved = HasEffect();
-                if (NewParent != null && !CanBePlaced())
+                if (NewParent != null && GrabbedGameNode != null && !CanBePlaced())
                 {
                     // Node does not fit, resetting…
                     UnReparent();
@@ -568,12 +592,40 @@ namespace SEE.Controls.ReversibleActions
                 UnHighlightTarget();
                 if (GrabbedGameNode != null)
                 {
-                    if (GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
+                    // If the grab is already hidden, the node may have been grabbed by
+                    // another player in the meantime, whose grab must not be released.
+                    if (grabShown && GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
                     {
                         interactableObject.SetGrab(grab: false, isInitiator: true);
                     }
                     ShowLabel.Off(GrabbedGameNode);
                 }
+                grabShown = false;
+            }
+
+            /// <summary>
+            /// Shows the grab hidden by <see cref="HideGrab"/> again for this and other
+            /// players, without changing the placement memorized by <see cref="Grab"/>.
+            /// Does nothing if the grab is shown already or the node no longer exists.
+            /// </summary>
+            /// <returns>False if the grab could not be shown because another player
+            /// has grabbed the node in the meantime; otherwise true.</returns>
+            public bool ShowGrab()
+            {
+                if (grabShown || GrabbedGameNode == null)
+                {
+                    return true;
+                }
+                if (GrabbedGameNode.TryGetComponent(out InteractableObject interactableObject))
+                {
+                    if (interactableObject.IsGrabbed)
+                    {
+                        return false;
+                    }
+                    interactableObject.SetGrab(grab: true, isInitiator: true);
+                }
+                grabShown = true;
+                return true;
             }
 
             /// <summary>
