@@ -144,6 +144,23 @@ namespace SEE.Game.Worlds
         }
 
         /// <summary>
+        /// Unregisters the callbacks registered by <see cref="SpawnPlayer"/>.
+        /// The <see cref="NetworkManager"/> survives scene changes; without unregistering,
+        /// it would call back this component after it has been destroyed, for instance,
+        /// when a host is started again.
+        /// </summary>
+        private void OnDisable()
+        {
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null)
+            {
+                networkManager.OnClientConnectedCallback -= OnClientIsConnected;
+                networkManager.OnClientConnectedCallback -= ClientConnects;
+                networkManager.OnClientDisconnectCallback -= ClientDisconnects;
+            }
+        }
+
+        /// <summary>
         /// RPC method to spawn a player on the server.
         /// </summary>
         /// <param name="clientId">The network ID of the client who is requesting to spawn a local player.</param>
