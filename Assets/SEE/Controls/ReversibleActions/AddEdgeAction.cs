@@ -144,7 +144,7 @@ namespace SEE.Controls.ReversibleActions
         /// <returns>True if completed.</returns>
         public override bool Update()
         {
-            // Escape cancels a temporary context-menu action and restores the previous tool.
+            // Cancellation cancels a temporary context-menu action and restores the previous tool.
             if (ExecuteViaContextMenu && SEEInput.Cancel())
             {
                 from = null;
@@ -181,11 +181,7 @@ namespace SEE.Controls.ReversibleActions
                         from = InteractableObject.HoveredObjectWithWorldFlag.gameObject;
                         XRSEEActions.Selected = false;
 
-                        ShowNotification.Info(
-                            "Select target",
-                            "Next, select a target node for the line.",
-                            duration: 5f,
-                            log: false);
+                        ShowInfo();
                     }
                     else if (to == null)
                     {
@@ -206,11 +202,7 @@ namespace SEE.Controls.ReversibleActions
                         // No source selected yet; this interaction is meant to set the source.
                         from = HoveredObject;
 
-                        ShowNotification.Info(
-                            "Select target",
-                            "Next, select a target node for the line.",
-                            duration: 5f,
-                            log: false);
+                        ShowInfo();
                     }
                     else if (to == null)
                     {
@@ -262,7 +254,7 @@ namespace SEE.Controls.ReversibleActions
                 }
             }
 
-            // U or Escape clears the current selection without leaving the tool.
+            // Unselection or cancellation clears the current selection without leaving the tool.
             if (SEEInput.Unselect() || (!ExecuteViaContextMenu && SEEInput.Cancel()))
             {
                 from = null;
@@ -295,6 +287,15 @@ namespace SEE.Controls.ReversibleActions
             }
 
             return result;
+
+            static void ShowInfo()
+            {
+                ShowNotification.Info(
+                    "Select target",
+                    "Next, select a target node for the line.",
+                    duration: 5f,
+                    log: false);
+            }
         }
 
         /// <summary>
