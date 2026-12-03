@@ -484,6 +484,15 @@ class LogpointTest(unittest.TestCase):
         self.assertEqual(answer["mode"], "source")
         self.assertNotIn("logpoints_set", see.tools())
 
+    def test_expression_with_braces_is_not_used_as_logpoint(self):
+        see = DebuggingSee([{}])
+        probes = probe.normalize_probes([{"file": "Program.cs", "line": 25,
+                                          "expressions": ["values.Select(v => new { v }).Count()"]}])
+        answer, reason = probe.run_logpoints({}, probes, see, timeout_s=5, max_hits=10)
+        self.assertIsNone(answer)
+        self.assertIn("brace", reason)
+        self.assertEqual(see.tools(), [])
+
     def test_unknown_mode(self):
         is_error, text = probe.run_tool({"probes": self.PROBES, "mode": "magic"}, no_see)
         self.assertTrue(is_error)

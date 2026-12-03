@@ -674,6 +674,10 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
     """
     sleep = sleep or time.sleep
     clock = clock or time.monotonic
+    # The debug adapter evaluates {...} in a log message, so an expression must not contain braces.
+    braced = [e for p in probes for e in p["expressions"] if "{" in e or "}" in e]
+    if braced:
+        return None, f"The expression {braced[0]!r} contains a brace, which a logpoint message cannot hold."
     root = arguments.get("root")
     wanted = [{"file": os.path.join(root, p["file"]) if root else p["file"], "line": p["line"],
                "message": logpoint_message(i, p["expressions"])} for i, p in enumerate(probes)]

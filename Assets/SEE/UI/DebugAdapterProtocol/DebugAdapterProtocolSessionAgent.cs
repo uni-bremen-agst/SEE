@@ -258,11 +258,12 @@ namespace SEE.UI.DebugAdapterProtocol
                 lines[line] = new SourceBreakpoint { Line = line, LogMessage = message };
                 changed.Add(path);
             }
+            // The adapter's thread may add lines meanwhile, so count each removal.
             while (logpointLines.TryDequeue(out _))
             {
+                System.Threading.Interlocked.Decrement(ref logpointLineCount);
             }
-            logpointLineCount = 0;
-            droppedLogpointLines = 0;
+            System.Threading.Interlocked.Exchange(ref droppedLogpointLines, 0);
             foreach (string path in changed)
             {
                 SendBreakpoints(path);
