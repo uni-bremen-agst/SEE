@@ -31,11 +31,13 @@ namespace SEE.Controls.ReversibleActions
 
         /// <summary>
         /// Returns a new instance of <see cref="AddEdgeAction"/>.
+        /// The initial source-selection hint is not shown again for this instance,
+        /// because the user is already working with the New Edge tool.
         /// </summary>
         /// <returns>New instance of <see cref="AddEdgeAction"/>.</returns>
         public override IReversibleAction NewInstance()
         {
-            return CreateReversibleAction();
+            return new AddEdgeAction { sourceSelectionNotificationShown = true };
         }
 
         /// <summary>
@@ -49,7 +51,8 @@ namespace SEE.Controls.ReversibleActions
         private GameObject to;
 
         /// <summary>
-        /// Whether the initial source-selection notification has been shown.
+        /// Whether the initial source-selection notification has been shown
+        /// or is not needed because this instance follows a completed edge.
         /// </summary>
         private bool sourceSelectionNotificationShown;
 
@@ -254,8 +257,8 @@ namespace SEE.Controls.ReversibleActions
                 }
             }
 
-            // Unselection or cancellation clears the current selection without leaving the tool.
-            if (SEEInput.Unselect() || (!ExecuteViaContextMenu && SEEInput.Cancel()))
+            // Unselection or cancellation clears a selected source without leaving the tool.
+            if (from != null && (SEEInput.Unselect() || (!ExecuteViaContextMenu && SEEInput.Cancel())))
             {
                 from = null;
                 to = null;
