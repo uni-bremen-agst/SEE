@@ -1,7 +1,5 @@
 ﻿using NUnit.Framework;
-using System.Text.RegularExpressions;
 using UnityEngine;
-using UnityEngine.TestTools;
 
 namespace SEE.Net
 {
@@ -35,13 +33,6 @@ namespace SEE.Net
         [Test, Order(2)]
         public void TestRestart()
         {
-            // The following error message comes from the background thread of the FACSvatar
-            // plugin (NetMqListener.ListenerWork in ZeroMQFACSvatar.cs), which SEENewWorld
-            // starts. That thread was still trying to receive after the global NetMQ context
-            // had been shut down. Each listener thread calls the global NetMQConfig.Cleanup()
-            // when it ends, so a listener that is still receiving can lose its context to another.
-            LogAssert.Expect(LogType.Exception, "TerminatingException: CheckContextTerminated - yes, is terminated.");
-
             Debug.Log($"[{nameof(TestRestart)}] Started.\n");
             // All the checked assertions are already in SetUp. There is
             // nothing to be checked here.
