@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
 using SEE.Audio;
 using SEE.Components.GraphElements;
 using SEE.Controls.KeyActions;
@@ -16,9 +19,6 @@ using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
-using System;
-using System.Collections.Generic;
-using UnityEngine;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -285,17 +285,25 @@ namespace SEE.Controls.ReversibleActions
 
         /// <summary>
         /// Stops this action and releases an unchanged grabbed object before the action can be discarded.
-        /// An action with an effect retains its state so that it can be resumed.
+        /// An action with an effect retains its state so that it can be resumed, but its grab is
+        /// no longer shown to this or other players while the action is stopped.
         /// </summary>
         public override void Stop()
         {
             base.Stop();
-            if (CurrentState == IReversibleAction.Progress.NoEffect && grabbedObject.IsGrabbed)
+            if (grabbedObject.IsGrabbed)
             {
-                grabbedObject.ReleaseGrab();
-                activeAction = false;
-                ExecuteViaContextMenu = false;
-                XRSEEActions.Selected = false;
+                if (CurrentState == IReversibleAction.Progress.NoEffect)
+                {
+                    grabbedObject.ReleaseGrab();
+                    activeAction = false;
+                    ExecuteViaContextMenu = false;
+                    XRSEEActions.Selected = false;
+                }
+                else
+                {
+                    grabbedObject.HideGrab();
+                }
             }
         }
 
@@ -529,6 +537,18 @@ namespace SEE.Controls.ReversibleActions
                     return;
                 }
 
+                HideGrab();
+                IsGrabbed = false;
+            }
+
+            /// <summary>
+            /// Removes the visible effects of the grab for this and other players:
+            /// the target highlighting, the grab state, and the label.
+            /// Unlike <see cref="ReleaseGrab"/>, the object remains grabbed, so that
+            /// an interrupted movement can be finished when the move action is resumed.
+            /// </summary>
+            public void HideGrab()
+            {
                 UnHighlightTarget();
                 if (GrabbedGameNode != null)
                 {
@@ -538,7 +558,6 @@ namespace SEE.Controls.ReversibleActions
                     }
                     ShowLabel.Off(GrabbedGameNode);
                 }
-                IsGrabbed = false;
             }
 
             /// <summary>
