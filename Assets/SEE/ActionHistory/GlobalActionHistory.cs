@@ -86,12 +86,29 @@ namespace SEE.ReversibleActionHistory
         /// Re-does the action that was previously undone.
         /// Invalidates pending context-menu restorations before processing Redo.
         /// </summary>
+        /// <remarks>
+        /// If Redo fails because of a conflict, <see cref="ActionHistory.Redo"/>
+        /// resumes the action that was current before, so no transition has taken
+        /// place. <see cref="ActionTransitionVersion"/> is then reset, so that
+        /// a pending context-menu restoration for that action, for instance, of an
+        /// unfinished New Edge action, still restores the previous tool.
+        /// </remarks>
+        /// <exception cref="RedoImpossible">Thrown if a conflict prevents the redo.</exception>
         public static void Redo()
         {
             if (history.RedoCount() > 0)
             {
+                ulong previousVersion = ActionTransitionVersion;
                 ActionTransitionVersion++;
-                history.Redo();
+                try
+                {
+                    history.Redo();
+                }
+                catch (RedoImpossible)
+                {
+                    ActionTransitionVersion = previousVersion;
+                    throw;
+                }
             }
         }
 
