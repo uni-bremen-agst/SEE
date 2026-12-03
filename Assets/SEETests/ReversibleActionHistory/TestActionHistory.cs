@@ -1083,5 +1083,134 @@ namespace SEE.ReversibleActionHistory
             Assert.That(hist.UndoCount(), Is.EqualTo(4));
             Assert.That(hist.RedoCount(), Is.EqualTo(0));
         }
+
+        /// <summary>
+        /// Verifies that an action started from the context menu is undone and redone
+        /// like a regular action, although it resets its context-menu flag on completion.
+        /// Undo resumes the preceding effective action; tool restoration is the
+        /// responsibility of the player menu and is tested there.
+        /// </summary>
+        [Test]
+        public void ContextMenuActionIsUndoneAndRedoneLikeRegularAction()
+        {
+            hist.Execute(new Increment());
+            hist.Update();
+            ActionStateType incrementType = hist.CurrentAction.GetActionStateType();
+
+            ContextMenuAction contextAction = new();
+            hist.Execute(contextAction);
+            contextAction.ExecuteViaContextMenu = true;
+            hist.Update();
+
+            Assert.That(contextAction.ExecuteViaContextMenu, Is.False);
+            Assert.That(contextAction.HasEffect, Is.True);
+
+            // Switching to another tool must not affect the completed action.
+            hist.Execute(new Increment());
+            hist.Undo();
+
+            Assert.That(contextAction.HasEffect, Is.False);
+            Assert.That(Counter.Value, Is.EqualTo(1));
+            Assert.That(hist.RedoCount(), Is.EqualTo(1));
+            Assert.That(hist.CurrentAction.GetActionStateType(), Is.SameAs(incrementType),
+                        "Undo must resume the preceding effective action.");
+
+            hist.Redo();
+
+            Assert.That(contextAction.HasEffect, Is.True);
+            Assert.That(hist.RedoCount(), Is.EqualTo(0));
+            Assert.That(hist.CurrentAction.GetActionStateType(), Is.SameAs(contextAction.GetActionStateType()),
+                        "The history must continue with the type of the redone action.");
+        }
+
+        /// <summary>
+        /// A player action as it is started from the context menu. It completes on its
+        /// first update and resets <see cref="AbstractPlayerAction.ExecuteViaContextMenu"/>
+        /// then, as some production actions do.
+        /// </summary>
+        private sealed class ContextMenuAction : AbstractPlayerAction
+        {
+            /// <summary>
+            /// Whether the effect of this action is currently present.
+            /// </summary>
+            public bool HasEffect { get; private set; }
+
+            /// <summary>
+            /// Completes the action and clears the context-menu flag.
+            /// </summary>
+            /// <returns>True because the action has completed.</returns>
+            public override bool Update()
+            {
+                ExecuteViaContextMenu = false;
+                HasEffect = true;
+                CurrentState = IReversibleAction.Progress.Completed;
+                return true;
+            }
+
+            /// <summary>
+            /// Reverts the effect of this action.
+            /// </summary>
+            public override void Undo()
+            {
+                base.Undo();
+                HasEffect = false;
+            }
+
+            /// <summary>
+            /// Restores the effect of this action.
+            /// </summary>
+            public override void Redo()
+            {
+                base.Redo();
+                HasEffect = true;
+            }
+
+            /// <summary>
+            /// Creates a new unused instance of this action.
+            /// </summary>
+            /// <returns>A new <see cref="ContextMenuAction"/>.</returns>
+            public override IReversibleAction NewInstance()
+            {
+                return new ContextMenuAction();
+            }
+
+            /// <summary>
+            /// The <see cref="ActionStateType"/> of all instances of this action.
+            /// </summary>
+            private static readonly ActionStateType actionStateType = new ContextMenuActionStateType();
+
+            /// <summary>
+            /// Returns the <see cref="ActionStateType"/> of this action.
+            /// </summary>
+            /// <returns>The <see cref="ActionStateType"/> of this action.</returns>
+            public override ActionStateType GetActionStateType()
+            {
+                return actionStateType;
+            }
+
+            /// <summary>
+            /// Returns the identifiers of objects changed by this action.
+            /// The action does not modify actual game objects.
+            /// </summary>
+            /// <returns>An empty set of object identifiers.</returns>
+            public override HashSet<string> GetChangedObjects()
+            {
+                return new HashSet<string>();
+            }
+
+            /// <summary>
+            /// The <see cref="ActionStateType"/> of <see cref="ContextMenuAction"/>.
+            /// </summary>
+            private sealed class ContextMenuActionStateType : TestActionStateType
+            {
+                /// <summary>
+                /// Creates the action state type of <see cref="ContextMenuAction"/>.
+                /// </summary>
+                public ContextMenuActionStateType()
+                    : base(nameof(ContextMenuActionStateType), () => new ContextMenuAction())
+                {
+                }
+            }
+        }
     }
 }
