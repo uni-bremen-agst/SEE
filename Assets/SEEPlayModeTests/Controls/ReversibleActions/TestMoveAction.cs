@@ -15,7 +15,7 @@ namespace SEE.Controls.ReversibleActions
     /// Transform changes simulate the result of moving a node; raycasting and graph reparenting are not exercised.
     /// </summary>
     [TestFixture]
-    internal sealed class TestMoveActionHistory : TestUI
+    internal sealed class TestMoveAction : TestUI
     {
         /// <summary>
         /// Reflection flags for accessing private instance members of the production actions and history.

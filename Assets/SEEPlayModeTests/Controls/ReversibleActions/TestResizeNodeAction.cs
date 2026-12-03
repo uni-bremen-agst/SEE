@@ -15,7 +15,7 @@ namespace SEE.Controls.ReversibleActions
     /// Tests use the production resize action but invoke its drag callback directly to avoid input timing.
     /// </summary>
     [TestFixture]
-    internal sealed class TestResizeNodeDragHistory : TestUI
+    internal sealed class TestResizeNodeAction : TestUI
     {
         /// <summary>
         /// Reflection flags for private instance members used to simulate resize callbacks.

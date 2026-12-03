@@ -32,7 +32,7 @@ namespace SEE.UI
     /// to undoing and redoing regular and context-menu actions.
     /// </summary>
     [TestFixture]
-    internal sealed class TestPlayerMenuContextHistory : TestUI
+    internal sealed class TestPlayerMenu : TestUI
     {
         /// <summary>
         /// The player object created for the test.
