@@ -1,5 +1,4 @@
 ﻿using System;
-using SEE.Controls.Actions;
 using System.Collections.Generic;
 using System.Linq;
 using SEE.Controls.ReversibleActions;
@@ -187,6 +186,7 @@ namespace SEE.ReversibleActionHistory
         /// Gets the action that would be redone next, or null if there
         /// is no redoable action.
         /// </summary>
+        /// <remarks>This methods is public only for testing purposes.</remarks>
         public IReversibleAction NextRedoAction => RedoHistory.Count > 0 ? RedoHistory.Peek() : null;
 
         /// <summary>
