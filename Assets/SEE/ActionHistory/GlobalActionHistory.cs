@@ -16,8 +16,25 @@ namespace SEE.ReversibleActionHistory
         private static readonly ActionHistory history = new();
 
         /// <summary>
-        /// Identifies the current explicit action transition.
-        /// Changes on explicit execution, Undo, and Redo, but not on automatic action completion.
+        /// A counter that is incremented whenever the user (or code acting on behalf
+        /// of the user) explicitly changes the current action, that is, on every call of
+        /// <see cref="Execute(ActionStateType)"/>, and on every <see cref="Undo"/> and
+        /// <see cref="Redo"/> that actually takes place. It is not incremented when an
+        /// action completes by itself and the history continues with a new instance of
+        /// the same action (see <see cref="Update"/>).
+        ///
+        /// The value itself has no meaning; only whether it has changed matters.
+        /// A client remembers the value at some point in time and later compares it
+        /// with the current value. If the two differ, an explicit transition has happened
+        /// in between, so the action the client started may no longer be the current one,
+        /// and decisions the client made based on the earlier state are outdated.
+        ///
+        /// Example: When an action is started from the context menu, the context menu
+        /// remembers this value right after starting the action and waits until the
+        /// action completes or is canceled. Then it restores the tool the user had
+        /// selected before. If the value has changed in the meantime, because the user
+        /// selected another tool or used Undo or Redo, the context menu must not restore
+        /// the previous tool, because that would override the user's newer decision.
         /// </summary>
         internal static ulong ActionTransitionVersion { get; private set; }
 
