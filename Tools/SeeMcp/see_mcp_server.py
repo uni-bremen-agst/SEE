@@ -233,6 +233,14 @@ TOOLS = [
         },
     },
     {
+        "name": "debug_install_adapter",
+        "description": "If the .NET debug adapter netcoredbg is missing (debug_start or debug_status says so), ask the "
+                       "user in SEE to install it (a pinned, SHA256-checked release from GitHub). Nothing is "
+                       "installed without the user's consent. Returns at once; debug_status shows the outcome "
+                       "in adapter.install_state (Installed, Declined, Failed).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "debug_continue",
         "description": "Let the stopped program run to the next breakpoint. Returns at once; "
                        "call debug_status to see where it stopped.",

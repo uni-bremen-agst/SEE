@@ -385,6 +385,7 @@ namespace SEE.Tools.AI
                 "debug_start" => Debugger.Start(StringArgument(args, "adapter"), StringArgument(args, "program"),
                                                 StringArgument(args, "cwd"), StringListArgument(args, "args"),
                                                 BoolArgument(args, "stop_at_entry") ?? false),
+                "debug_install_adapter" => Debugger.InstallAdapter(),
                 "debug_continue" => Debugger.Continue(),
                 "debug_step" => Debugger.Step(StringArgument(args, "kind")),
                 "debug_stack" => Debugger.Stack(IntArgument(args, "limit") ?? 20),

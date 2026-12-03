@@ -1,5 +1,6 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Collections.Generic;
+using Cysharp.Threading.Tasks;
 using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
@@ -49,6 +50,7 @@ namespace SEE.Tools.AI
             {
                 ["ok"] = true,
                 ["session"] = session != null,
+                ["adapter"] = AdapterState(),
                 ["breakpoints"] = new JArray(DebugAdapterProtocolSession.AllBreakpoints()
                                                  .Select(b => new JObject { ["file"] = b.path, ["line"] = b.line }))
             };
@@ -210,10 +212,10 @@ namespace SEE.Tools.AI
             {
                 return AgentCommandServer.Error($"Working directory not found: {workingDirectory}");
             }
-            if (!File.Exists(Path.Combine(adapter.AdapterWorkingDirectory, adapter.AdapterFileName)))
+            if (!DebugAdapterInstaller.IsInstalled(adapter))
             {
-                return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}; "
-                                                + "ask the user to install it.");
+                return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}. "
+                                                + "Call debug_install_adapter; SEE then asks the user for consent.");
             }
 
             adapter.ConfigureLaunch(programPath, workingDirectory, arguments, stopAtEntry);
@@ -231,6 +233,47 @@ namespace SEE.Tools.AI
                 ["program"] = programPath,
                 ["cwd"] = workingDirectory,
                 ["city"] = city != null ? city.name : null
+            };
+        }
+
+        /// <summary>
+        /// Asks the user in SEE whether to install the .NET debug adapter netcoredbg (pinned
+        /// version, SHA256-checked) and installs it if they agree. Returns at once.
+        /// </summary>
+        /// <returns>The JSON answer; the outcome is reported by <see cref="Status"/>.</returns>
+        internal JObject InstallAdapter()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (DebugAdapterInstaller.IsInstalled(adapter))
+            {
+                return new() { ["ok"] = true, ["message"] = $"netcoredbg is already installed in {adapter.AdapterWorkingDirectory}." };
+            }
+            if (!DebugAdapterInstaller.IsBusy)
+            {
+                DebugAdapterInstaller.AskAndInstallAsync(adapter, "The AI agent (Ask SEE)").Forget();
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"SEE asks the user whether to install netcoredbg {DebugAdapterPackage.Version}. "
+                              + "Nothing is installed without their consent. Call debug_status to see the outcome "
+                              + "(adapter.install_state).",
+                ["install_state"] = DebugAdapterInstaller.State.ToString()
+            };
+        }
+
+        /// <summary>Whether the .NET debug adapter is installed and how its installation stands.</summary>
+        /// <returns>JSON with installed, folder, install_state and install_message.</returns>
+        private static JObject AdapterState()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            return new()
+            {
+                ["name"] = adapter.Name,
+                ["installed"] = DebugAdapterInstaller.IsInstalled(adapter),
+                ["folder"] = adapter.AdapterWorkingDirectory,
+                ["install_state"] = DebugAdapterInstaller.State.ToString(),
+                ["install_message"] = DebugAdapterInstaller.Message
             };
         }
 

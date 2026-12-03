@@ -1,3 +1,4 @@
+using Cysharp.Threading.Tasks;
 using Michsky.MUIP;
 using SEE.Game;
 using SEE.Game.City;
@@ -148,6 +149,12 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         public static void Run()
         {
+            if (adapter is NetCoreDebugAdapter netCore && !DebugAdapterInstaller.IsInstalled(netCore))
+            {
+                // Offers to install it; the user presses Run again afterwards.
+                DebugAdapterInstaller.AskAndInstallAsync(netCore, "The debugger").Forget();
+                return;
+            }
             if (session == null)
             {
                 session = Canvas.AddComponent<DebugAdapterProtocolSession>();

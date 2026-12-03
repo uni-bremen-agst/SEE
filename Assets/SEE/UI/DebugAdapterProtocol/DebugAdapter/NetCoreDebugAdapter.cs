@@ -25,7 +25,9 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
 
         public override string AdapterWorkingDirectory { get; set; } = Path.Combine(AdapterDirectory, "netcoredbg");
 
-        public override string AdapterFileName { get; set; } = "netcoredbg.exe";
+        public override string AdapterFileName { get; set; } =
+            Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer
+                ? "netcoredbg.exe" : "netcoredbg";
 
         public override string AdapterArguments { get; set; } = "--interpreter=vscode";
 
