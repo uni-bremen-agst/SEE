@@ -20,10 +20,10 @@ namespace SEE.Net
         [Test]
         public void TestInitialStart()
         {
-            Debug.Log($"[TestInitialStart] Started.\n");
+            Debug.Log($"[{nameof(TestInitialStart)}] Started.\n");
             // All the checked assertions are already in SetUp. There is
             // nothing be checked here.
-            Debug.Log("[TestInitialStart] Finished.\n");
+            Debug.Log($"[{nameof(TestInitialStart)}] Finished.\n");
 
         }
 
@@ -33,10 +33,10 @@ namespace SEE.Net
         [Test]
         public void TestRestart()
         {
-            Debug.Log($"[TestRestart] Started.\n");
+            Debug.Log($"[{nameof(TestRestart)}] Started.\n");
             // All the checked assertions are already in SetUp. There is
             // nothing be checked here.
-            Debug.Log("[TestRestart] Finished\n");
+            Debug.Log($"[{nameof(TestRestart)}] Finished\n");
         }
     }
 }
