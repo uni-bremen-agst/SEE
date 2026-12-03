@@ -3,7 +3,10 @@ using NUnit.Framework;
 using SEE.Controls.KeyActions;
 using SEE.Controls.ReversibleActions;
 using SEE.Game;
+using SEE.Game.City;
+using SEE.GraphElementRefs;
 using SEE.Graphs;
+using SEE.Net;
 using SEE.ReversibleActionHistory;
 using SEE.UI.Menu;
 using SEE.UI.PropertyDialog;
@@ -13,7 +16,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
@@ -669,6 +674,146 @@ namespace SEE.UI
                 if (dialogOwner != null)
                 {
                     UnityEngine.Object.Destroy(dialogOwner);
+                }
+                SEEInput.KeyboardShortcutsEnabled = previousShortcuts;
+            }
+        }
+
+        /// <summary>
+        /// Verifies that Undo closes an abandoned add-node dialog, removes the temporarily
+        /// added node, and prevents late dialog callbacks from completing the addition.
+        /// </summary>
+        /// <returns>An enumerator waiting for dialog initialization and destruction.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator UndoClosesAbandonedAddNodeDialog()
+        {
+            const string nodeType = "Test node type";
+            const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+
+            bool previousShortcuts = SEEInput.KeyboardShortcutsEnabled;
+            GameObject cityObject = null;
+            GameObject nodeObject = null;
+            GameObject dialogOwner = null;
+            GameObject networkManagerObject = null;
+            AddNodeAction addAction = null;
+
+            try
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+                SimulatedAction previousAction = PrepareAction(fromContextMenu: false);
+
+                // Removing the node constructs a network action, which requires a NetworkManager.
+                if (NetworkManager.Singleton == null)
+                {
+                    networkManagerObject = new GameObject("NetworkManager");
+                    networkManagerObject.AddComponent<NetworkManager>();
+                }
+
+                // A minimal city containing the node that AddNodeAction would have added.
+                cityObject = new GameObject("Add-node test city") { tag = Tags.CodeCity };
+                SEECity city = cityObject.AddComponent<SEECity>();
+                // Prevent Start from loading city data; the test only needs the node types.
+                city.enabled = false;
+                city.NodeTypes[nodeType] = new VisualNodeAttributes();
+
+                Graph graph = new("Add-node test graph");
+                Node root = new() { ID = Guid.NewGuid().ToString(), Type = nodeType };
+                Node node = new() { ID = Guid.NewGuid().ToString(), SourceName = "Original name", Type = nodeType };
+                graph.AddNode(root);
+                graph.AddNode(node);
+                root.AddChild(node);
+
+                // The deletion fades the node out, which requires a renderer with a material.
+                nodeObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                nodeObject.name = node.ID;
+                nodeObject.tag = Tags.Node;
+                nodeObject.transform.SetParent(cityObject.transform, false);
+                nodeObject.AddComponent<NodeRef>().Value = node;
+                GraphElementIDMap.Add(nodeObject);
+
+                GlobalActionHistory.Execute(ActionStateTypes.NewNode);
+                playerMenu.UpdateActiveEntry();
+                // Selecting the menu entry restarts the tool, so retrieve the action afterward.
+                addAction = (AddNodeAction)GlobalActionHistory.CurrentAction();
+
+                // Simulate the state after AddNode: the node exists and the dialog awaits input.
+                FieldInfo addedGameNodeField = typeof(AddNodeAction).GetField("addedGameNode", privateInstance);
+                FieldInfo progressField = typeof(AddNodeAction).GetField("progress", privateInstance);
+                MethodInfo openDialog = typeof(AddNodeAction).GetMethod("OpenDialog", privateInstance);
+                Assert.That(addedGameNodeField, Is.Not.Null);
+                Assert.That(progressField, Is.Not.Null);
+                Assert.That(openDialog, Is.Not.Null);
+
+                addedGameNodeField.SetValue(addAction, nodeObject);
+                progressField.SetValue(addAction, Enum.Parse(progressField.FieldType, "WaitingForInput"));
+                openDialog.Invoke(addAction, new object[] { nodeObject });
+
+                EditPropertyDialog propertyDialog = UnityEngine.Object.FindAnyObjectByType<EditPropertyDialog>();
+                Assert.That(propertyDialog, Is.Not.Null);
+                dialogOwner = propertyDialog.gameObject;
+
+                yield return null;
+                yield return null;
+
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.False);
+
+                // The network is not running, so broadcasting the deletion only logs an error.
+                if (!Network.ActionNetworkInst.IsValueCreated)
+                {
+                    LogAssert.Expect(LogType.Error, new Regex("There is no game object named Server"));
+                }
+                else if (Network.ActionNetworkInst.Value != null)
+                {
+                    LogAssert.Expect(LogType.Error, "Rpc methods can only be invoked after starting the NetworkManager!");
+                }
+
+                InvokeHistoryShortcut(undo: true);
+
+                Assert.That(previousAction.IsUndone, Is.True);
+                AssertSelectedTool(ActionStateTypes.Move);
+                Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.True);
+                Assert.That(graph.ContainsNode(node), Is.False, "The temporarily added node must be removed.");
+                Assert.That(addedGameNodeField.GetValue(addAction), Is.Null);
+                Assert.That(progressField.GetValue(addAction).ToString(), Is.EqualTo("NoNodeSelected"));
+                Assert.That(undoStack.Contains(addAction), Is.False);
+
+                // Unity destroys the dialog only at the end of the frame.
+                propertyDialog.OnConfirm.Invoke();
+                propertyDialog.OnCancel.Invoke();
+
+                Assert.That(node.SourceName, Is.EqualTo("Original name"));
+                Assert.That(progressField.GetValue(addAction).ToString(), Is.EqualTo("NoNodeSelected"));
+                Assert.That(addAction.IsCanceled, Is.False);
+                Assert.That(addAction.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.NoEffect));
+
+                yield return null;
+                yield return null;
+
+                Assert.That(dialogOwner == null, Is.True);
+                AssertSelectedTool(ActionStateTypes.Move);
+            }
+            finally
+            {
+                if (addAction != null && ReferenceEquals(history.CurrentAction, addAction))
+                {
+                    GlobalActionHistory.Execute(ActionStateTypes.Move);
+                }
+                if (dialogOwner != null)
+                {
+                    UnityEngine.Object.Destroy(dialogOwner);
+                }
+                if (nodeObject != null && GraphElementIDMap.Find(nodeObject.name) == nodeObject)
+                {
+                    GraphElementIDMap.Remove(nodeObject);
+                }
+                if (cityObject != null)
+                {
+                    UnityEngine.Object.Destroy(cityObject);
+                }
+                if (networkManagerObject != null)
+                {
+                    UnityEngine.Object.Destroy(networkManagerObject);
                 }
                 SEEInput.KeyboardShortcutsEnabled = previousShortcuts;
             }

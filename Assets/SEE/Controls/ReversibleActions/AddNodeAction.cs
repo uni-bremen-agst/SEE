@@ -517,7 +517,7 @@ namespace SEE.Controls.ReversibleActions
         private void OpenDialog(GameObject go)
         {
             Node node = go.GetNode();
-            NodePropertyDialog dialog = new(node);
+            dialog = new(node);
             dialog.OnConfirm.AddListener(OnConfirm);
             dialog.OnCancel.AddListener(OnCancel);
             dialog.Open(true);
@@ -525,6 +525,7 @@ namespace SEE.Controls.ReversibleActions
 
             void OnConfirm()
             {
+                dialog = null;
                 memento.Name = node.SourceName;
                 memento.Type = node.Type;
                 new EditNodeNetAction(node.ID, node.SourceName, node.Type).Execute();
@@ -535,6 +536,7 @@ namespace SEE.Controls.ReversibleActions
 
             void OnCancel()
             {
+                dialog = null;
                 // New node discarded
                 ShowNotification.Warn("Addition of node aborted",
                     "The temporaily added node will be removed again.");
@@ -569,6 +571,40 @@ namespace SEE.Controls.ReversibleActions
         /// that it can be removed on <see cref="Undo"/>.
         /// </summary>
         private GameObject addedGameNode;
+
+        /// <summary>
+        /// The node property dialog currently open for <see cref="addedGameNode"/>,
+        /// or null if no dialog is open.
+        /// </summary>
+        private NodePropertyDialog dialog;
+
+        /// <summary>
+        /// Stops this action. If its node property dialog is still open, the dialog is
+        /// closed without applying the entered values and the temporarily added node
+        /// is removed again, because the addition has not been completed.
+        /// </summary>
+        /// <remarks>Closing the dialog deregisters its button callbacks, so neither
+        /// confirmation nor cancellation can reach this action afterward.</remarks>
+        public override void Stop()
+        {
+            base.Stop();
+
+            if (dialog != null)
+            {
+                NodePropertyDialog abandonedDialog = dialog;
+                dialog = null;
+                abandonedDialog.Close();
+
+                if (addedGameNode != null)
+                {
+                    string nodeID = addedGameNode.name;
+                    _ = GameElementDeleter.Delete(addedGameNode);
+                    new DeleteNetAction(nodeID).Execute();
+                    addedGameNode = null;
+                }
+                progress = ProgressState.NoNodeSelected;
+            }
+        }
 
         /// <summary>
         /// Memento capturing the data necessary to re-do this action.
