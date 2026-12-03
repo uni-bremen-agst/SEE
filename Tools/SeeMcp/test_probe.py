@@ -347,5 +347,104 @@ class RunTest(unittest.TestCase):
         self.assertIn("not inside the project folder", json.loads(text)["message"])
 
 
+DOCKER_IMAGE = "python:3.12-alpine"
+"""Image for the Docker tests; they are skipped unless Docker runs and the image is pulled."""
+
+
+def docker_ready():
+    """Whether Docker runs and DOCKER_IMAGE is on this computer."""
+    try:
+        probe.DockerRunner(DOCKER_IMAGE).check()
+        return True
+    except (probe.ProbeError, OSError, subprocess.TimeoutExpired):
+        return False
+
+
+class DockerRunnerTest(unittest.TestCase):
+    """The arguments of docker run; needs no Docker."""
+
+    def test_container_is_isolated(self):
+        runner = probe.DockerRunner("python:3.12-alpine")
+        arguments = runner.arguments("python app.py", "copy-folder")
+        self.assertEqual(arguments[:3], ["docker", "run", "--rm"])
+        self.assertEqual(arguments[arguments.index("--network") + 1], "none")
+        self.assertEqual(arguments[arguments.index("--pull") + 1], "never")
+        self.assertEqual(arguments[arguments.index("--cap-drop") + 1], "ALL")
+        volumes = [arguments[i + 1] for i, a in enumerate(arguments) if a in ("--volume", "-v", "--mount")]
+        self.assertEqual(volumes, [os.path.abspath("copy-folder") + ":/work"])  # only the copy
+        self.assertEqual(arguments[-5:], ["--entrypoint", "/bin/sh", "python:3.12-alpine", "-c", "python app.py"])
+
+    def test_image_is_required_and_not_an_option(self):
+        for image in (None, "", "--privileged"):
+            with self.subTest(image=image), self.assertRaises(probe.ProbeError):
+                probe.DockerRunner(image)
+
+    def test_unknown_runner(self):
+        with self.assertRaises(probe.ProbeError):
+            probe.make_runner({"runner": "vm"})
+
+    def test_missing_docker_is_reported(self):
+        with self.assertRaises(probe.ProbeError) as raised:
+            probe.DockerRunner("python:3.12-alpine", docker="no-such-docker-binary").check()
+        self.assertIn("Docker is not available", str(raised.exception))
+
+
+@unittest.skipUnless(docker_ready(), f"Docker is not running or {DOCKER_IMAGE} is not pulled")
+class DockerRunTest(RunTest):
+    """probe_run with runner docker on real containers."""
+
+    def arguments(self, **changes):
+        arguments = super().arguments(command="python app.py", runner="docker", image=DOCKER_IMAGE)
+        arguments.update(changes)
+        return arguments
+
+    def test_directory_copy_finds_the_bug_and_leaves_the_project_unchanged(self):
+        answer = probe.run_probes(self.arguments(), FakeSee())
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["runner"], "docker")
+        self.assertEqual([h["values"].get("i") for h in answer["hits"]], ["1", "2", None])
+        with open(os.path.join(self.folder, "app.py"), encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), PROGRAM)
+
+    def test_container_has_no_network(self):
+        with open(os.path.join(self.folder, "net.py"), "w", encoding="utf-8") as stream:
+            stream.write("import socket\ntry:\n    socket.create_connection(('1.1.1.1', 53), timeout=3)\n"
+                         "    reached = True\nexcept OSError:\n    reached = False\nprint(reached)\n")
+        answer = probe.run_probes(self.arguments(command="python net.py",
+                                                 probes=[{"file": "net.py", "line": 7, "expressions": ["reached"]}]),
+                                  no_see)
+        self.assertEqual([h["values"] for h in answer["hits"]], [{"reached": "False"}])
+
+    def test_container_sees_only_the_copy(self):
+        with open(os.path.join(self.folder, "look.py"), "w", encoding="utf-8") as stream:
+            stream.write("import os\nfound = sorted(os.listdir('.'))\nprint(found)\n")
+        answer = probe.run_probes(self.arguments(command="python look.py",
+                                                 probes=[{"file": "look.py", "line": 3, "expressions": ["os.getcwd()"]}]),
+                                  no_see)
+        self.assertEqual(answer["hits"][0]["values"], {"os.getcwd()": "'/work'"})
+
+    def test_timeout(self):
+        with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
+            stream.write("import time\nprint('start')\ntime.sleep(60)\n")
+        runner_arguments = self.arguments(command="python slow.py", timeout_s=5,
+                                          probes=[{"file": "slow.py", "line": 3, "expressions": []}])
+        answer = probe.run_probes(runner_arguments, no_see)
+        self.assertTrue(answer["timed_out"])
+        self.assertEqual(answer["hits_total"], 1)
+        running = subprocess.run(["docker", "ps", "--all", "--filter", "name=see-probe-", "--format", "{{.Names}}"],
+                                 capture_output=True, text=True).stdout
+        self.assertEqual(running.strip(), "")  # the container was removed
+
+    def test_missing_image(self):
+        is_error, text = probe.run_tool(self.arguments(image="see-probe-test/no-such-image:1"), no_see)
+        self.assertTrue(is_error)
+        self.assertIn("is not on this computer", json.loads(text)["message"])
+
+    # Covered by RunTest; they do not depend on the runner.
+    test_git_worktree_includes_uncommitted_changes = None
+    test_hot_loop_counts_all_hits_but_keeps_max_hits = None
+    test_link_leading_out_of_the_copy_is_rejected = None
+
+
 if __name__ == "__main__":
     unittest.main()

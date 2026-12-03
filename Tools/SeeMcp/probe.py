@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
@@ -370,14 +371,15 @@ class OutputCollector:
         return "\n".join(self.tail)
 
 
-def run_command(command, directory, timeout_s, collector):
-    """Runs command in the system shell in directory; returns (exit code or None, timed out).
+def run_command(command, directory, timeout_s, collector, shell=True):
+    """Runs command in directory; returns (exit code or None, timed out).
 
+    command is a string for the system shell, or (with shell false) a list of arguments.
     stdout and stderr are merged, so the marker lines keep their order relative to the program
     output. The output is passed to collector while the command runs.
     """
     process = subprocess.Popen(
-        command, shell=True, cwd=directory,
+        command, shell=shell, cwd=directory,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
         start_new_session=os.name != "nt",
@@ -398,6 +400,99 @@ def run_command(command, directory, timeout_s, collector):
     if not reader.is_alive():
         process.stdout.close()
     return (None if timed_out else process.returncode), timed_out
+
+
+class LocalRunner:
+    """Runs the command directly on this computer, in the system shell (cmd.exe on Windows)."""
+
+    name = "local"
+
+    def check(self):
+        """Raises ProbeError if the runner cannot be used; nothing to check for local runs."""
+
+    def run(self, command, directory, timeout_s, collector):
+        """Runs command in directory; returns (exit code or None, timed out). See run_command."""
+        return run_command(command, directory, timeout_s, collector)
+
+
+class DockerRunner:
+    """Runs the command in a throw-away Docker container instead of on this computer.
+
+    The container has no network, sees only the disposable copy (mounted at /work, its working
+    directory), runs without capabilities and with limited memory, processes and CPUs, and is
+    removed afterwards; on timeout it is killed. The command runs in /bin/sh.
+    """
+
+    name = "docker"
+    MOUNT = "/work"
+    MEMORY = "2g"
+    PIDS = "512"
+    CPUS = "2"
+
+    def __init__(self, image, docker="docker"):
+        if not isinstance(image, str) or not image.strip() or image.startswith("-"):
+            raise ProbeError("runner 'docker' needs image, e.g. 'mcr.microsoft.com/dotnet/sdk:8.0' "
+                             "or 'python:3.12-slim'.")
+        self.image = image.strip()
+        self.docker = docker
+        self.container = f"see-probe-{uuid.uuid4().hex[:12]}"
+
+    def check(self):
+        """Raises ProbeError if Docker is not running or the image is not on this computer.
+
+        Images are never pulled here: a pull needs the network and may take longer than the run.
+        """
+        try:
+            info = subprocess.run([self.docker, "info", "--format", "{{.ServerVersion}}"],
+                                  capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ProbeError(f"Docker is not available ({error}); install and start Docker, "
+                             "or use runner 'local'.") from None
+        if info.returncode != 0:
+            raise ProbeError("The Docker engine is not running; start Docker Desktop (or the Docker service), "
+                             "or use runner 'local'.")
+        image = subprocess.run([self.docker, "image", "inspect", "--format", "{{.Id}}", self.image],
+                               capture_output=True, timeout=30)
+        if image.returncode != 0:
+            raise ProbeError(f"The Docker image '{self.image}' is not on this computer. Ask the user to run "
+                             f"'docker pull {self.image}' once; probe_run does not download images.")
+
+    def arguments(self, command, directory):
+        """The arguments of docker run for command in the copy directory."""
+        arguments = [
+            self.docker, "run", "--rm", "--name", self.container,
+            "--network", "none",
+            "--pull", "never",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--memory", self.MEMORY, "--pids-limit", self.PIDS, "--cpus", self.CPUS,
+            "--volume", f"{os.path.abspath(directory)}:{self.MOUNT}",
+            "--workdir", self.MOUNT,
+            # Writable home for tools such as dotnet and pip, which the image's user may lack.
+            "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "--env", "DOTNET_NOLOGO=1", "--env", "PYTHONUNBUFFERED=1",
+        ]
+        if hasattr(os, "getuid"):
+            # Files the build writes into the copy must stay deletable by this user.
+            arguments += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        return arguments + ["--entrypoint", "/bin/sh", self.image, "-c", command]
+
+    def run(self, command, directory, timeout_s, collector):
+        """Runs command in a container; returns (exit code or None, timed out)."""
+        try:
+            return run_command(self.arguments(command, directory), directory, timeout_s, collector, shell=False)
+        finally:
+            # Killing the docker client does not stop the container; remove it in any case.
+            subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60)
+
+
+def make_runner(arguments):
+    """The runner the arguments ask for: runner 'local' (default) or 'docker' with image."""
+    runner = arguments.get("runner") or "local"
+    if runner == "local":
+        return LocalRunner()
+    if runner == "docker":
+        return DockerRunner(arguments.get("image"))
+    raise ProbeError(f"Unknown runner '{runner}'; use 'local' or 'docker'.")
 
 
 def parse_hits(output, probes, max_hits):
@@ -565,12 +660,14 @@ def run_probes(arguments, see):
         raise ProbeError(f"Project folder not found: {project_root}")
     timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
     max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
+    runner = make_runner(arguments)
+    runner.check()
 
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
         collector = OutputCollector(probes, max_hits)
-        exit_code, timed_out = run_command(command, copy.root, timeout_s, collector)
+        exit_code, timed_out = runner.run(command, copy.root, timeout_s, collector)
     finally:
         copy.close()
 
@@ -596,6 +693,7 @@ def run_probes(arguments, see):
         "mode": "source",
         "root": project_root,
         "copy": copy.kind,
+        "runner": runner.name,
         "exit_code": exit_code,
         "timed_out": timed_out,
         "hits_total": total,
@@ -638,7 +736,15 @@ TOOL = {
         "properties": {
             "command": {"type": "string",
                         "description": "Shell command that builds and runs the program, executed in the copy "
-                                       "of root (cmd.exe on Windows, so chain with &&)."},
+                                       "of root (runner local: cmd.exe on Windows, so chain with &&; "
+                                       "runner docker: /bin/sh in the container)."},
+            "runner": {"type": "string", "enum": ["local", "docker"],
+                       "description": "Where the command runs. local (default): on this computer. docker: in a "
+                                      "throw-away container without network that sees only the copy; needs image "
+                                      "and a running Docker. Prefer docker for untrusted projects."},
+            "image": {"type": "string",
+                      "description": "Docker image for runner docker, already pulled, e.g. "
+                                     "'mcr.microsoft.com/dotnet/sdk:8.0' or 'python:3.12-slim'."},
             "root": {"type": "string",
                      "description": "Project folder. Default: the source code directory of the SEE city "
                                     "whose graph contains the probed files (see status)."},
