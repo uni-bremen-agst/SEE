@@ -38,8 +38,12 @@ OUTPUT_TAIL_LINES = 40
 MAX_LINE_LENGTH = 64 * 1024
 """Longer output lines are cut (in bytes while reading)."""
 MAX_HITS_LIMIT = 10_000
+LAST_HITS = 10
+"""At most this many of the hits after the first max_hits are kept and shown as last_hits."""
 """Upper bound for max_hits, so the kept hits stay small."""
 READ_SIZE = 64 * 1024
+STOP_CHECK_S = 0.05
+"""How often run_command checks whether the command must be stopped, in seconds."""
 READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
 LOGPOINT_POLL_S = 0.25
@@ -307,8 +311,9 @@ class OutputCollector:
     """Takes the output of the command line by line and keeps only what the answer needs.
 
     The output is never kept as a whole, so a probe in a hot loop cannot exhaust the memory:
-    only the first max_hits hits and the last OUTPUT_TAIL_LINES lines without a marker are kept;
-    the other hits are only counted. Lines are cut to MAX_LINE_LENGTH characters.
+    only the first max_hits hits, the last LAST_HITS hits after them and the last OUTPUT_TAIL_LINES
+    lines without a marker are kept; the other hits are only counted. Lines are cut to
+    MAX_LINE_LENGTH characters. limit_reached is set once max_hits hits were seen.
     probes: the normalized probes (dicts with file, line, expressions), indexed by probe id.
     """
 
@@ -318,7 +323,9 @@ class OutputCollector:
         self.hits = []
         self.total = 0
         self.counts = [0] * len(probes)
+        self.last = collections.deque(maxlen=LAST_HITS)
         self.tail = collections.deque(maxlen=OUTPUT_TAIL_LINES)
+        self.limit_reached = threading.Event()
         self.closed = False
         self.lock = threading.Lock()
 
@@ -345,9 +352,21 @@ class OutputCollector:
         self.total += 1
         self.counts[probe_id] += 1
         if len(self.hits) < self.max_hits:
-            probe = self.probes[probe_id]
-            values = {expression: shorten(value) for expression, value in zip(probe["expressions"], fields[1:])}
-            self.hits.append({"seq": self.total, "file": probe["file"], "line": probe["line"], "values": values})
+            self.hits.append(self._hit(self.total, probe_id, fields[1:]))
+        else:
+            self.last.append((self.total, probe_id, fields[1:]))  # turned into hits only when asked for
+        if self.total >= self.max_hits:
+            self.limit_reached.set()
+
+    def _hit(self, seq, probe_id, values):
+        probe = self.probes[probe_id]
+        return {"seq": seq, "file": probe["file"], "line": probe["line"],
+                "values": {expression: shorten(value) for expression, value in zip(probe["expressions"], values)}}
+
+    def last_hits(self):
+        """The last LAST_HITS hits after the first max_hits, oldest first."""
+        with self.lock:
+            return [self._hit(*entry) for entry in self.last]
 
     def read(self, stream):
         """Reads stream (bytes) to its end and adds its lines; a line longer than MAX_LINE_LENGTH bytes is cut."""
@@ -375,11 +394,13 @@ class OutputCollector:
 
 
 def run_command(command, directory, timeout_s, collector, shell=True):
-    """Runs command in directory; returns (exit code or None, timed out).
+    """Runs command in directory; returns (exit code or None, why it was stopped or None).
 
     command is a string for the system shell, or (with shell false) a list of arguments.
     stdout and stderr are merged, so the marker lines keep their order relative to the program
-    output. The output is passed to collector while the command runs.
+    output. The output is passed to collector while the command runs. The command and all
+    processes it started are killed after timeout_s ("timeout") or as soon as the collector has
+    seen max_hits hits ("hit_limit"), so a program that hangs in a probed loop answers at once.
     """
     process = subprocess.Popen(
         command, shell=shell, cwd=directory,
@@ -389,20 +410,27 @@ def run_command(command, directory, timeout_s, collector, shell=True):
     )
     reader = threading.Thread(target=collector.read, args=(process.stdout,), daemon=True)
     reader.start()
-    try:
-        process.wait(timeout=timeout_s)
-        timed_out = False
-    except subprocess.TimeoutExpired:
+    deadline = time.monotonic() + timeout_s
+    stopped = None
+    while stopped is None:
+        try:
+            process.wait(timeout=max(0.0, min(STOP_CHECK_S, deadline - time.monotonic())))
+            break
+        except subprocess.TimeoutExpired:
+            if collector.limit_reached.is_set():
+                stopped = "hit_limit"
+            elif time.monotonic() >= deadline:
+                stopped = "timeout"
+    if stopped:
         kill_tree(process)
         process.wait()
-        timed_out = True
     # A process the command left running in the background may keep the output open;
     # its output is not waited for.
     reader.join(READER_GRACE_S)
     collector.close()
     if not reader.is_alive():
         process.stdout.close()
-    return (None if timed_out else process.returncode), timed_out
+    return (None if stopped else process.returncode), stopped
 
 
 class LocalRunner:
@@ -414,7 +442,7 @@ class LocalRunner:
         """Raises ProbeError if the runner cannot be used; nothing to check for local runs."""
 
     def run(self, command, directory, timeout_s, collector):
-        """Runs command in directory; returns (exit code or None, timed out). See run_command."""
+        """Runs command in directory; returns (exit code or None, why stopped or None). See run_command."""
         return run_command(command, directory, timeout_s, collector)
 
 
@@ -423,7 +451,7 @@ class DockerRunner:
 
     The container has no network, sees only the disposable copy (mounted at /work, its working
     directory), runs without capabilities and with limited memory, processes and CPUs, and is
-    removed afterwards; on timeout it is killed. The command runs in /bin/sh.
+    removed afterwards; on timeout or at the hit limit it is killed. The command runs in /bin/sh.
     """
 
     name = "docker"
@@ -480,7 +508,7 @@ class DockerRunner:
         return arguments + ["--entrypoint", "/bin/sh", self.image, "-c", command]
 
     def run(self, command, directory, timeout_s, collector):
-        """Runs command in a container; returns (exit code or None, timed out)."""
+        """Runs command in a container; returns (exit code or None, why stopped or None). See run_command."""
         try:
             return run_command(self.arguments(command, directory), directory, timeout_s, collector, shell=False)
         finally:
@@ -725,6 +753,10 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
             if poll.get("ended"):
                 stopped_by = "the debug session ended"
                 break
+            if collector.limit_reached.is_set():
+                stopped_by = (f"the hit limit max_hits={max_hits} was reached (the debuggee keeps running "
+                              "without the logpoints)")
+                break
             if not poll.get("running") and not poll.get("request_pending"):
                 stopped_by = f"the debuggee paused ({poll.get('stop_reason') or 'stopped'})"
                 break
@@ -733,7 +765,7 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
     finally:
         see_json(see, "logpoints_clear", {})
 
-    hits, total = collector.hits, collector.total
+    hits, total, last_hits = collector.hits, collector.total, collector.last_hits()
     for probe, count in zip(probes, collector.counts):
         probe["hits"] = count
         del probe["language"]
@@ -756,6 +788,8 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
         "path": path,
         "see": see_message,
     }
+    if last_hits:
+        result["last_hits"] = last_hits
     if notes:
         result["notes"] = notes
     return result, None
@@ -802,19 +836,26 @@ def run_probes(arguments, see):
     try:
         instrument_copy(copy, probes)
         collector = OutputCollector(probes, max_hits)
-        exit_code, timed_out = runner.run(command, copy.root, timeout_s, collector)
+        exit_code, stopped = runner.run(command, copy.root, timeout_s, collector)
     finally:
         copy.close()
 
-    hits, total, counts = collector.hits, collector.total, collector.counts
+    hits, total, counts, last_hits = collector.hits, collector.total, collector.counts, collector.last_hits()
     for probe, count in zip(probes, counts):
         probe["hits"] = count
         del probe["language"]
     path, see_message = show_in_see(see, project_root, probes, hits, arguments.get("show_path", True)) \
         if hits else ([], "SEE not used: no hits.")
 
+    timed_out = stopped == "timeout"
     failed = total == 0 and (timed_out or exit_code != 0)
-    if timed_out:
+    if stopped == "hit_limit":
+        message = (f"Stopped the program when the hit limit max_hits={max_hits} was reached; {total} hit(s) "
+                   f"were counted until it ended. Showing the first {len(hits)}"
+                   + (f" and the last {len(last_hits)} (last_hits: where the program was when stopped)"
+                      if last_hits else "")
+                   + ". Raise max_hits to let it run further.")
+    elif timed_out:
         message = f"Timed out after {timeout_s} s; {total} hit(s) before that."
     elif total == 0:
         message = (f"The command failed with exit code {exit_code} before any probe was reached "
@@ -831,12 +872,15 @@ def run_probes(arguments, see):
         "runner": runner.name,
         "exit_code": exit_code,
         "timed_out": timed_out,
+        "stopped_at_hit_limit": stopped == "hit_limit",
         "hits_total": total,
         "hits": hits,
         "probes": probes,
         "path": path,
         "see": see_message,
     }
+    if last_hits:
+        answer["last_hits"] = last_hits
     if fallback:
         answer["logpoints_not_used"] = fallback
     if failed or total == 0 or exit_code != 0:
@@ -911,8 +955,12 @@ TOOL = {
                 },
             },
             "timeout_s": {"type": "integer", "description": f"Time limit in seconds (default {DEFAULT_TIMEOUT_S})."},
-            "max_hits": {"type": "integer", "description": f"Maximum hits returned (default {DEFAULT_MAX_HITS}, "
-                                                                f"at most {MAX_HITS_LIMIT}); further hits are only counted."},
+            "max_hits": {"type": "integer", "description": f"Hit limit (default {DEFAULT_MAX_HITS}, at most "
+                                                                f"{MAX_HITS_LIMIT}). Once it is reached, the program is "
+                                                                "stopped (with logpoints: probe_run stops waiting); the "
+                                                                "first max_hits hits are returned, and last_hits shows "
+                                                                f"up to {LAST_HITS} later ones: where the program was "
+                                                                "then. Raise it if later code must be reached."},
             "show_path": {"type": "boolean", "description": "Show the execution path in SEE (default true)."},
         },
         "required": ["probes"],

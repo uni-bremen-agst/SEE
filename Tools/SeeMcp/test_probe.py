@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import unittest.mock
 
@@ -189,6 +190,24 @@ class ParseTest(unittest.TestCase):
         collector.add_line("@@SEE-PROBE@@\t1")
         self.assertEqual((collector.total, list(collector.tail)), (0, []))
 
+    def test_last_hits_after_the_first_ones(self):
+        collector = probe.OutputCollector(self.PROBES, 3)
+        for n in range(1, 21):
+            collector.add_line(f"@@SEE-PROBE@@\t0\t{n}\t0")
+            self.assertEqual(collector.limit_reached.is_set(), n >= 3)
+        self.assertEqual([h["values"]["i"] for h in collector.hits], ["1", "2", "3"])
+        last = collector.last_hits()
+        self.assertEqual(len(last), probe.LAST_HITS)
+        self.assertEqual([h["seq"] for h in last], list(range(21 - probe.LAST_HITS, 21)))
+        self.assertEqual(last[-1], {"seq": 20, "file": "a.py", "line": 4, "values": {"i": "20", "total": "0"}})
+
+    def test_no_last_hits_below_the_limit(self):
+        hits, total, _ = probe.parse_hits("@@SEE-PROBE@@\t1\n" * 3, self.PROBES, 3)
+        collector = probe.OutputCollector(self.PROBES, 3)
+        for _ in range(3):
+            collector.add_line("@@SEE-PROBE@@\t1")
+        self.assertEqual((collector.last_hits(), collector.limit_reached.is_set()), ([], True))
+
     def test_collapse(self):
         self.assertEqual(probe.collapse(["a", "a", None, "b", "b", "a"]), ["a", "b", "a"])
 
@@ -201,6 +220,10 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
             stream.write(PROGRAM)
         self.command = f'"{sys.executable}" app.py'
+
+    def python(self, script):
+        """The command that runs script with Python on this runner."""
+        return f'"{sys.executable}" {script}'
 
     def tearDown(self):
         probe.remove_tree(self.folder)
@@ -256,8 +279,42 @@ class RunTest(unittest.TestCase):
         answer = probe.run_probes(self.arguments(command=f'"{sys.executable}" hot.py', max_hits=5,
                                                  probes=[{"file": "hot.py", "line": 2, "expressions": ["i"]}]), no_see)
         self.assertTrue(answer["ok"], answer["message"])
-        self.assertEqual((answer["hits_total"], len(answer["hits"])), (200000, 5))
+        self.assertEqual(len(answer["hits"]), 5)
         self.assertEqual(answer["hits"][-1]["values"], {"i": "4"})
+        self.assertGreaterEqual(answer["hits_total"], 5)
+        if answer["stopped_at_hit_limit"]:  # unless the loop ended before the kill took effect
+            self.assertIn("hit limit", answer["message"])
+
+    def test_hanging_program_is_stopped_at_the_hit_limit(self):
+        # Like the Vigenère demo: two calls end, the third loops forever.
+        with open(os.path.join(self.folder, "hang.py"), "w", encoding="utf-8") as stream:
+            stream.write(textwrap.dedent("""\
+                def extend(key, length):
+                    built = key
+                    while len(built) < length:
+                        built += key
+                    return built
+
+
+                for key in ["LEMON", "A", ""]:
+                    print(key, extend(key, 12))
+                print("done")
+                """))
+        started = time.monotonic()
+        answer = probe.run_probes(self.arguments(command=self.python("hang.py"), timeout_s=60, max_hits=20,
+                                                 probes=[{"file": "hang.py", "line": 4,
+                                                          "expressions": ["key", "len(built)"]}]), no_see)
+        self.assertLess(time.monotonic() - started, 30)  # not the timeout of 60 s
+        self.assertTrue(answer["ok"], answer["message"])
+        self.assertTrue(answer["stopped_at_hit_limit"])
+        self.assertFalse(answer["timed_out"])
+        self.assertIsNone(answer["exit_code"])
+        self.assertIn("hit limit max_hits=20", answer["message"])
+        self.assertEqual(len(answer["hits"]), 20)
+        # The first hits are the two calls that end; the last ones show where it hangs.
+        self.assertEqual(answer["hits"][0]["values"], {"key": "'LEMON'", "len(built)": "5"})
+        self.assertEqual(answer["last_hits"][-1]["values"], {"key": "''", "len(built)": "0"})
+        self.assertNotIn("done", answer["output_tail"])
 
     def test_timeout(self):
         with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
@@ -520,6 +577,16 @@ class LogpointTest(unittest.TestCase):
         self.assertEqual(answer["mode"], "logpoints")
         self.assertNotIn("only_session_program", see.calls[0][1])
 
+    def test_hit_limit_ends_waiting_for_logpoints(self):
+        lines = [f"@@SEE-PROBE@@\t0\t{n}\t{n}" for n in range(30)]
+        see = DebuggingSee([{"lines": lines}], running=True)
+        answer = probe.run_probes({"probes": self.PROBES, "max_hits": 10}, see)
+        self.assertIn("hit limit max_hits=10", answer["stopped_by"])
+        self.assertEqual(see.tools().count("logpoints_poll"), 1)
+        self.assertEqual((len(answer["hits"]), answer["hits_total"]), (10, 30))
+        self.assertEqual(answer["last_hits"][-1]["values"], {"sum": "29", "i": "29"})
+        self.assertIn("logpoints_clear", see.tools())
+
     def test_expression_with_braces_is_not_used_as_logpoint(self):
         see = DebuggingSee([{}])
         probes = probe.normalize_probes([{"file": "Program.cs", "line": 25,
@@ -627,6 +694,9 @@ class DockerRunTest(RunTest):
         is_error, text = probe.run_tool(self.arguments(image="see-probe-test/no-such-image:1"), no_see)
         self.assertTrue(is_error)
         self.assertIn("is not on this computer", json.loads(text)["message"])
+
+    def python(self, script):
+        return f"python {script}"
 
     # Covered by RunTest; they do not depend on the runner.
     test_git_worktree_includes_uncommitted_changes = None

@@ -46,7 +46,9 @@ For runtime questions about the loaded project, take the project folder from sta
 SEE repo the CLI runs in), infer how to build and run it from the files there (build scripts,
 .csproj, package.json, Makefile, pyproject.toml), then use probe_run. If you omit root,
 probe_run uses the source directory of the city containing the probed file.
-Report only the values and order that probe_run returned. For a project you do not trust, or when
+Report only the values and order that probe_run returned. probe_run stops the program once
+max_hits hits were seen, so a program that hangs in a probed loop answers quickly; last_hits then
+shows where it was. For a project you do not trust, or when
 the user asks for isolation, pass runner "docker" with an image that fits the project
 (e.g. mcr.microsoft.com/dotnet/sdk:8.0); the command then runs in /bin/sh without network.
 probe_run inserts log statements by default. If a debug session that supports logpoints runs in
