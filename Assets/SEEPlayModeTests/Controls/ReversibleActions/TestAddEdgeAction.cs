@@ -2,11 +2,13 @@ using System.Collections;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 using SEE.UI;
 using SEE.UI.Notification;
+using SEE.Utils;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -57,12 +59,31 @@ namespace SEE.Controls.ReversibleActions
         private GameObject target;
 
         /// <summary>
+        /// The value of <see cref="AsyncUtils.MainThreadId"/> before the test.
+        /// </summary>
+        private int previousMainThreadId;
+
+        /// <summary>
+        /// Declares the test thread as Unity's main thread. Notifications are shown only
+        /// on the main thread, whose identifier is normally set when the network starts,
+        /// which does not happen in the test scene.
+        /// </summary>
+        [SetUp]
+        public void SetUpMainThread()
+        {
+            previousMainThreadId = AsyncUtils.MainThreadId;
+            AsyncUtils.MainThreadId = Thread.CurrentThread.ManagedThreadId;
+        }
+
+        /// <summary>
         /// Stops the action and destroys the test nodes, including after failed assertions.
+        /// Restores the previous main-thread identifier.
         /// </summary>
         /// <returns>An enumerator waiting for Unity to destroy the objects.</returns>
         [UnityTearDown]
         public IEnumerator TearDownAction()
         {
+            AsyncUtils.MainThreadId = previousMainThreadId;
             action?.Stop();
             action = null;
             if (source != null)
