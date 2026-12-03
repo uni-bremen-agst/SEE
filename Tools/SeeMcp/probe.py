@@ -484,8 +484,12 @@ class DockerRunner:
         try:
             return run_command(self.arguments(command, directory), directory, timeout_s, collector, shell=False)
         finally:
-            # Killing the docker client does not stop the container; remove it in any case.
-            subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60)
+            # Killing the docker client does not stop the container; remove it in any case,
+            # without hiding the result of the run if that fails.
+            try:
+                subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
 
 
 def make_runner(arguments):
