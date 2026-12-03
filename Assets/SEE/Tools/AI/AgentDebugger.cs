@@ -4,8 +4,10 @@ using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using Newtonsoft.Json.Linq;
+using SEE.Game.City;
 using SEE.Graphs;
 using SEE.UI.DebugAdapterProtocol;
+using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
 
 namespace SEE.Tools.AI
@@ -144,6 +146,108 @@ namespace SEE.Tools.AI
                     : " It is sent to the debug adapter when a debug session starts.";
             }
             return new() { ["ok"] = true, ["message"] = message, ["file"] = path, ["line"] = line.Value };
+        }
+
+        /// <summary>
+        /// Fills the launch configuration of the .NET debug adapter (netcoredbg) and starts a
+        /// debug session, like the user would with the launch dialog and the Run button.
+        /// Returns once the session is created; it initializes during the next frames.
+        /// </summary>
+        /// <param name="adapterName">Name of the debug adapter; only "Netcore" (the default) can be
+        /// configured by the agent.</param>
+        /// <param name="program">The program's dll: absolute, or relative to <paramref name="cwd"/>.</param>
+        /// <param name="cwd">Working directory of the program; default: the folder of the program.</param>
+        /// <param name="arguments">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        /// <returns>The JSON answer.</returns>
+        internal JObject Start(string adapterName, string program, string cwd, IList<string> arguments, bool stopAtEntry)
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (!string.IsNullOrWhiteSpace(adapterName)
+                && !string.Equals(adapterName.Trim(), adapter.Name, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"Only the '{adapter.Name}' adapter (netcoredbg, for .NET programs) can be "
+                                                + "started by the agent; ask the user to start other adapters with SEE's Run button.");
+            }
+            if (DebugAdapterProtocolManager.ActiveSession != null)
+            {
+                return AgentCommandServer.Error("A debug session is already running; use debug_status.");
+            }
+            if (string.IsNullOrWhiteSpace(program))
+            {
+                return AgentCommandServer.Error("debug_start needs program: the dll of the built .NET program "
+                                                + "(e.g. bin/Debug/net8.0/App.dll).");
+            }
+            if (!string.IsNullOrWhiteSpace(cwd) && !Path.IsPathRooted(cwd))
+            {
+                return AgentCommandServer.Error($"cwd must be an absolute path, got '{cwd}'.");
+            }
+            if (!Path.IsPathRooted(program) && string.IsNullOrWhiteSpace(cwd))
+            {
+                return AgentCommandServer.Error("program must be absolute unless cwd is given.");
+            }
+            string programPath;
+            string workingDirectory;
+            try
+            {
+                programPath = Path.GetFullPath(Path.IsPathRooted(program) || string.IsNullOrWhiteSpace(cwd)
+                                                   ? program : Path.Combine(cwd, program));
+                workingDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(cwd) ? Path.GetDirectoryName(programPath) : cwd);
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException or PathTooLongException)
+            {
+                return AgentCommandServer.Error($"Invalid path: {e.Message}");
+            }
+            if (!File.Exists(programPath))
+            {
+                return AgentCommandServer.Error($"Program not found: {programPath}. Build the project first.");
+            }
+            if (!programPath.EndsWith(".dll", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"netcoredbg launches the program's .dll, not '{Path.GetFileName(programPath)}'.");
+            }
+            if (!Directory.Exists(workingDirectory))
+            {
+                return AgentCommandServer.Error($"Working directory not found: {workingDirectory}");
+            }
+            if (!File.Exists(Path.Combine(adapter.AdapterWorkingDirectory, adapter.AdapterFileName)))
+            {
+                return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}; "
+                                                + "ask the user to install it.");
+            }
+
+            adapter.ConfigureLaunch(programPath, workingDirectory, arguments, stopAtEntry);
+            AbstractSEECity city = CityContaining(programPath) ?? CityContaining(workingDirectory);
+            if (!DebugAdapterProtocolManager.TryStart(adapter, city, out string problem))
+            {
+                return AgentCommandServer.Error(problem);
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"Debug session starting for {programPath}"
+                              + (stopAtEntry ? " (stops at entry)" : "")
+                              + ". Breakpoints already set are sent to it. Call debug_status to see when it stops.",
+                ["program"] = programPath,
+                ["cwd"] = workingDirectory,
+                ["city"] = city != null ? city.name : null
+            };
+        }
+
+        /// <summary>The city whose source code directory contains <paramref name="path"/>, or null.</summary>
+        /// <param name="path">An absolute path.</param>
+        /// <returns>The city with the longest such directory.</returns>
+        private static AbstractSEECity CityContaining(string path)
+        {
+            string normalized = path.Replace('\\', '/').TrimEnd('/') + "/";
+            return UnityEngine.Object.FindObjectsByType<AbstractSEECity>(UnityEngine.FindObjectsSortMode.None)
+                              .Select(c => (city: c, directory: SourceLocator.SourceDirectoryOf(c)))
+                              .Where(c => c.directory != null)
+                              .Select(c => (c.city, directory: c.directory.Replace('\\', '/').TrimEnd('/') + "/"))
+                              .Where(c => normalized.StartsWith(c.directory, System.StringComparison.OrdinalIgnoreCase))
+                              .OrderByDescending(c => c.directory.Length)
+                              .Select(c => c.city)
+                              .FirstOrDefault();
         }
 
         /// <summary>Lets the paused debuggee continue; returns immediately.</summary>

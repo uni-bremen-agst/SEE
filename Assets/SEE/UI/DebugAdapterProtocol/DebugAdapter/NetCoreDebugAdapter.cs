@@ -161,6 +161,22 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
         }
 
 
+        /// <summary>
+        /// Sets the launch configuration without the dialog (used by the AI agent's debug_start).
+        /// </summary>
+        /// <param name="program">Absolute path of the program's dll.</param>
+        /// <param name="cwd">Absolute path of the working directory of the program.</param>
+        /// <param name="args">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        internal void ConfigureLaunch(string program, string cwd, IEnumerable<string> args, bool stopAtEntry)
+        {
+            launchProgram = program;
+            launchCwd = cwd;
+            launchArgs = args?.ToList() ?? new();
+            launchStopAtEntry = stopAtEntry;
+            launchSessionId = Guid.NewGuid().ToString();
+        }
+
         public override void SaveLaunchConfig()
         {
             launchProgram = launchProgramProperty.Value;

@@ -50,7 +50,8 @@ Report only the values and order that probe_run returned. For a project you do n
 the user asks for isolation, pass runner "docker" with an image that fits the project
 (e.g. mcr.microsoft.com/dotnet/sdk:8.0); the command then runs in /bin/sh without network.
 
-If the user debugs in SEE (they press Run in SEE's debugger), use set_breakpoint, debug_continue,
+To debug a built .NET program, set breakpoints, then start it with debug_start (or the user presses
+Run in SEE's debugger); then use set_breakpoint, debug_continue,
 debug_step and then debug_status (focus: true) to show where the program stopped; read values
 with debug_stack and debug_variables. Continue and step return at once: always check debug_status.
 
@@ -192,7 +193,7 @@ TOOLS = [
         "name": "debug_status",
         "description": "State of SEE's debugger: whether a debug session runs, whether the program is stopped, "
                        "why, and where (function, file:line, node and focus_id); plus all breakpoints. "
-                       "Use after debug_continue/debug_step. The user starts sessions with SEE's Run button.",
+                       "Use after debug_start/debug_continue/debug_step.",
         "inputSchema": {
             "type": "object",
             "properties": {"focus": {"type": "boolean", "description": "Also focus the building of the stop location."}},
@@ -208,6 +209,28 @@ TOOLS = [
         "name": "remove_breakpoint",
         "description": "Remove a breakpoint from SEE's debugger.",
         "inputSchema": {"type": "object", "properties": BREAKPOINT, "required": ["file", "line"]},
+    },
+    {
+        "name": "debug_start",
+        "description": "Start a debug session of a built .NET program in SEE's debugger (netcoredbg), instead of "
+                       "asking the user to fill the launch configuration and press Run. Set breakpoints first; "
+                       "they are sent when the session starts. Returns at once; then call debug_status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "program": {"type": "string",
+                            "description": "The program's dll, absolute or relative to cwd, "
+                                           "e.g. bin/Debug/net8.0/App.dll. Build the project first."},
+                "cwd": {"type": "string",
+                        "description": "Absolute working directory of the program (default: the dll's folder)."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Program arguments."},
+                "stop_at_entry": {"type": "boolean",
+                                  "description": "Stop at the first line of the program (default false)."},
+                "adapter": {"type": "string", "enum": ["Netcore"],
+                            "description": "Debug adapter (default Netcore; the only one the agent can start)."},
+            },
+            "required": ["program"],
+        },
     },
     {
         "name": "debug_continue",
