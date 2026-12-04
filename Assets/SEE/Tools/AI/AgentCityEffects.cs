@@ -219,6 +219,13 @@ namespace SEE.Tools.AI
         /// </summary>
         private readonly List<(EdgeOperator edge, bool wasVisible)> revealedEdges = new();
 
+        /// <summary>
+        /// Edges that <see cref="ResetEffects"/> is hiding again with an animation. Until that
+        /// animation ends, such an edge still looks visible, although it was hidden before the
+        /// effects; <see cref="RevealEdge"/> must not take it as visible then.
+        /// </summary>
+        private readonly HashSet<EdgeOperator> hidingEdges = new();
+
         /// <summary>SEE's highlight settings of each pulsing game node or edge, restored on reset.</summary>
         private readonly Dictionary<GameObject, SavedHighlight> savedHighlights = new();
 
@@ -772,13 +779,17 @@ namespace SEE.Tools.AI
             }
             highlighted.Clear();
 
+            // Edges destroyed while they were being hidden never finish their animation.
+            hidingEdges.RemoveWhere(edge => edge == null);
             foreach ((EdgeOperator edge, bool wasVisible) in revealedEdges.Where(e => e.edge != null))
             {
                 RemoveStrongGlow(edge.gameObject);
                 edge.AnimateDataFlow(false);
                 if (!wasVisible)
                 {
-                    edge.Destruct(AnimationFactor);
+                    hidingEdges.Add(edge);
+                    // If RevealEdge interrupts the animation, it removes the edge itself.
+                    edge.Destruct(AnimationFactor).OnComplete(() => hidingEdges.Remove(edge));
                 }
             }
             revealedEdges.Clear();
@@ -882,7 +893,9 @@ namespace SEE.Tools.AI
         /// <param name="color">Glow color; null means <see cref="FocusGlowColor"/>.</param>
         private void RevealEdge(EdgeOperator edge, Color? color = null)
         {
-            revealedEdges.Add((edge, IsVisible(edge)));
+            // An edge that ResetEffects is still hiding looks visible, but was hidden before.
+            bool wasVisible = !hidingEdges.Remove(edge) && IsVisible(edge);
+            revealedEdges.Add((edge, wasVisible));
             edge.Destruct(0);
             edge.Construct(AnimationFactor);
             GlowStrong(edge, color);
