@@ -412,9 +412,10 @@ namespace SEE.Tools.AI
         #endregion
 
         /// <summary>The name of the key that opens the box, for the title.</summary>
-        /// <returns>The key bound to <see cref="KeyAction.AskSee"/>, e.g. "J".</returns>
+        /// <returns>The key bound to <see cref="KeyAction.AskSee"/>, e.g. "J", or the empty
+        /// string if no key is bound.</returns>
         private static string OpenKeyName() =>
-            KeyBindings.TryGetKeyCode(KeyAction.AskSee, out KeyCode key) ? key.ToString() : "J";
+            KeyBindings.TryGetBindingDisplayName(KeyAction.AskSee, out string displayName) ? displayName : "";
 
         #region Asking Claude Code
 
