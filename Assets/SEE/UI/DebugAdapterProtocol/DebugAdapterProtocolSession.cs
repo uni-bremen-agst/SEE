@@ -178,11 +178,13 @@ namespace SEE.UI.DebugAdapterProtocol
                 if (value)
                 {
                     actions.Enqueue(ClearLastCodePosition);
+                    actions.Enqueue(UpdateCallStackWindow);
                 }
                 else
                 {
                     actions.Enqueue(UpdateThreads);
                     actions.Enqueue(UpdateStackFrames);
+                    actions.Enqueue(UpdateCallStackWindow);
                     actions.Enqueue(UpdateCodePosition);
                     actions.Enqueue(UpdateVariables);
                     actions.Enqueue(UpdateHoverTooltip);
@@ -333,6 +335,7 @@ namespace SEE.UI.DebugAdapterProtocol
             threads.Clear();
             stackFrames.Clear();
             ClearLastCodePosition();
+            ClearCallStackWindow();
 
             ConsoleWindow.AddMessage("Debug session finished.\n");
             DebugBreakpointManager.OnBreakpointAdded -= OnBreakpointsChanged;
