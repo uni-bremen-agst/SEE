@@ -4,6 +4,7 @@ using SEE.Controls.ReversibleActions;
 using SEE.Controls.KeyActions;
 using SEE.Game;
 using SEE.UI.Menu;
+using SEE.UI.Notification;
 using SEE.UI.StateIndicator;
 using SEE.Utils;
 using SEE.Extensions;
@@ -184,12 +185,23 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// The menu can be enabled/disabled by pressing the space bar.
-        /// Additionally, the action state can be selected via number keys.
+        /// Handles keyboard selection, menu visibility, undo, redo, and
+        /// updates the currently executing action.
+        /// Synchronizes radial tool selections before processing history shortcuts.
+        /// Context-menu actions preserve the user's selected tool when
+        /// they are undone or redone.
         /// </summary>
         private void Update()
         {
-            // Select action state via numbers on the keyboard
+            if (RadialSelection.IndicatorChange)
+            {
+                ActionStateType currentAction = GlobalActionHistory.Current();
+                SetPlayerMenu(currentAction.Name);
+                indicator.ChangeActionState(currentAction);
+                RadialSelection.IndicatorChange = false;
+            }
+
+            // Select action state via numbers on the keyboard.
             for (int i = 0; i < modeMenu.Entries.Count; i++)
             {
                 if (SEEInput.DigitKeyPressed(i))
@@ -199,11 +211,10 @@ namespace SEE.UI
                 }
             }
 
-            // When the menu is shown, we still want the ToggleMenu key to work,
-            // except if the search field is focussed. Hence, we cannot rely on
-            // SEEInput here, but need to check the key directly.
+            // Allow toggling the menu unless its search field is focused.
             bool shouldReactToToggleMenu = (modeMenu.ShowMenu && !modeMenu.IsSearchFocused)
                 || (!modeMenu.ShowMenu && SEEInput.KeyboardShortcutsEnabled);
+
             if (shouldReactToToggleMenu && KeyBindings.IsDown(KeyAction.ToggleMenu))
             {
                 modeMenu.ToggleMenu();
@@ -211,39 +222,108 @@ namespace SEE.UI
 
             if (SEEInput.Undo())
             {
-                GlobalActionHistory.Undo();
+                ActionStateType selectedTool = GetSelectedTool();
+                IReversibleAction runningAction = GlobalActionHistory.CurrentAction();
 
-                if (GlobalActionHistory.IsEmpty())
+                IReversibleAction undoneAction = null;
+                try
                 {
-                    // The first/default action is assumed to be at top level of the
-                    // player menu hierarchy. If the last action is undone and we create
-                    // a new first action to be pushed onto the action history, it could
-                    // happen that we are currently in a submenu, in which case the
-                    // first/default would not exist in this submenu level; hence we
-                    // need to reset the menu to the top level.
+                    undoneAction = GlobalActionHistory.Undo();
+                }
+                catch (UndoImpossible e)
+                {
+                    // Continue so that the menu reflects the action resumed by the history.
+                    ShowNotification.Warn("Undo not possible", e.Message);
+                }
+
+                ActionStateType toolToRestore = null;
+
+                if (undoneAction is AbstractPlayerAction contextAction
+                    && contextAction.WasExecutedViaContextMenu)
+                {
+                    // Undoing a context-menu action must not replace the tool the user
+                    // had selected. While the context-menu action was still running,
+                    // the player menu showed that action, so restore the tool active before it.
+                    toolToRestore = ReferenceEquals(contextAction, runningAction)
+                        && contextAction.ActionStateBeforeContextMenu != null
+                            ? contextAction.ActionStateBeforeContextMenu
+                            : selectedTool;
+                }
+
+                if (toolToRestore != null)
+                {
+                    if (GlobalActionHistory.Current() != toolToRestore)
+                    {
+                        GlobalActionHistory.Execute(toolToRestore);
+                    }
+                }
+                else if (GlobalActionHistory.IsEmpty())
+                {
                     modeMenu.ResetToBase();
-                    // We always want to have an action running.
-                    // The default action will be the first action state type.
                     GlobalActionHistory.Execute(ActionStateTypes.FirstActionStateType());
                 }
+
                 ActionStateType currentAction = GlobalActionHistory.Current();
                 SetPlayerMenu(currentAction.Name);
                 indicator.ChangeActionState(currentAction);
             }
             else if (SEEInput.Redo())
             {
-                GlobalActionHistory.Redo();
+                ActionStateType selectedTool = GetSelectedTool();
+                IReversibleAction actionToRedo = GlobalActionHistory.NextRedoAction;
+
+                bool redone = false;
+                try
+                {
+                    GlobalActionHistory.Redo();
+                    redone = true;
+                }
+                catch (RedoImpossible e)
+                {
+                    // Continue so that the menu reflects the action resumed by the history.
+                    ShowNotification.Warn("Redo not possible", e.Message);
+                }
+
+                if (redone
+                    && actionToRedo is AbstractPlayerAction contextAction
+                    && contextAction.WasExecutedViaContextMenu
+                    && selectedTool != null
+                    && GlobalActionHistory.Current() != selectedTool)
+                {
+                    // Restore the selected tool after redoing the
+                    // context-menu action. The completed action remains
+                    // in the undo history.
+                    GlobalActionHistory.Execute(selectedTool);
+                }
+                else if (GlobalActionHistory.IsEmpty())
+                {
+                    // A failed Redo may leave no action to resume.
+                    modeMenu.ResetToBase();
+                    GlobalActionHistory.Execute(ActionStateTypes.FirstActionStateType());
+                }
+
                 ActionStateType currentAction = GlobalActionHistory.Current();
                 SetPlayerMenu(currentAction.Name);
                 indicator.ChangeActionState(currentAction);
             }
-            if (RadialSelection.IndicatorChange)
-            {
-                ActionStateType currentAction = GlobalActionHistory.Current();
-                indicator.ChangeActionState(currentAction);
-                RadialSelection.IndicatorChange = false;
-            }
+
             GlobalActionHistory.Update();
+        }
+
+        /// <summary>
+        /// Returns the action state associated with the tool currently
+        /// selected in the player menu. Falls back to the current history
+        /// action when no matching menu entry can be found.
+        /// </summary>
+        /// <returns>The selected tool's action state, or null if unavailable.</returns>
+        private ActionStateType GetSelectedTool()
+        {
+            string selectedName = modeMenu.ActiveEntry?.Title;
+
+            return ActionStateTypes.AllRootTypes.AllElements()
+                .OfType<ActionStateType>()
+                .FirstOrDefault(actionType => actionType.Name == selectedName)
+                ?? GlobalActionHistory.Current();
         }
 
         /// <summary>

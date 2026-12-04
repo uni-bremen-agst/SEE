@@ -51,6 +51,13 @@ namespace SEE.Game.Operator
         protected bool GlowEnabled;
 
         /// <summary>
+        /// Whether the glow effect is currently (supposed to be) enabled, i.e., whether
+        /// <see cref="GlowIn"/> was called last rather than <see cref="GlowOut"/>, even if the
+        /// animation has not finished yet.
+        /// </summary>
+        public bool IsGlowing => GlowEnabled;
+
+        /// <summary>
         /// Backing field for <see cref="City"/>.
         /// </summary>
         private AbstractSEECity city;
