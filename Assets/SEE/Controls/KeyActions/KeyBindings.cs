@@ -373,7 +373,7 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         /// <param name="keyCode">Legacy key code to convert.</param>
         /// <returns>Keyboard control path, or null for unsupported keys.</returns>
-        internal static string KeyboardPathFor(KeyCode keyCode)
+        private static string KeyboardPathFor(KeyCode keyCode)
         {
             if (keyCode == KeyCode.None || keyCode.ToString().StartsWith("Mouse", StringComparison.Ordinal))
             {
@@ -803,7 +803,7 @@ namespace SEE.Controls.KeyActions
                         throw new InvalidDataException("The saved input binding overrides have no payload.");
                     }
                     inputActionAsset.LoadBindingOverridesFromJson(overrideJson);
-                    CopyEffectivePathsToDescriptors(actionMap);
+                    RemoveConflictingOverrides(actionMap);
                     if (HasDuplicateRegisteredPaths())
                     {
                         throw new InvalidDataException("The saved input bindings contain duplicate control paths.");
@@ -838,6 +838,41 @@ namespace SEE.Controls.KeyActions
                 if (action != null && action.bindings.Count > 0)
                 {
                     binding.Value.BindingPath = action.bindings[0].effectivePath;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes only those loaded overrides whose path collides with the binding of another
+        /// registered action, e.g., with the default of a newly added action, and copies the
+        /// resulting effective paths into the descriptors. All other overrides are kept.
+        /// </summary>
+        /// <remarks>Restoring a default may cause a new collision; hence, we repeat until no
+        /// conflicting override is left. Each round removes at least one override, so this terminates.
+        /// Collisions among asset defaults themselves are left for the caller to detect.</remarks>
+        /// <param name="actionMap">Map containing the actions with their loaded overrides.</param>
+        private static void RemoveConflictingOverrides(InputActionMap actionMap)
+        {
+            while (true)
+            {
+                CopyEffectivePathsToDescriptors(actionMap);
+                List<InputAction> conflicting = keyBindings
+                    .GroupBy(binding => binding.Value.BindingPath?.ToLowerInvariant())
+                    .Where(group => group.Key != null && group.Count() > 1)
+                    .SelectMany(group => group)
+                    .Select(binding => actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false))
+                    .Where(action => action != null && action.bindings.Count > 0
+                                     && !string.IsNullOrEmpty(action.bindings[0].overridePath))
+                    .ToList();
+                if (conflicting.Count == 0)
+                {
+                    return;
+                }
+                foreach (InputAction action in conflicting)
+                {
+                    Debug.LogWarning($"Saved binding {action.bindings[0].overridePath} of {action.name} conflicts "
+                                     + $"with another action. {action.name} is reset to its default {action.bindings[0].path}.\n");
+                    action.RemoveBindingOverride(0);
                 }
             }
         }
