@@ -20,7 +20,7 @@ using SEE.Utils;
 namespace SEE.Tools.AI
 {
     /// <summary>
-    /// Visual effects an AI agent uses to point at buildings in a code city.
+    /// Visual effects an AI agent uses to point at game nodes in a code city.
     ///
     /// All methods called by <see cref="AgentCommandServer"/> (the SEE API that the MCP
     /// server talks to) take node IDs or source names.
@@ -32,9 +32,9 @@ namespace SEE.Tools.AI
     ///
     /// Debug keys (Editor and development builds only, Game view must have focus): the key of
     /// <see cref="KeyAction.AskSee"/> (default J, bound in <see cref="KeyBindings"/>) together with
-    ///   Ctrl   play a search trail over a few buildings, then focus the test building
+    ///   Ctrl   play a search trail over a few game nodes, then focus the test game node
     ///          (<see cref="TestTarget"/>)
-    ///   Alt    show a path that follows outgoing edges from the test building
+    ///   Alt    show a path that follows outgoing edges from the test game node
     ///   Shift  reset all effects
     /// Without Ctrl, Alt or Shift, the key opens the Ask SEE box (<see cref="AskSeeWindow"/>).
     /// </summary>
@@ -42,16 +42,16 @@ namespace SEE.Tools.AI
     {
         #region Tunable settings
 
-        /// <summary>Alpha of all non-focused buildings while an answer is shown.</summary>
-        [SerializeField, Tooltip("Alpha of all non-focused buildings while an answer is shown."), Range(0f, 1f)]
+        /// <summary>Alpha of all non-focused game nodes while an answer is shown.</summary>
+        [SerializeField, Tooltip("Alpha of all non-focused game nodes while an answer is shown."), Range(0f, 1f)]
         internal float DimAlpha = 0.2f;
 
-        /// <summary>Glow colour of the focused building. Contrasts with SEE's pink/red cities.</summary>
-        [SerializeField, Tooltip("Glow colour of the focused building. Contrasts with SEE's pink/red cities.")]
+        /// <summary>Glow color of the focused game node. Contrasts with SEE's pink/red cities.</summary>
+        [SerializeField, Tooltip("Glow color of the focused game node. Contrasts with SEE's pink/red cities.")]
         internal Color FocusGlowColor = Color.cyan;
 
-        /// <summary>Strength of the colour tint on highlighted buildings (0 = none, 1 = fully tinted).</summary>
-        [SerializeField, Tooltip("Strength of the colour tint on highlighted buildings (0 = none, 1 = fully tinted)."), Range(0f, 1f)]
+        /// <summary>Strength of the color tint on highlighted game nodes (0 = none, 1 = fully tinted).</summary>
+        [SerializeField, Tooltip("Strength of the color tint on highlighted game nodes (0 = none, 1 = fully tinted)."), Range(0f, 1f)]
         internal float OverlayIntensity = 0.9f;
 
         /// <summary>Speed of the pulsing tint; 0 makes it steady.</summary>
@@ -62,12 +62,12 @@ namespace SEE.Tools.AI
         [SerializeField, Tooltip("Weakest tint while pulsing, relative to OverlayIntensity."), Range(0f, 1f)]
         internal float PulseMinIntensity = 0.15f;
 
-        /// <summary>Width of the outline around highlighted buildings (SEE's default is 0.45).</summary>
-        [SerializeField, Tooltip("Width of the outline around highlighted buildings (SEE's default is 0.45).")]
+        /// <summary>Width of the outline around highlighted game nodes (SEE's default is 0.45).</summary>
+        [SerializeField, Tooltip("Width of the outline around highlighted game nodes (SEE's default is 0.45).")]
         internal float OutlineWidth = 1.5f;
 
-        /// <summary>Colour of the marker beam above the focused building.</summary>
-        [SerializeField, Tooltip("Colour of the marker beam above the focused building.")]
+        /// <summary>Color of the marker beam above the focused game node.</summary>
+        [SerializeField, Tooltip("Color of the marker beam above the focused game node.")]
         internal Color BeamColor = Color.cyan;
 
         /// <summary>Beam height in world units (SEE's own Show in City uses 1).</summary>
@@ -78,16 +78,16 @@ namespace SEE.Tools.AI
         [SerializeField, Tooltip("Beam width in world units (SEE's own Show in City uses 0.01, which is hard to see).")]
         internal float BeamWidth = 0.03f;
 
-        /// <summary>How far the building pops up, relative to its own height.</summary>
-        [SerializeField, Tooltip("How far the building pops up, relative to its own height.")]
+        /// <summary>How far the game node pops up, relative to its own height.</summary>
+        [SerializeField, Tooltip("How far the game node pops up, relative to its own height.")]
         internal float PopHeightFactor = 0.3f;
 
         /// <summary>Animation speed factor passed to the operators (1 = city's base duration).</summary>
         [SerializeField, Tooltip("Animation speed factor passed to the operators (1 = city's base duration).")]
         internal float AnimationFactor = 1f;
 
-        /// <summary>Whether <see cref="Focus"/> also flies the camera to the building.</summary>
-        [SerializeField, Tooltip("Whether Focus also flies the camera to the building.")]
+        /// <summary>Whether <see cref="Focus"/> also flies the camera to the game node.</summary>
+        [SerializeField, Tooltip("Whether Focus also flies the camera to the game node.")]
         internal bool MoveCameraOnFocus = true;
 
         /// <summary>Duration of the camera flight in seconds.</summary>
@@ -95,21 +95,21 @@ namespace SEE.Tools.AI
         internal float CameraFlightSeconds = 1.2f;
 
         /// <summary>
-        /// How much room is left around the building: 1 makes the building just fill the
+        /// How much room is left around the game node: 1 makes the game node just fill the
         /// camera's view, 2 makes it take up about half of it.
         /// </summary>
-        [SerializeField, Tooltip("How much room is left around the building: 1 makes the building just fill the camera's view, 2 makes it take up about half of it."), Range(1f, 6f)]
+        [SerializeField, Tooltip("How much room is left around the game node: 1 makes the game node just fill the camera's view, 2 makes it take up about half of it."), Range(1f, 6f)]
         internal float CameraFrameMargin = 3f;
 
         /// <summary>
         /// Smallest camera distance in world units, so the camera does not end up inside
-        /// the city and the neighbouring buildings stay in view.
+        /// the city and the neighboring game nodes stay in view.
         /// </summary>
-        [SerializeField, Tooltip("Smallest camera distance in world units, so the camera does not end up inside the city and the neighbouring buildings stay in view.")]
+        [SerializeField, Tooltip("Smallest camera distance in world units, so the camera does not end up inside the city and the neighboring game nodes stay in view.")]
         internal float MinCameraDistance = 0.8f;
 
-        /// <summary>Largest camera distance in world units, so huge buildings do not send the camera far away.</summary>
-        [SerializeField, Tooltip("Largest camera distance in world units, so huge buildings do not send the camera far away.")]
+        /// <summary>Largest camera distance in world units, so huge game nodes do not send the camera far away.</summary>
+        [SerializeField, Tooltip("Largest camera distance in world units, so huge game nodes do not send the camera far away.")]
         internal float MaxCameraDistance = 2.5f;
 
         /// <summary>
@@ -132,70 +132,83 @@ namespace SEE.Tools.AI
         internal int MaxPathSearchNodes = 5000;
 
         /// <summary>
-        /// Time the camera spends at each building of a tour (flight included), in seconds.
+        /// Time the camera spends at each game node of a tour (flight included), in seconds.
         /// Also the step time of <see cref="ShowPath"/> while the camera follows the path.
         /// </summary>
-        [SerializeField, Tooltip("Time the camera spends at each building of a tour (flight included), in seconds. Also the step time of ShowPath while the camera follows the path.")]
+        [SerializeField, Tooltip("Time the camera spends at each game node of a tour (flight included), in seconds. Also the step time of ShowPath while the camera follows the path.")]
         internal float TourStopSeconds = 2.2f;
 
         /// <summary>With more results than this, the camera shows them together instead of visiting each.</summary>
         [SerializeField, Tooltip("With more results than this, the camera shows them together instead of visiting each.")]
         internal int MaxTourStops = 6;
 
-        /// <summary>Downward viewing angle of the overview of several buildings, in degrees.</summary>
-        [SerializeField, Tooltip("Downward viewing angle of the overview of several buildings, in degrees."), Range(0f, 90f)]
+        /// <summary>Downward viewing angle of the overview of several game nodes, in degrees.</summary>
+        [SerializeField, Tooltip("Downward viewing angle of the overview of several game nodes, in degrees."), Range(0f, 90f)]
         internal float OverviewPitch = 50f;
 
-        /// <summary>Room left around the buildings in the overview (1 = just fits).</summary>
-        [SerializeField, Tooltip("Room left around the buildings in the overview (1 = just fits)."), Range(1f, 4f)]
+        /// <summary>Room left around the game nodes in the overview (1 = just fits).</summary>
+        [SerializeField, Tooltip("Room left around the game nodes in the overview (1 = just fits)."), Range(1f, 4f)]
         internal float OverviewFrameMargin = 1.4f;
 
         /// <summary>Largest camera distance of the overview, in world units.</summary>
         [SerializeField, Tooltip("Largest camera distance of the overview, in world units.")]
         internal float MaxOverviewDistance = 4f;
 
-        /// <summary>Glow colour of nodes that depend on the shown node (incoming edges) in <see cref="ShowNeighbors"/>.</summary>
-        [SerializeField, Tooltip("Glow colour of nodes that depend on the shown node (incoming edges) in ShowNeighbors.")]
+        /// <summary>Glow color of nodes that depend on the shown node (incoming edges) in <see cref="ShowNeighbors"/>.</summary>
+        [SerializeField, Tooltip("Glow color of nodes that depend on the shown node (incoming edges) in ShowNeighbors.")]
         internal Color IncomingColor = new(1f, 0.55f, 0f);
 
-        /// <summary>Glow colour of nodes the shown node depends on (outgoing edges) in <see cref="ShowNeighbors"/>.</summary>
-        [SerializeField, Tooltip("Glow colour of nodes the shown node depends on (outgoing edges) in ShowNeighbors.")]
+        /// <summary>Glow color of nodes the shown node depends on (outgoing edges) in <see cref="ShowNeighbors"/>.</summary>
+        [SerializeField, Tooltip("Glow color of nodes the shown node depends on (outgoing edges) in ShowNeighbors.")]
         internal Color OutgoingColor = Color.green;
 
-        /// <summary>At most this many incoming and this many outgoing neighbours are shown.</summary>
-        [SerializeField, Tooltip("At most this many incoming and this many outgoing neighbours are shown.")]
+        /// <summary>
+        /// At most this many incoming and this many outgoing neighbors are shown by
+        /// <see cref="ShowNeighbors"/>. A central node (e.g. a widely used utility class) can have
+        /// hundreds of neighbors; showing all of them would cover the city with glowing nodes and
+        /// edges, which hides the answer, and animating hundreds of edges at once makes the frame
+        /// rate drop. The result message states how many neighbors were left out.
+        /// </summary>
+        [SerializeField, Tooltip("At most this many incoming and this many outgoing neighbors are shown. "
+                                 + "More would hide the answer and slow down the animation; the result "
+                                 + "says how many were left out.")]
         internal int MaxNeighborsPerSide = 25;
 
-        /// <summary>Delay between buildings in the search trail, in seconds.</summary>
-        [SerializeField, Tooltip("Delay between buildings in the search trail, in seconds.")]
+        /// <summary>Delay between game nodes in the search trail, in seconds.</summary>
+        [SerializeField, Tooltip("Delay between game nodes in the search trail, in seconds.")]
         internal float SearchTrailStepSeconds = 0.15f;
 
-        /// <summary>Source name (or node ID) used by the debug key.</summary>
-        [SerializeField, Tooltip("Source name (or node ID) used by the debug key.")]
-        internal string TestTarget = "RuntimeTabMenu";
+        /// <summary>
+        /// Source name (or node ID) of the game node the debug keys (see the class summary) use as
+        /// the end of the search trail and as the start of the test path. The default is the class
+        /// <see cref="SEE.UI.RuntimeConfigMenu.RuntimeTabMenu"/>, one of the largest classes of SEE,
+        /// so it is easy to find in a code city of SEE itself.
+        /// </summary>
+        [SerializeField, Tooltip("Source name (or node ID) of the game node the debug keys use for testing.")]
+        internal string TestTarget = nameof(SEE.UI.RuntimeConfigMenu.RuntimeTabMenu);
 
         #endregion
 
         /// <summary>The single instance, created automatically when the game starts.</summary>
         internal static AgentCityEffects Instance { get; private set; }
 
-        /// <summary>The building currently in focus, or null.</summary>
+        /// <summary>The game node currently in focus, or null.</summary>
         private GameObject focused;
 
-        /// <summary>All buildings dimmed by the last <see cref="Focus"/>.</summary>
+        /// <summary>All game nodes dimmed by the last <see cref="Focus"/>.</summary>
         private readonly List<GameObject> dimmed = new();
 
-        /// <summary>All buildings glowing because of <see cref="Highlight"/>.</summary>
+        /// <summary>All game nodes glowing because of <see cref="Highlight"/>.</summary>
         private readonly List<GameObject> highlighted = new();
 
         /// <summary>
-        /// Local Y position each building had before <see cref="Pop"/> lifted it for the first time.
-        /// Used to put the building back exactly, even if a pop was interrupted or
-        /// <see cref="Focus"/> was called again while the building was still in the air.
+        /// Local Y position each game node had before <see cref="Pop"/> lifted it for the first time.
+        /// Used to put the game node back exactly, even if a pop was interrupted or
+        /// <see cref="Focus"/> was called again while the game node was still in the air.
         /// Local (not world) coordinates are stored so the value stays valid if the city
         /// is moved or scaled (SEE zooms by scaling the city) in between.
         /// Entries are kept for the whole session (see <see cref="LandAt"/>). Known limitation:
-        /// if a building's height is changed by something else (e.g. a re-layout), a later
+        /// if a game node's height is changed by something else (e.g. a re-layout), a later
         /// reset puts it back to the old height.
         /// </summary>
         private readonly Dictionary<GameObject, float> restingLocalY = new();
@@ -206,13 +219,13 @@ namespace SEE.Tools.AI
         /// </summary>
         private readonly List<(EdgeOperator edge, bool wasVisible)> revealedEdges = new();
 
-        /// <summary>SEE's highlight settings of each pulsing building or edge, restored on reset.</summary>
+        /// <summary>SEE's highlight settings of each pulsing game node or edge, restored on reset.</summary>
         private readonly Dictionary<GameObject, SavedHighlight> savedHighlights = new();
 
-        /// <summary>Factory holding the beam above the focused building.</summary>
+        /// <summary>Factory holding the beam above the focused game node.</summary>
         private MarkerFactory markerFactory;
 
-        /// <summary>Glow colour SEE uses by default (see <c>Highlighter.GetHighlightEffect</c>).</summary>
+        /// <summary>Glow color SEE uses by default (see <c>Highlighter.GetHighlightEffect</c>).</summary>
         private static readonly Color defaultGlowColor = Color.yellow;
 
         #region Result type (shape of a tool response)
@@ -298,8 +311,8 @@ namespace SEE.Tools.AI
         #region API (called by AgentCommandServer)
 
         /// <summary>
-        /// Points at one building: dims the rest of the city, makes the building glow
-        /// in a contrasting colour, puts a beam above it and lets it pop up once.
+        /// Points at one game node: dims the rest of the city, makes the game node glow
+        /// in a contrasting color, puts a beam above it and lets it pop up once.
         /// Any previous focus is reset first.
         /// </summary>
         /// <param name="idOrName">Node ID or source name (e.g. "ContextMenu").</param>
@@ -331,8 +344,8 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Flies the camera to one building without changing any other effect
-        /// (the <c>focus_camera</c> tool of the plan).
+        /// Flies the camera to one game node without changing any other effect
+        /// (the <c>focus_camera</c> tool of the Ask SEE API).
         /// </summary>
         /// <param name="idOrName">Node ID or source name.</param>
         /// <returns>The result, with the node ID on success.</returns>
@@ -350,10 +363,10 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Highlights several buildings at once (e.g. all callers of a method): dims the rest
+        /// Highlights several game nodes at once (e.g. all callers of a method): dims the rest
         /// of the city, makes them pulse in <see cref="FocusGlowColor"/>, and flies the camera
         /// over them one by one (<see cref="CameraTour"/>) before showing all of them together.
-        /// Any previous effect is reset first. Buildings that are not found are skipped.
+        /// Any previous effect is reset first. Game nodes that are not found are skipped.
         /// </summary>
         /// <param name="idsOrNames">Node IDs or source names.</param>
         /// <returns>Success if all were found, otherwise a failure listing the missing ones
@@ -392,16 +405,16 @@ namespace SEE.Tools.AI
 
             string[] found = gameNodes.Select(b => b.name).ToArray();
             return missing.Count == 0
-                ? EffectResult.Success($"Highlighted {found.Length} building(s).{cameraNote}", found)
+                ? EffectResult.Success($"Highlighted {found.Length} game node(s).{cameraNote}", found)
                 : EffectResult.Failure($"Highlighted {found.Length}; not found: {string.Join(", ", missing)}.{cameraNote}", found);
         }
 
         /// <summary>
-        /// Briefly flashes each building Claude looked at, one after the other,
+        /// Briefly flashes each game node Claude looked at, one after the other,
         /// then focuses <paramref name="finalIdOrName"/> if given.
         /// </summary>
         /// <param name="visitedIdsOrNames">Node IDs or source names, in the order they were visited.</param>
-        /// <param name="finalIdOrName">Building to focus at the end, or null.</param>
+        /// <param name="finalIdOrName">Game node to focus at the end, or null.</param>
         /// <returns>The result, with the node IDs that will be flashed.</returns>
         internal EffectResult ShowSearchTrail(IEnumerable<string> visitedIdsOrNames, string finalIdOrName = null)
         {
@@ -409,12 +422,12 @@ namespace SEE.Tools.AI
                                                           .Where(gameNode => gameNode != null)
                                                           .ToList();
             StartCoroutine(SearchTrail(gameNodes, finalIdOrName));
-            return EffectResult.Success($"Search trail over {gameNodes.Count} building(s).",
+            return EffectResult.Success($"Search trail over {gameNodes.Count} game node(s).",
                                         gameNodes.Select(b => b.name).ToArray());
         }
 
         /// <summary>
-        /// Shows a path through the city (the <c>show_path</c> tool of the plan), e.g. a call
+        /// Shows a path through the city (the <c>show_path</c> tool of the Ask SEE API), e.g. a call
         /// chain: dims the rest of the city, then step by step makes each node glow and draws
         /// the edge from it to the next node, while the camera follows.
         /// Any previous effect is reset first.
@@ -519,8 +532,8 @@ namespace SEE.Tools.AI
         /// At most <see cref="MaxPathSteps"/> steps and <see cref="MaxPathSearchNodes"/>
         /// visited nodes, so a huge graph cannot stall the frame.
         /// </summary>
-        /// <param name="from">Start building.</param>
-        /// <param name="to">End building.</param>
+        /// <param name="from">Start game node.</param>
+        /// <param name="to">End game node.</param>
         /// <param name="reversed">Whether the route uses edges against their direction.</param>
         /// <returns>The steps after <paramref name="from"/>, each with the edge leading to it,
         /// ending with <paramref name="to"/>; or null if there is no connection.</returns>
@@ -585,11 +598,11 @@ namespace SEE.Tools.AI
         /// nodes with an edge to it (e.g. callers) in <see cref="IncomingColor"/> and nodes it
         /// has an edge to (e.g. callees) in <see cref="OutgoingColor"/>, draws those edges
         /// and flies the camera to the node. Any previous effect is reset first.
-        /// Only neighbours that are drawn in the city count; at most
-        /// <see cref="MaxNeighborsPerSide"/> per direction.
+        /// Only neighbors that are drawn in the city count; at most
+        /// <see cref="MaxNeighborsPerSide"/> per direction (the message tells how many were left out).
         /// </summary>
         /// <param name="idOrName">Node ID or source name.</param>
-        /// <returns>The result, with the node ID first and then the neighbours' IDs.</returns>
+        /// <returns>The result, with the node ID first and then the neighbors' IDs.</returns>
         internal EffectResult ShowNeighbors(string idOrName)
         {
             EffectResult resolved = Resolve(idOrName, out GameObject gameNode);
@@ -602,72 +615,90 @@ namespace SEE.Tools.AI
                 return EffectResult.Failure($"'{gameNode.name}' is not a graph node.");
             }
 
-            List<(GameObject other, EdgeOperator edge)> incoming = DrawnNeighbors(node.Incomings, e => e.Source);
-            List<(GameObject other, EdgeOperator edge)> outgoing = DrawnNeighbors(node.Outgoings, e => e.Target);
+            (List<(GameObject other, EdgeOperator edge)> incoming, int incomingTotal)
+                = DrawnNeighbors(node.Incomings, edge => edge.Source);
+            (List<(GameObject other, EdgeOperator edge)> outgoing, int outgoingTotal)
+                = DrawnNeighbors(node.Outgoings, edge => edge.Target);
 
             ResetEffects();
             List<GameObject> keep = new() { gameNode };
-            keep.AddRange(incoming.Select(n => n.other));
-            keep.AddRange(outgoing.Select(n => n.other));
+            keep.AddRange(incoming.Select(neighbor => neighbor.other));
+            keep.AddRange(outgoing.Select(neighbor => neighbor.other));
             DimCityExcept(keep);
 
             GlowStrong(gameNode);
             highlighted.Add(gameNode);
             gameNode.NodeOperator().HitEffect();
-            foreach ((GameObject other, EdgeOperator edge) in incoming)
-            {
-                GlowStrong(other, IncomingColor);
-                highlighted.Add(other);
-                RevealEdge(edge, IncomingColor);
-            }
-            foreach ((GameObject other, EdgeOperator edge) in outgoing)
-            {
-                // A node that is both caller and callee keeps the outgoing colour.
-                GlowStrong(other, OutgoingColor);
-                highlighted.Add(other);
-                RevealEdge(edge, OutgoingColor);
-            }
+            ShowNeighborsOneSide(incoming, IncomingColor);
+            // Shown after the incoming ones, so a node that is both caller and callee keeps the outgoing color.
+            ShowNeighborsOneSide(outgoing, OutgoingColor);
 
-            // Visit the node itself, then pull back to show it with all its neighbours.
+            // Visit the node itself, then pull back to show it with all its neighbors.
             string cameraNote = StartCameraTour(new() { gameNode }, keep);
 
             List<string> ids = new() { gameNode.name };
-            ids.AddRange(incoming.Select(n => n.other.name));
-            ids.AddRange(outgoing.Select(n => n.other.name));
-            return EffectResult.Success($"'{Describe(gameNode)}': {incoming.Count} incoming (orange), "
-                                        + $"{outgoing.Count} outgoing (green).{cameraNote}",
+            ids.AddRange(incoming.Select(neighbor => neighbor.other.name));
+            ids.AddRange(outgoing.Select(neighbor => neighbor.other.name));
+            return EffectResult.Success($"'{Describe(gameNode)}': "
+                                        + $"{NeighborCount(incoming.Count, incomingTotal)} incoming (orange), "
+                                        + $"{NeighborCount(outgoing.Count, outgoingTotal)} outgoing (green).{cameraNote}",
                                         ids.Distinct().ToArray());
 
             /// <summary>
-            /// The neighbours of <c>node</c> over <paramref name="edges"/> that have a game edge
-            /// and a drawn building; at most <see cref="MaxNeighborsPerSide"/>.
+            /// Makes each of <paramref name="neighbors"/> glow in <paramref name="color"/> and draws
+            /// the edge leading to it in the same color.
+            /// </summary>
+            /// <param name="neighbors">The neighbors to show, each with its game edge.</param>
+            /// <param name="color">The glow color of the neighbors and their edges.</param>
+            void ShowNeighborsOneSide(IEnumerable<(GameObject other, EdgeOperator edge)> neighbors, Color color)
+            {
+                foreach ((GameObject other, EdgeOperator edge) in neighbors)
+                {
+                    GlowStrong(other, color);
+                    highlighted.Add(other);
+                    RevealEdge(edge, color);
+                }
+            }
+
+            /// <summary>
+            /// The number of shown neighbors for the result message, e.g. "12" or, if some were
+            /// left out because of <see cref="MaxNeighborsPerSide"/>, "25 of 140 (raise MaxNeighborsPerSide to see more)".
+            /// </summary>
+            /// <param name="shown">How many neighbors are shown.</param>
+            /// <param name="total">How many drawn neighbors there are.</param>
+            /// <returns>The text for the message.</returns>
+            string NeighborCount(int shown, int total) =>
+                shown < total ? $"{shown} of {total} (raise {nameof(MaxNeighborsPerSide)} to see more)" : $"{shown}";
+
+            /// <summary>
+            /// The neighbors of <c>node</c> over <paramref name="edges"/> that have a game edge
+            /// and a drawn game node: the first <see cref="MaxNeighborsPerSide"/> of them, and
+            /// how many there are in total.
             /// </summary>
             /// <param name="edges">The incoming or outgoing edges of <c>node</c>.</param>
             /// <param name="otherEnd">Yields the node at the other end of an edge.</param>
-            /// <returns>The drawn neighbours, each with the game edge leading to it.</returns>
-            List<(GameObject, EdgeOperator)> DrawnNeighbors(IEnumerable<Edge> edges, System.Func<Edge, Node> otherEnd)
+            /// <returns>The shown neighbors, each with the game edge leading to it, and the
+            /// total number of drawn neighbors.</returns>
+            (List<(GameObject, EdgeOperator)> shown, int total) DrawnNeighbors(IEnumerable<Edge> edges,
+                                                                             System.Func<Edge, Node> otherEnd)
             {
-                List<(GameObject, EdgeOperator)> result = new();
+                List<(GameObject, EdgeOperator)> drawn = new();
                 foreach (Edge edge in edges)
                 {
-                    if (result.Count >= MaxNeighborsPerSide)
-                    {
-                        break;
-                    }
                     Node other = otherEnd(edge);
                     GameObject otherObject = other?.GameObject(false);
                     EdgeOperator edgeOperator = edge.Operator(mustFind: false);
                     if (other != node && otherObject != null && otherObject.activeInHierarchy && edgeOperator != null)
                     {
-                        result.Add((otherObject, edgeOperator));
+                        drawn.Add((otherObject, edgeOperator));
                     }
                 }
-                return result;
+                return (drawn.Take(MaxNeighborsPerSide).ToList(), drawn.Count);
             }
         }
 
         /// <summary>
-        /// Opens SEE's code window for a node (the <c>open_code</c> tool of the plan), scrolled
+        /// Opens SEE's code window for a node (the <c>open_code</c> tool of the Ask SEE API), scrolled
         /// to <paramref name="line"/> or, if none is given, to the node's own source line.
         /// Does not change any other effect.
         /// </summary>
@@ -761,8 +792,8 @@ namespace SEE.Tools.AI
             markerFactory?.Clear();
             markerFactory = null;
 
-            // Put popped buildings back where they were, even if a pop was interrupted.
-            // The remembered heights are kept (see LandAt); only destroyed buildings are dropped.
+            // Put popped game nodes back where they were, even if a pop was interrupted.
+            // The remembered heights are kept (see LandAt); only destroyed game nodes are dropped.
             foreach (GameObject gameNode in restingLocalY.Keys.ToList())
             {
                 if (gameNode == null)
@@ -782,15 +813,15 @@ namespace SEE.Tools.AI
 
         #region Effects
 
-        /// <summary>Fades all other buildings of the same city to <see cref="DimAlpha"/>.</summary>
-        /// <param name="gameNode">The building that stays fully visible.</param>
+        /// <summary>Fades all other game nodes of the same city to <see cref="DimAlpha"/>.</summary>
+        /// <param name="gameNode">The game node that stays fully visible.</param>
         private void DimCityExcept(GameObject gameNode) => DimCityExcept(new List<GameObject> { gameNode });
 
         /// <summary>
-        /// Fades all buildings of the cities containing <paramref name="keep"/> to
-        /// <see cref="DimAlpha"/>, except the buildings in <paramref name="keep"/>.
+        /// Fades all game nodes of the cities containing <paramref name="keep"/> to
+        /// <see cref="DimAlpha"/>, except the game nodes in <paramref name="keep"/>.
         /// </summary>
-        /// <param name="keep">The buildings that stay fully visible.</param>
+        /// <param name="keep">The game nodes that stay fully visible.</param>
         private void DimCityExcept(ICollection<GameObject> keep)
         {
             HashSet<GameObject> kept = new(keep);
@@ -810,8 +841,8 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>Glow in <see cref="FocusGlowColor"/> (or <paramref name="color"/>) instead of SEE's default yellow.</summary>
-        /// <param name="gameNode">The building to make glow.</param>
-        /// <param name="color">Glow colour; null means <see cref="FocusGlowColor"/>.</param>
+        /// <param name="gameNode">The game node to make glow.</param>
+        /// <param name="color">Glow color; null means <see cref="FocusGlowColor"/>.</param>
         private void GlowStrong(GameObject gameNode, Color? color = null)
         {
             // NodeOperator, not Operator(): FadeTo and HitEffect only exist on the generic
@@ -830,7 +861,7 @@ namespace SEE.Tools.AI
 
         /// <summary>Glow in <see cref="FocusGlowColor"/> (or <paramref name="color"/>) on an edge.</summary>
         /// <param name="edge">The edge to make glow.</param>
-        /// <param name="color">Glow colour; null means <see cref="FocusGlowColor"/>.</param>
+        /// <param name="color">Glow color; null means <see cref="FocusGlowColor"/>.</param>
         private void GlowStrong(EdgeOperator edge, Color? color = null)
         {
             edge.GlowIn(AnimationFactor);
@@ -848,7 +879,7 @@ namespace SEE.Tools.AI
         /// before, for <see cref="ResetEffects"/>. SEE builds edges from source to target.
         /// </summary>
         /// <param name="edge">The edge to reveal.</param>
-        /// <param name="color">Glow colour; null means <see cref="FocusGlowColor"/>.</param>
+        /// <param name="color">Glow color; null means <see cref="FocusGlowColor"/>.</param>
         private void RevealEdge(EdgeOperator edge, Color? color = null)
         {
             revealedEdges.Add((edge, IsVisible(edge)));
@@ -898,7 +929,7 @@ namespace SEE.Tools.AI
         /// path node by node and ends with an overview of the whole path; if the user moves
         /// the camera meanwhile, it stops following.
         /// </summary>
-        /// <param name="nodes">Buildings of the path, in order.</param>
+        /// <param name="nodes">Game nodes of the path, in order.</param>
         /// <param name="edges">Edge between nodes[i] and nodes[i + 1], or null for a gap.</param>
         /// <returns>Coroutine enumerator.</returns>
         private IEnumerator PathAnimation(List<GameObject> nodes, List<EdgeOperator> edges)
@@ -942,8 +973,8 @@ namespace SEE.Tools.AI
         /// pulls back to show all of <paramref name="overview"/> together. Stops as soon as the
         /// user moves or turns the camera.
         /// </summary>
-        /// <param name="stops">Buildings to visit, in order.</param>
-        /// <param name="overview">Buildings to show together at the end.</param>
+        /// <param name="stops">Game nodes to visit, in order.</param>
+        /// <param name="overview">Game nodes to show together at the end.</param>
         /// <returns>Coroutine enumerator.</returns>
         private IEnumerator CameraTour(List<GameObject> stops, List<GameObject> overview)
         {
@@ -967,7 +998,7 @@ namespace SEE.Tools.AI
                 }
             }
             List<GameObject> all = overview.Where(o => o != null).ToList();
-            // A single building was just visited; there is nothing more to show.
+            // A single game node was just visited; there is nothing more to show.
             if (all.Count > 1 && !UserMovedCameraSince(startedAt))
             {
                 FlyCameraOver(all);
@@ -977,8 +1008,8 @@ namespace SEE.Tools.AI
         /// <summary>
         /// Starts <see cref="CameraTour"/> if camera flights are possible and wanted.
         /// </summary>
-        /// <param name="stops">Buildings to visit, in order.</param>
-        /// <param name="overview">Buildings to show together at the end.</param>
+        /// <param name="stops">Game nodes to visit, in order.</param>
+        /// <param name="overview">Game nodes to show together at the end.</param>
         /// <returns>Text to append to a result message: empty, or why the camera did not move.</returns>
         private string StartCameraTour(List<GameObject> stops, List<GameObject> overview)
         {
@@ -1005,12 +1036,12 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Gives <paramref name="target"/> a strong, pulsing highlight in <paramref name="color"/>:
-        /// a colour tint over the whole object that pulses (<see cref="PulseSpeed"/>) and a thick
+        /// a color tint over the whole object that pulses (<see cref="PulseSpeed"/>) and a thick
         /// outline. The previous settings are saved once, for <see cref="RemoveStrongGlow"/>.
         /// </summary>
-        /// <param name="target">Building or edge.</param>
+        /// <param name="target">Game node or edge.</param>
         /// <param name="effect">Its highlight effect.</param>
-        /// <param name="color">Highlight colour.</param>
+        /// <param name="color">Highlight color.</param>
         private void ApplyPulse(GameObject target, HighlightEffect effect, Color color)
         {
             if (!savedHighlights.ContainsKey(target))
@@ -1029,7 +1060,7 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>Turns glow and pulse off and restores SEE's highlight settings.</summary>
-        /// <param name="gameNode">The building or edge whose highlight is removed.</param>
+        /// <param name="gameNode">The game node or edge whose highlight is removed.</param>
         private void RemoveStrongGlow(GameObject gameNode)
         {
             gameNode.Operator().GlowOut(AnimationFactor);
@@ -1102,7 +1133,7 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>A thicker, contrasting version of the beam SEE's Show in City uses.</summary>
-        /// <param name="gameNode">The building to put the beam on.</param>
+        /// <param name="gameNode">The game node to put the beam on.</param>
         private void PutBeamAbove(GameObject gameNode)
         {
             markerFactory = new(new MarkerAttributes(BeamHeight, BeamWidth, BeamColor, BeamColor, BeamColor));
@@ -1110,11 +1141,11 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Flies the local desktop player's camera so it looks down at the centre of
-        /// <paramref name="gameNode"/>, from just far enough away that the whole building
+        /// Flies the local desktop player's camera so it looks down at the center of
+        /// <paramref name="gameNode"/>, from just far enough away that the whole game node
         /// fits into the camera's view (plus <see cref="CameraFrameMargin"/>).
         /// </summary>
-        /// <param name="gameNode">The building to look at.</param>
+        /// <param name="gameNode">The game node to look at.</param>
         /// <returns>Success, or a failure if there is no desktop player (e.g. in VR).</returns>
         private EffectResult FlyCameraTo(GameObject gameNode)
         {
@@ -1133,9 +1164,9 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Flies the camera up and back so that all <paramref name="gameNodes"/> are in view at once,
-        /// looking down more steeply (<see cref="OverviewPitch"/>) than for a single building.
+        /// looking down more steeply (<see cref="OverviewPitch"/>) than for a single game node.
         /// </summary>
-        /// <param name="gameNodes">The buildings to show; must not be empty.</param>
+        /// <param name="gameNodes">The game nodes to show; must not be empty.</param>
         private void FlyCameraOver(List<GameObject> gameNodes)
         {
             DesktopPlayerMovement player = DesktopPlayerMovement.Local;
@@ -1153,8 +1184,8 @@ namespace SEE.Tools.AI
             player.FlyToLookAt(all.center, distance, OverviewPitch, CameraFlightSeconds);
         }
 
-        /// <summary>World-space bounds of a building (its collider, or its transform as a fallback).</summary>
-        /// <param name="gameNode">The building.</param>
+        /// <summary>World-space bounds of a game node (its collider, or its transform as a fallback).</summary>
+        /// <param name="gameNode">The game node.</param>
         /// <returns>Its bounds.</returns>
         private static Bounds BoundsOf(GameObject gameNode) =>
             gameNode.TryGetComponent(out Collider collider)
@@ -1163,7 +1194,7 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Distance at which a sphere around <paramref name="bounds"/> just fits into the narrower
-        /// of the camera's two fields of view. A tall building does not push the camera up by its
+        /// of the camera's two fields of view. A tall game node does not push the camera up by its
         /// height times a factor; it only needs enough distance to be seen whole.
         /// </summary>
         /// <param name="bounds">What has to be in view.</param>
@@ -1178,11 +1209,11 @@ namespace SEE.Tools.AI
             return bounds.extents.magnitude / Mathf.Sin(halfFov);
         }
 
-        /// <summary>Lifts the building a little and drops it back, so the eye catches the moment.</summary>
-        /// <param name="gameNode">The building to pop.</param>
+        /// <summary>Lifts the game node a little and drops it back, so the eye catches the moment.</summary>
+        /// <param name="gameNode">The game node to pop.</param>
         private void Pop(GameObject gameNode)
         {
-            // Remember the resting height only the first time. If the building is still in the
+            // Remember the resting height only the first time. If the game node is still in the
             // air from an earlier pop, its current position is NOT its resting position.
             if (!restingLocalY.ContainsKey(gameNode))
             {
@@ -1191,7 +1222,7 @@ namespace SEE.Tools.AI
 
             float restingY = RestingWorldY(gameNode);
             float lift = Mathf.Max(0.01f, gameNode.transform.lossyScale.y * PopHeightFactor);
-            // If ResetEffects or another Focus moves the building before the lift ends,
+            // If ResetEffects or another Focus moves the game node before the lift ends,
             // this tween is killed and OnComplete does not run; whoever moved it lands it.
             gameNode.NodeOperator().MoveYTo(restingY + lift, AnimationFactor * 0.5f)
                     .OnComplete(() => LandAt(gameNode));
@@ -1199,12 +1230,12 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Moves <paramref name="gameNode"/> back to its remembered resting height.
-        /// The height is deliberately never forgotten while the building exists: SEE's operator
+        /// The height is deliberately never forgotten while the game node exists: SEE's operator
         /// reports "done" immediately when asked to move to a target it is already heading for,
         /// so "forget once landed" cannot be detected reliably, and forgetting too early makes
         /// the next <see cref="Pop"/> record a mid-air height as the resting height.
         /// </summary>
-        /// <param name="gameNode">A building that may be in <see cref="restingLocalY"/>.</param>
+        /// <param name="gameNode">A game node that may be in <see cref="restingLocalY"/>.</param>
         private void LandAt(GameObject gameNode)
         {
             if (gameNode != null && restingLocalY.ContainsKey(gameNode))
@@ -1217,7 +1248,7 @@ namespace SEE.Tools.AI
         /// The world Y coordinate of <paramref name="gameNode"/> at its remembered resting height
         /// (<see cref="NodeOperator.MoveYTo"/> expects world coordinates).
         /// </summary>
-        /// <param name="gameNode">A building that is in <see cref="restingLocalY"/>.</param>
+        /// <param name="gameNode">A game node that is in <see cref="restingLocalY"/>.</param>
         /// <returns>World Y coordinate of the resting position.</returns>
         private float RestingWorldY(GameObject gameNode)
         {
@@ -1228,10 +1259,10 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Flashes each building in turn, then focuses <paramref name="finalIdOrName"/>.
+        /// Flashes each game node in turn, then focuses <paramref name="finalIdOrName"/>.
         /// </summary>
-        /// <param name="gameNodes">Buildings to flash, in order.</param>
-        /// <param name="finalIdOrName">Building to focus at the end, or null.</param>
+        /// <param name="gameNodes">Game nodes to flash, in order.</param>
+        /// <param name="finalIdOrName">Game node to focus at the end, or null.</param>
         /// <returns>Coroutine enumerator.</returns>
         private IEnumerator SearchTrail(List<GameObject> gameNodes, string finalIdOrName)
         {
@@ -1254,13 +1285,13 @@ namespace SEE.Tools.AI
         #region Resolving node IDs and names
 
         /// <summary>
-        /// Finds the building for <paramref name="idOrName"/>: first as exact node ID,
-        /// then as source name (e.g. a class name) among all drawn buildings.
-        /// If several buildings share the name, the first one is used and the others
+        /// Finds the game node for <paramref name="idOrName"/>: first as exact node ID,
+        /// then as source name (e.g. a class name) among all drawn game nodes.
+        /// If several game nodes share the name, the first one is used and the others
         /// are reported in the message (a later tool can ask Claude to choose).
         /// </summary>
         /// <param name="idOrName">Node ID or source name.</param>
-        /// <param name="gameNode">The building found, or null.</param>
+        /// <param name="gameNode">The game node found, or null.</param>
         /// <returns>Success with the matching node ID(s), or a failure.</returns>
         internal EffectResult Resolve(string idOrName, out GameObject gameNode)
         {
@@ -1289,13 +1320,13 @@ namespace SEE.Tools.AI
 
             if (matches.Count == 0)
             {
-                return EffectResult.Failure($"No building named or with ID '{idOrName}' in the drawn cities.");
+                return EffectResult.Failure($"No game node named or with ID '{idOrName}' in the drawn cities.");
             }
 
             gameNode = matches[0];
             return matches.Count == 1
                 ? EffectResult.Success("Found by name.", gameNode.name)
-                : EffectResult.Success($"{matches.Count} buildings named '{idOrName}', using the first.",
+                : EffectResult.Success($"{matches.Count} game nodes named '{idOrName}', using the first.",
                                        matches.Select(m => m.name).ToArray());
         }
 
@@ -1310,10 +1341,10 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Readable name for messages: the source name (e.g. "Graph"), or the node ID if there
-        /// is none. Node IDs can be very long (e.g. with the path of the analysed assembly);
+        /// is none. Node IDs can be very long (e.g. with the path of the analyzed assembly);
         /// they are returned separately in <see cref="EffectResult.NodeIds"/>.
         /// </summary>
-        /// <param name="gameNode">The building to describe.</param>
+        /// <param name="gameNode">The game node to describe.</param>
         /// <returns>Source name, or the node ID.</returns>
         private static string Describe(GameObject gameNode) =>
             gameNode.TryGetNode(out Node node) && !string.IsNullOrEmpty(node.SourceName) ? node.SourceName : gameNode.name;
@@ -1349,7 +1380,7 @@ namespace SEE.Tools.AI
             }
             else if (ctrl)
             {
-                // Pick a few random buildings of the city as "files Claude looked at".
+                // Pick a few random game nodes of the city as "files Claude looked at".
                 IEnumerable<string> visited = GameObject.FindGameObjectsWithTag(Tags.Node)
                                                         .OrderBy(_ => Random.value)
                                                         .Take(8)

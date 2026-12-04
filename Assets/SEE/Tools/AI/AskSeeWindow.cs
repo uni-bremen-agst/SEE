@@ -16,11 +16,11 @@ namespace SEE.Tools.AI
 {
     /// <summary>
     /// The "Ask SEE" box: press the key of <see cref="KeyAction.AskSee"/> (default J) in SEE,
-    /// type a question about the
-    /// code and press Enter. The question goes to Claude Code, which runs in the background
-    /// (headless, <c>claude -p</c>) in the repository folder with the <c>see</c> MCP server
-    /// from <c>.mcp.json</c>. Claude searches the code and calls the SEE tools, so the
-    /// buildings light up while it works; its answer then appears in the box.
+    /// type a question about the code and press Enter. The question goes to Claude Code, which
+    /// runs in the background (headless, <c>claude -p</c>) in the repository folder with the
+    /// <c>see</c> MCP server (configured by <see cref="WriteMcpConfig"/>). Claude searches the
+    /// code and calls the SEE tools, so the game nodes light up while it works; its answer then
+    /// appears in the box.
     ///
     /// Claude may only read code (Read, Grep, Glob) and use the SEE tools; it cannot edit
     /// files or run commands. Follow-up questions continue the same conversation until
@@ -63,7 +63,7 @@ namespace SEE.Tools.AI
             + "looking at the city, not at your tool calls. Find the answer in the source code with "
             + "Read, Grep and Glob, then show it in the city with the see tools: find_symbol, then "
             + "focus (or show_path, show_neighbors or highlight when that fits better). The city may "
-            + "be built from an older version of the code; if no building matches, say so and focus "
+            + "be built from an older version of the code; if no game node matches, say so and focus "
             + "the closest match. For a path, give show_path the start and the end and report the "
             + "path it returns; never invent a dependency or a step. Match the length of your reply "
             + "to the question: for 'where is' questions, at most four short sentences that name the file and line; for 'how', "
@@ -173,7 +173,7 @@ namespace SEE.Tools.AI
         /// <summary>Style of an error message in the conversation.</summary>
         private GUIStyle errorAnswerStyle;
 
-        /// <summary>Style of the grey hint inside the empty question field.</summary>
+        /// <summary>Style of the gray hint inside the empty question field.</summary>
         private GUIStyle hintStyle;
 
         /// <summary>Style of the line saying that SEE's keys are paused while typing.</summary>
@@ -185,7 +185,7 @@ namespace SEE.Tools.AI
         /// <summary>Style of the small Copy buttons below the answers.</summary>
         private GUIStyle smallButtonStyle;
 
-        /// <summary>Solid-colour textures for the styles; Unity's default skin is see-through.</summary>
+        /// <summary>Solid-color textures for the styles; Unity's default skin is see-through.</summary>
         private readonly List<Texture2D> textures = new();
 
         /// <summary>Whether a question is running.</summary>
@@ -223,7 +223,7 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Whether the box is open and the mouse is over it. SEE then treats the mouse as being
-        /// over its UI, so a click on the box does not also select a building behind it, and the
+        /// over its UI, so a click on the box does not also select a game node behind it, and the
         /// mouse wheel scrolls the answers instead of zooming the city.
         /// </summary>
         /// <returns>True if the mouse is over the open box.</returns>
@@ -364,9 +364,12 @@ namespace SEE.Tools.AI
             string executable = FindClaude();
             if (executable == null)
             {
-                Finish("Claude Code was not found. Install its command-line tool "
-                       + "(https://docs.claude.com/en/docs/claude-code/setup), or set ClaudeExecutable on the "
-                       + $"{nameof(AskSeeWindow)} object to its full path.", error: true);
+                Finish("Claude Code was not found on this computer. Install it as described on "
+                       + "https://docs.claude.com/en/docs/claude-code/setup, then open a terminal, run 'claude', "
+                       + "type /login and sign in once. Then ask again; SEE does not need to be restarted. "
+                       + "(Installed in an unusual folder? In the Unity Editor, select the game object "
+                       + $"'{nameof(AskSeeWindow)}' under DontDestroyOnLoad in the Hierarchy while playing and "
+                       + "enter the full path of the program in 'Claude Executable'.)", error: true);
                 return;
             }
 
@@ -701,7 +704,7 @@ namespace SEE.Tools.AI
             bool typing = GUI.GetNameOfFocusedControl() == fieldName;
             if (question.Length == 0 && current.type == EventType.Repaint)
             {
-                // Grey hint inside the empty field, like a search box.
+                // Gray hint inside the empty field, like a search box.
                 Rect hintRect = new(fieldRect.x + fieldStyle.padding.left + 2, fieldRect.y + fieldStyle.padding.top,
                                     fieldRect.width - fieldStyle.padding.horizontal, fieldRect.height - fieldStyle.padding.vertical);
                 GUI.Label(hintRect, typing ? "Type your question here and press Enter" : "Click here to type a question",
@@ -772,7 +775,7 @@ namespace SEE.Tools.AI
             if (!CommandServerRunning)
             {
                 GUILayout.Label($"! SEE's command server is not listening (port {AgentCommandServer.DefaultPort}), "
-                                + "so Claude can answer but cannot highlight buildings. It retries every 2 s; "
+                                + "so Claude can answer but cannot highlight game nodes. It retries every 2 s; "
                                 + "see the Console for the reason.", warningStyle);
             }
 
@@ -973,12 +976,12 @@ namespace SEE.Tools.AI
             SetBackground(errorAnswerStyle, new(0.25f, 0.14f, 0.12f), new(1f, 0.75f, 0.6f));
 
             /// <summary>
-            /// Gives all states of <paramref name="style"/> the same background and text colour,
+            /// Gives all states of <paramref name="style"/> the same background and text color,
             /// so it looks the same whether or not it has keyboard focus or is "on".
             /// </summary>
             /// <param name="style">The style to change.</param>
-            /// <param name="background">Background colour.</param>
-            /// <param name="textColor">Text colour.</param>
+            /// <param name="background">Background color.</param>
+            /// <param name="textColor">Text color.</param>
             void SetBackground(GUIStyle style, Color background, Color textColor)
             {
                 Texture2D texture = Solid(background);
@@ -994,7 +997,7 @@ namespace SEE.Tools.AI
             /// Creates a texture of one pixel in <paramref name="color"/> and remembers it in
             /// <see cref="textures"/>, so that it is destroyed with the box.
             /// </summary>
-            /// <param name="color">Colour of the texture.</param>
+            /// <param name="color">Color of the texture.</param>
             /// <returns>The new texture.</returns>
             Texture2D Solid(Color color)
             {

@@ -540,7 +540,7 @@ namespace SEE.Controls.Players
 
             // The camera sits at the eyes of a standing avatar. If the wanted camera position
             // is lower than eye height, the avatar would sink into the floor. Instead it stays
-            // on the floor and looks down at the target more steeply, keeping the target centred.
+            // on the floor and looks down at the target more steeply, keeping the target centered.
             if (endPlayerPosition.y < floorY)
             {
                 endPlayerPosition.y = floorY;
@@ -565,7 +565,7 @@ namespace SEE.Controls.Players
                 Elapsed = 0f
             };
 
-            // The CharacterController would block the flight at buildings and may
+            // The CharacterController would block the flight at game nodes and may
             // override positions set directly, so it is off while flying.
             if (controller != null)
             {

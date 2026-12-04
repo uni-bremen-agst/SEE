@@ -20,9 +20,11 @@ using SEE.Utils;
 namespace SEE.Tools.AI
 {
     /// <summary>
-    /// The "SEE API" of the Ask SEE plan: a small HTTP server inside SEE that lets an AI agent
-    /// (through the Python MCP server in <c>Tools/SeeMcp</c>) query the loaded code cities and
-    /// trigger the effects of <see cref="AgentCityEffects"/>.
+    /// A small HTTP server inside SEE that implements the Ask SEE API: the commands with which a
+    /// coding agent (e.g. Claude Code) queries the loaded code cities and triggers the effects of
+    /// <see cref="AgentCityEffects"/>. The API is meant for the Python MCP server in
+    /// <c>Tools/SeeMcp</c>, which offers these commands to the agent as tools; it is not meant
+    /// to be called by people or by other parts of SEE.
     ///
     /// Protocol: <c>POST http://127.0.0.1:{Port}/command</c> with the header <c>X-SEE-Agent: 1</c>
     /// and a JSON body <c>{"tool": "focus", "args": {"target": "ContextMenu"}}</c>.
@@ -75,7 +77,7 @@ namespace SEE.Tools.AI
             /// Value of <see cref="State"/>: the request timed out before the command started;
             /// the main thread must skip it.
             /// </summary>
-            internal const int Cancelled = 2;
+            internal const int Canceled = 2;
 
             /// <summary>The parsed request body.</summary>
             internal JObject Request;
@@ -87,7 +89,7 @@ namespace SEE.Tools.AI
             internal readonly ManualResetEventSlim Done = new(false);
 
             /// <summary>
-            /// <see cref="Waiting"/>, <see cref="Started"/> or <see cref="Cancelled"/>. Changed only
+            /// <see cref="Waiting"/>, <see cref="Started"/> or <see cref="Canceled"/>. Changed only
             /// with <see cref="Interlocked.CompareExchange(ref int, int, int)"/>, so the listener
             /// thread (on timeout) and the main thread cannot both claim the same command.
             /// </summary>
@@ -277,11 +279,11 @@ namespace SEE.Tools.AI
             queue.Enqueue(pending);
             if (!pending.Done.Wait(mainThreadTimeoutMs))
             {
-                if (Interlocked.CompareExchange(ref pending.State, PendingCommand.Cancelled, PendingCommand.Waiting)
+                if (Interlocked.CompareExchange(ref pending.State, PendingCommand.Canceled, PendingCommand.Waiting)
                     == PendingCommand.Waiting)
                 {
                     // Not started yet: it never will be, so the agent's failure report stays true.
-                    Respond(context, 504, Error("SEE did not answer in time, so the command was cancelled. "
+                    Respond(context, 504, Error("SEE did not answer in time, so the command was canceled. "
                                                 + "Is Play mode paused?"));
                     return;
                 }
