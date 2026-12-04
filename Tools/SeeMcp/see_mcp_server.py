@@ -6,6 +6,14 @@ stdin/stdout. Each tool call is forwarded as an HTTP request to SEE's AgentComma
 
 Only the Python standard library is used, so nothing needs to be installed.
 
+The Ask SEE window in SEE writes its own MCP configuration, which names the Python
+interpreter it found on this computer. The .mcp.json in the repository root is only used
+when Claude Code is run by hand in the repository; it starts this script with "python".
+Where that command does not exist (often on macOS and Linux, which have "python3"), add
+a local server of the same name, which takes precedence over .mcp.json:
+
+    claude mcp add --scope local see -- python3 Tools/SeeMcp/see_mcp_server.py
+
 Environment variables:
     SEE_AGENT_PORT  port of SEE's command server (default 8765)
 """
@@ -159,6 +167,8 @@ def call_see(tool, args):
         result = json.loads(payload)
     except json.JSONDecodeError:
         return True, f"SEE sent an invalid answer: {payload[:500]}"
+    if not isinstance(result, dict):
+        return True, f"SEE sent an invalid answer: {payload[:500]}"
     return not result.get("ok", False), json.dumps(result, indent=1, ensure_ascii=False)
 
 
@@ -170,6 +180,8 @@ def handle(message):
 
     if msg_id is None:
         return None  # notification, e.g. notifications/initialized
+    if not isinstance(params, dict):
+        return error_response(msg_id, -32602, "Invalid params: expected a JSON object")
 
     if method == "initialize":
         requested = params.get("protocolVersion")
@@ -214,11 +226,15 @@ def main():
         except json.JSONDecodeError:
             response = error_response(None, -32700, "Parse error")
         else:
-            try:
-                response = handle(message)
-            except Exception as error:  # keep the server alive whatever happens
-                log(f"error: {error!r}")
-                response = error_response(message.get("id"), -32603, str(error))
+            if not isinstance(message, dict):
+                # Valid JSON, but not a JSON-RPC message (e.g. a batch, which MCP does not use).
+                response = error_response(None, -32600, "Invalid Request: expected a JSON object")
+            else:
+                try:
+                    response = handle(message)
+                except Exception as error:  # keep the server alive whatever happens
+                    log(f"error: {error!r}")
+                    response = error_response(message.get("id"), -32603, str(error))
         if response is not None:
             sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
             sys.stdout.flush()
