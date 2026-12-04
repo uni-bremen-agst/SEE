@@ -19,7 +19,7 @@ Für diesen Zwischenstand kann die Migration als im SEE-Code umgesetzt gelten. `
 - SEE-eigene Desktop-Abfragen für registrierte Tastenkürzel, Modifier, Maustasten, Mausrad und Cursorposition verwenden das neue Input System.
 - Aktive SEE-C#-Aufrufe von `UnityEngine.Input` wurden migriert; auch die letzten auskommentierten Beispiele der alten Mausachsen-Abfrage wurden entfernt.
 - Die Einstellungen verwenden Unitys interaktive Rebind-Operation, zeigen lesbare Input-System-Bezeichnungen und unterstützen Abbruch mit Escape.
-- Die 59 registrierten SEE-Kürzel sowie feste Aktionen für Modifier, Escape und Ziffern sind zentral im `SEE Keyboard Actions.inputactions`-Asset definiert.
+- Die 59 registrierten SEE-Kürzel sowie feste Aktionen für Modifier, Escape und Ziffern sind zentral im `SEEKeyboardActions.inputactions`-Asset definiert.
 - Neue Belegungen werden mit Unitys `SaveBindingOverridesAsJson` in einer versionierten Datei unter `Application.persistentDataPath` gespeichert und mit `LoadBindingOverridesFromJson` geladen. Wenn noch keine native Override-Datei existiert, werden vorhandene `KeyBindings.json`-Einstellungen importiert und beim ersten neuen Speichern in das native Format übernommen.
 - `KeyCode` wird im SEE-eigenen Runtime- und Rebind-Pfad nicht mehr verwendet. Es bleibt nur im Importadapter für bestehende `KeyBindings.json`-Dateien.
 - `Both` wird aktuell noch für Drittanbieter-Eingaben benötigt: ZFBrowser liest Maus- und Touch-Eingaben über die alte API; SimpleFileBrowser wird in mehreren Dateiauswahldialogen verwendet und liest alte Tastenkürzel. Dissonance `VoiceBroadcastTrigger` verwendet eine benannte alte Input-Achse; die aktive Nutzung in SEE muss noch in Unity bestätigt werden.

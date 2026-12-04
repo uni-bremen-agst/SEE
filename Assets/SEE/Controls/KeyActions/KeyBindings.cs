@@ -21,7 +21,7 @@ namespace SEE.Controls.KeyActions
         /// all registered actions and their default bindings.
         /// It is a <see cref="InputActionAsset"/> file.
         /// </summary>
-        private const string keyboardActionAssetFile = "SEE Keyboard Actions";
+        private const string keyboardActionAssetFile = "SEEKeyboardActions";
 
         /// <summary>
         /// Path to the legacy key bindings file imported for existing installations.
@@ -313,17 +313,16 @@ namespace SEE.Controls.KeyActions
                 inputActionAsset = Resources.Load<InputActionAsset>(keyboardActionAssetFile);
                 if (inputActionAsset == null)
                 {
-                    throw new FileNotFoundException("Could not load the SEE Keyboard Actions Input Action Asset.",
-                                                    keyboardActionAssetFile);
+                    throw new FileNotFoundException($"Could not load keyboard actions from {keyboardActionAssetFile}.");
                 }
                 else
                 {
-                    Debug.Log($"Loaded SEE Keyboard Actions Input Action Asset from {keyboardActionAssetFile}\n");
+                    Debug.Log($"Loaded keyboard actions from {keyboardActionAssetFile}\n");
                 }
                 inputActionMap = inputActionAsset.FindActionMap("SEE", throwIfNotFound: false);
                 if (inputActionMap == null)
                 {
-                    throw new InvalidInputActionAssetException("The SEE Keyboard Actions Input Action Asset has no SEE map.");
+                    throw new InvalidInputActionAssetException($"The keyboard actions {keyboardActionAssetFile} has no SEE map.");
                 }
             }
             return inputActionMap;

@@ -13,7 +13,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>The action asset shipped with SEE.</returns>
         private static InputActionAsset LoadAsset()
         {
-            InputActionAsset asset = Resources.Load<InputActionAsset>("SEE Keyboard Actions");
+            InputActionAsset asset = Resources.Load<InputActionAsset>("SEEKeyboardActions");
             Assert.That(asset, Is.Not.Null, "The production Resources path must resolve.");
             return asset;
         }
