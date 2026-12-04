@@ -494,13 +494,7 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointAdded(string path, int line)
         {
-            if (path == FilePath.Replace("/", "\\"))
-            {
-                GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
-
-                TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorActive;
-            }
+            SetBreakpointColor(path, line, breakpointColorActive);
         }
 
         /// <summary>
@@ -510,13 +504,28 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointRemoved(string path, int line)
         {
-            if (path == FilePath)
-            {
-                GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
+            SetBreakpointColor(path, line, breakpointColorInactive);
+        }
 
-                TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorInactive;
+        /// <summary>
+        /// Sets the color of the breakpoint button of <paramref name="line"/> if this window shows
+        /// <paramref name="path"/>. Lines without a button (e.g. behind the end of the shown text)
+        /// are ignored, so a breakpoint set elsewhere cannot make this window throw.
+        /// </summary>
+        /// <param name="path">The file path.</param>
+        /// <param name="line">The source code line.</param>
+        /// <param name="color">The new color.</param>
+        private void SetBreakpointColor(string path, int line, Color color)
+        {
+            if (FilePath == null || path != FilePath.Replace("/", "\\"))
+            {
+                return;
             }
+            if (breakpoints == null || line < 1 || line > breakpoints.transform.childCount)
+            {
+                return;
+            }
+            breakpoints.transform.GetChild(line - 1).gameObject.MustGetComponent<TextMeshProUGUI>().color = color;
         }
     }
 }
