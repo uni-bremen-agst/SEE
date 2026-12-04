@@ -475,7 +475,7 @@ namespace SEE.UI.Window.CodeWindow
                     SetupBreakpoints();
                 }
 
-                if (go.TryGetComponentOrLog(out AbstractSEECity city))
+                if (go != null && go.TryGetComponentOrLog(out AbstractSEECity city))
                 {
                     AssociatedGraph = city.LoadedGraph;
                     bool useDashboardIssues = city.ErosionSettings.ShowDashboardIssuesInCodeWindow;
