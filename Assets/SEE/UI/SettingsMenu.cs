@@ -1,9 +1,13 @@
-﻿using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
-using Cysharp.Threading.Tasks;
+﻿using Cysharp.Threading.Tasks;
 using Michsky.MUIP;
+using System.Collections.Generic;
+using System.Collections;
+using System.Linq;
+using System;
+using TMPro;
+using UnityEditor;
+using UnityEngine.UI;
+using UnityEngine;
 using SEE.Audio;
 using SEE.Controls.KeyActions;
 using SEE.Game;
@@ -15,11 +19,7 @@ using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.UI.Extensions;
-using TMPro;
-using UnityEditor;
-using UnityEngine;
-using UnityEngine.UI;
-using MoreLinq;
+
 
 namespace SEE.UI
 {
