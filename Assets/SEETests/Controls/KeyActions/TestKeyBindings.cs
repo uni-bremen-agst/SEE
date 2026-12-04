@@ -42,7 +42,7 @@ namespace SEE.Controls.KeyActions
         [TestCase("Help", "<Keyboard>/h")]
         [TestCase("ToggleMenu", "<Keyboard>/space")]
         [TestCase("AskSee", "<Keyboard>/j")]
-        [TestCase("ToggleSettings", "<Keyboard>/pause")]
+        [TestCase("ToggleSettings", "<Keyboard>/semicolon")]
         [TestCase("ConfigMenu", "<Keyboard>/k")]
         [TestCase("ToggleBrowser", "<Keyboard>/f4")]
         [TestCase("ToggleMirror", "<Keyboard>/f8")]
