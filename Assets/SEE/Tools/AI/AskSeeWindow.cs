@@ -74,6 +74,13 @@ namespace SEE.Tools.AI
         /// <summary>Name of the question text field, for keyboard focus.</summary>
         private const string fieldName = "AskSeeQuestion";
 
+        /// <summary>
+        /// How long to wait, after Claude Code has exited, for the end of its standard output,
+        /// in seconds. The end may never be reported if a process started by Claude Code still
+        /// holds the output open; then the remaining lines are taken as complete after this time.
+        /// </summary>
+        private const float outputGraceSeconds = 3;
+
         /// <summary>Whether the box is shown.</summary>
         private bool open;
 
@@ -125,6 +132,15 @@ namespace SEE.Tools.AI
 
         /// <summary>When the running question was sent (realtime seconds).</summary>
         private float startedAt;
+
+        /// <summary>
+        /// Whether the standard output of the running process has ended, i.e., all its lines
+        /// are in <see cref="outputLines"/>. Set by a background thread.
+        /// </summary>
+        private volatile bool outputEnded;
+
+        /// <summary>When the running process was first seen to have exited (realtime seconds), or null.</summary>
+        private float? exitedAt;
 
         /// <summary>Lines from Claude Code's standard output, filled by a background thread.</summary>
         private readonly ConcurrentQueue<string> outputLines = new();
@@ -310,8 +326,18 @@ namespace SEE.Tools.AI
 
             if (Running)
             {
-                float elapsed = Time.realtimeSinceStartup - startedAt;
-                if (process.HasExited && outputLines.IsEmpty)
+                float now = Time.realtimeSinceStartup;
+                float elapsed = now - startedAt;
+                if (process.HasExited)
+                {
+                    exitedAt ??= now;
+                }
+                // The process may exit before the background thread has delivered its last
+                // output lines, which include the result. Only once the output has ended are
+                // all lines handled.
+                bool outputComplete = exitedAt.HasValue && outputLines.IsEmpty
+                                      && (outputEnded || now - exitedAt.Value > outputGraceSeconds);
+                if (outputComplete)
                 {
                     if (!gotResult)
                     {
@@ -419,8 +445,22 @@ namespace SEE.Tools.AI
 
             try
             {
-                process = new() { StartInfo = startInfo };
-                process.OutputDataReceived += (_, e) => { if (e.Data != null) { outputLines.Enqueue(e.Data); } };
+                Process started = new() { StartInfo = startInfo };
+                process = started;
+                outputEnded = false;
+                exitedAt = null;
+                started.OutputDataReceived += (_, e) =>
+                {
+                    if (e.Data != null)
+                    {
+                        outputLines.Enqueue(e.Data);
+                    }
+                    else if (process == started)
+                    {
+                        // Null marks the end of the output; a stopped earlier process must not report it.
+                        outputEnded = true;
+                    }
+                };
                 process.ErrorDataReceived += (_, e) => { if (e.Data != null) { errorLines.Enqueue(e.Data); } };
                 process.Start();
                 process.BeginOutputReadLine();
