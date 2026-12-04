@@ -369,7 +369,12 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the right buttons are pressed to request this action.</returns>
         internal static bool OpenSnapshotsView()
         {
-            return KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.OpenSnapshotWindow);
+            bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.OpenSnapshotWindow);
+            if (result)
+            {
+                TracingHelperService.Instance?.TrackKeyPress(nameof(OpenSnapshotsView));
+            }
+            return result;
         }
 
         #endregion
