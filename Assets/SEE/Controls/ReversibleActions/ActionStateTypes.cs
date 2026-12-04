@@ -92,6 +92,11 @@ namespace SEE.Controls.ReversibleActions
                   Color.green.Darker(), '+',
                   AddNodeAction.CreateReversibleAction);
 
+            MarkNode =
+              new("Mark Node", "Mark or unmark a node with a sphere",
+                  Color.cyan.Darker(), Icons.Crosshairs,
+                  MarkAction.CreateReversibleAction);
+
             EditNode =
               new("Edit Node", "Edit a node",
                   Color.green.Darker(), Icons.PenToSquare,
@@ -317,6 +322,7 @@ namespace SEE.Controls.ReversibleActions
         public static readonly ActionStateType Hide;
         public static readonly ActionStateType NewEdge;
         public static readonly ActionStateType NewNode;
+        public static readonly ActionStateType MarkNode;
         public static readonly ActionStateType EditNode;
         public static readonly ActionStateType ResizeNode;
         public static readonly ActionStateType Delete;
