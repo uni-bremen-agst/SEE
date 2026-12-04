@@ -27,7 +27,7 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         private static readonly string keyBindingsPath = Application.dataPath + "/StreamingAssets/KeyBindings.json";
 
-        /// <summary>Path to the persisted Input System binding overrides.</summary>
+        /// <summary>Path to the persisted Input System binding overrides. These were overridden by the user.</summary>
         private static readonly string inputBindingOverridesPath = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
 
         /// <summary>
