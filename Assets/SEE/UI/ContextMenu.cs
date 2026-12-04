@@ -721,6 +721,9 @@ namespace SEE.UI
 
                 if (gameObject != null)
                 {
+                    actions.Add(new PopupMenuAction(GameNodeMarker.IsMarked(gameObject) ? "Remove Marker" : "Mark Node",
+                                                    MarkNode, Icons.Crosshairs, Priority: 4));
+
                     VisualNodeAttributes gameNodeAttributes = gameObject.ContainingCity().NodeTypes[node.Type];
                     if (gameNodeAttributes.AllowManualResize)
                     {
@@ -743,6 +746,16 @@ namespace SEE.UI
                 UpdatePlayerMenu();
                 MoveAction action = (MoveAction)GlobalActionHistory.CurrentAction();
                 action.ContextMenuExecution(gameObject, raycastHitPosition);
+                ExecutePreviousActionAsync(action, previousAction).Forget();
+            }
+
+            void MarkNode()
+            {
+                ActionStateType previousAction = GlobalActionHistory.Current();
+                GlobalActionHistory.Execute(ActionStateTypes.MarkNode);
+                UpdatePlayerMenu();
+                MarkAction action = (MarkAction)GlobalActionHistory.CurrentAction();
+                action.ContextMenuExecution(gameObject);
                 ExecutePreviousActionAsync(action, previousAction).Forget();
             }
 
