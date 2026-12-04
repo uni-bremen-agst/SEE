@@ -88,6 +88,18 @@ namespace SEE.Tools.AI
         /// </summary>
         private const float shutdownGraceSeconds = 5;
 
+        /// <summary>
+        /// How long stopping Claude Code may wait for <c>taskkill</c> and for Claude Code to
+        /// end, in milliseconds each. The frame is blocked meanwhile.
+        /// </summary>
+        private const int killTimeoutMilliseconds = 2000;
+
+        /// <summary>
+        /// Where <c>pkill</c> is on macOS and most Linux systems. Unity may run with a minimal
+        /// PATH, so it is not looked up there first.
+        /// </summary>
+        private const string unixPkill = "/usr/bin/pkill";
+
         /// <summary>Whether the box is shown.</summary>
         private bool open;
 
@@ -152,11 +164,18 @@ namespace SEE.Tools.AI
         /// <summary>When the running process was first seen to have exited (realtime seconds), or null.</summary>
         private float? exitedAt;
 
-        /// <summary>Lines from Claude Code's standard output, filled by a background thread.</summary>
-        private readonly ConcurrentQueue<string> outputLines = new();
+        /// <summary>
+        /// Lines from Claude Code's standard output, each with the process that wrote it,
+        /// filled by a background thread. Lines of a process that is no longer
+        /// <see cref="process"/> (e.g. because it was stopped) are dropped.
+        /// </summary>
+        private readonly ConcurrentQueue<(Process source, string line)> outputLines = new();
 
-        /// <summary>Lines from Claude Code's standard error, filled by a background thread.</summary>
-        private readonly ConcurrentQueue<string> errorLines = new();
+        /// <summary>
+        /// Lines from Claude Code's standard error, each with the process that wrote it,
+        /// filled by a background thread. Handled like <see cref="outputLines"/>.
+        /// </summary>
+        private readonly ConcurrentQueue<(Process source, string line)> errorLines = new();
 
         /// <summary>The last few lines of standard error, shown if Claude Code fails.</summary>
         private readonly List<string> recentErrors = new();
@@ -321,13 +340,22 @@ namespace SEE.Tools.AI
                 SEEInput.KeyboardShortcutsEnabled = false;
             }
 
-            while (outputLines.TryDequeue(out string line))
+            // Lines a stopped process wrote before it ended must not change the conversation,
+            // e.g. replace "Stopped." with a late answer.
+            while (outputLines.TryDequeue(out (Process source, string line) output))
             {
-                HandleOutputLine(line);
+                if (output.source == process)
+                {
+                    HandleOutputLine(output.line);
+                }
             }
-            while (errorLines.TryDequeue(out string line))
+            while (errorLines.TryDequeue(out (Process source, string line) error))
             {
-                recentErrors.Add(line);
+                if (error.source != process)
+                {
+                    continue;
+                }
+                recentErrors.Add(error.line);
                 if (recentErrors.Count > 8)
                 {
                     recentErrors.RemoveAt(0);
@@ -472,7 +500,7 @@ namespace SEE.Tools.AI
                 {
                     if (e.Data != null)
                     {
-                        outputLines.Enqueue(e.Data);
+                        outputLines.Enqueue((started, e.Data));
                     }
                     else if (process == started)
                     {
@@ -480,10 +508,10 @@ namespace SEE.Tools.AI
                         outputEnded = true;
                     }
                 };
-                process.ErrorDataReceived += (_, e) => { if (e.Data != null) { errorLines.Enqueue(e.Data); } };
-                process.Start();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
+                started.ErrorDataReceived += (_, e) => { if (e.Data != null) { errorLines.Enqueue((started, e.Data)); } };
+                started.Start();
+                started.BeginOutputReadLine();
+                started.BeginErrorReadLine();
 
                 // The question goes through standard input, so no quoting problems.
                 byte[] bytes = new UTF8Encoding(false).GetBytes(text);
@@ -598,14 +626,14 @@ namespace SEE.Tools.AI
             scroll.y = float.MaxValue;
         }
 
-        /// <summary>Kills the running Claude Code process, if any.</summary>
+        /// <summary>Kills the running Claude Code process and the processes it started, if any.</summary>
         private void StopProcess()
         {
             try
             {
                 if (process is { HasExited: false })
                 {
-                    process.Kill();
+                    KillProcessTree(process);
                 }
             }
             catch (Exception)
@@ -613,6 +641,63 @@ namespace SEE.Tools.AI
                 // already gone
             }
             DisposeProcess();
+        }
+
+        /// <summary>
+        /// Kills <paramref name="target"/> and the processes it started. If <paramref name="target"/>
+        /// is only a wrapper, e.g. <c>cmd.exe</c> running the <c>claude.cmd</c> npm installs on
+        /// Windows (see <see cref="ExecutableLocator.CommandLineFor"/>) or a shell script given
+        /// as <see cref="ClaudeExecutable"/>, killing only the wrapper would leave Claude Code
+        /// running, so it would keep changing the city. The .NET profile Unity uses offers no
+        /// way to kill a process tree, so on Windows <c>taskkill /T</c> kills the whole tree;
+        /// elsewhere, <c>pkill -P</c> kills the direct children before <paramref name="target"/>
+        /// itself. Processes these children started (e.g. the MCP server) end on their own, as
+        /// their input is closed then. If that fails, only <paramref name="target"/> is killed.
+        /// </summary>
+        /// <param name="target">The process to kill.</param>
+        private static void KillProcessTree(Process target)
+        {
+            bool windows = Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer;
+            try
+            {
+                if (windows)
+                {
+                    string taskkill = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");
+                    if (RunKiller(taskkill, $"/T /F /PID {target.Id}") && target.WaitForExit(killTimeoutMilliseconds))
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    // The children must be killed first: once target is gone, they no longer
+                    // have it as parent, so pkill -P would not find them. pkill exits with 1
+                    // if there are no children, which is fine.
+                    RunKiller(File.Exists(unixPkill) ? unixPkill : "pkill", $"-KILL -P {target.Id}");
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[{nameof(AskSeeWindow)}] Could not stop the processes started by Claude Code: {e.Message}\n");
+            }
+            target.Kill();
+
+            /// <summary>
+            /// Runs <paramref name="fileName"/> without a window and waits for it to end.
+            /// </summary>
+            /// <param name="fileName">The program that kills processes.</param>
+            /// <param name="arguments">Its arguments.</param>
+            /// <returns>Whether it ended within <see cref="killTimeoutMilliseconds"/>.</returns>
+            static bool RunKiller(string fileName, string arguments)
+            {
+                ProcessStartInfo startInfo = new(fileName, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using Process killer = Process.Start(startInfo);
+                return killer != null && killer.WaitForExit(killTimeoutMilliseconds);
+            }
         }
 
         /// <summary>Releases the process object.</summary>
