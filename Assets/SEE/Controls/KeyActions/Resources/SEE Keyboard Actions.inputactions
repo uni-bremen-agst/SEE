@@ -114,6 +114,15 @@
                                          "initialStateCheck":  false
                                      },
                                      {
+                                         "name":  "AskSee",
+                                         "type":  "Button",
+                                         "id":  "abfb1a9c-1a67-4c7b-ae78-12bc517d3542",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "",
+                                         "initialStateCheck":  false
+                                     },				     
+                                     {
                                          "name":  "OpenSnapshotWindow",
                                          "type":  "Button",
                                          "id":  "875a2b4f-2b2f-40e1-9fc3-ee79422df2ea",
@@ -802,6 +811,17 @@
                                           "processors":  "",
                                           "groups":  "",
                                           "action":  "ToggleVoiceControl",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "f3ac02e4-0be5-4f1d-964a-21ae7b30a015",
+                                          "path":  "\u003cKeyboard\u003e/j",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "",
+                                          "action":  "AskSee",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       },
