@@ -225,6 +225,18 @@ namespace SEE.UI
             {
                 ShowNotification.Error("Key code already bound", ex.Message, log: false);
             }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // The new binding is already in effect; only saving it failed.
+                shortNameOfBindingToLabel[descriptor.Name].text = displayName;
+                ShowNotification.Error("Key binding not saved",
+                    $"Action \"{descriptor.Name}\" is now bound to key {displayName}, but this could not be saved "
+                    + $"and will be lost when SEE is restarted: {ex.Message}");
+            }
+            catch (ArgumentException ex)
+            {
+                ShowNotification.Error("Key binding not changed", ex.Message);
+            }
         }
 
         /// <summary>
