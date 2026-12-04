@@ -335,7 +335,7 @@ namespace SEE.Controls.KeyActions
 
             if (result)
             {
-                TracingHelperService.Instance?.TrackKeyPress("OpenAskSee");
+                TracingHelperService.Instance?.TrackKeyPress(nameof(OpenAskSee));
             }
 
             return result;
