@@ -81,6 +81,13 @@ namespace SEE.Tools.AI
         /// </summary>
         private const float outputGraceSeconds = 3;
 
+        /// <summary>
+        /// How long Claude Code may keep running after it has sent its answer, in seconds.
+        /// It has nothing left to do then, except shutting down (e.g. its MCP server); it is
+        /// stopped afterwards, because no new question can be sent while it runs.
+        /// </summary>
+        private const float shutdownGraceSeconds = 5;
+
         /// <summary>Whether the box is shown.</summary>
         private bool open;
 
@@ -129,6 +136,9 @@ namespace SEE.Tools.AI
 
         /// <summary>Whether the running process has sent its final result.</summary>
         private bool gotResult;
+
+        /// <summary>When the running process sent its final result (realtime seconds).</summary>
+        private float resultAt;
 
         /// <summary>When the running question was sent (realtime seconds).</summary>
         private float startedAt;
@@ -350,12 +360,21 @@ namespace SEE.Tools.AI
                         DisposeProcess();
                     }
                 }
+                else if (gotResult)
+                {
+                    // Claude Code may still run after it has sent its answer (e.g. while its MCP
+                    // server shuts down); the answer is kept.
+                    if (now - resultAt > shutdownGraceSeconds)
+                    {
+                        StopProcess();
+                    }
+                }
                 else if (elapsed > TimeoutSeconds)
                 {
                     StopProcess();
                     Finish($"Stopped after {TimeoutSeconds} s without an answer.", error: true);
                 }
-                else if (!gotResult)
+                else
                 {
                     status = $"Claude is working… {elapsed:F0} s";
                 }
@@ -527,6 +546,7 @@ namespace SEE.Tools.AI
 
                 case "result":
                     gotResult = true;
+                    resultAt = Time.realtimeSinceStartup;
                     sessionId = (string)message["session_id"] ?? sessionId;
                     string result = (string)message["result"] ?? "";
                     bool isError = (bool?)message["is_error"] ?? false;
