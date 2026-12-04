@@ -102,12 +102,27 @@ namespace SEE.Controls.ReversibleActions.Drawable
         }
 
         /// <summary>
-        /// Destroys the image source menu if it's still active.
+        /// Stops the action and closes all UI elements and transient state
+        /// belonging to the current image-selection workflow.
         /// </summary>
         public override void Stop()
         {
             base.Stop();
+
             ImageSourceMenu.Instance.Destroy();
+
+            browser?.Close();
+            browser = null;
+
+            webImageDialog?.CloseDialog();
+            webImageDialog = null;
+            isDialogOpen = false;
+
+            if (download != null)
+            {
+                Destroyer.Destroy(download);
+                download = null;
+            }
         }
 
         /// <summary>
@@ -149,7 +164,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
             {
                 Surface = GameFinder.GetDrawableSurface(raycastHit.collider.gameObject);
                 position = raycastHit.point;
-                ImageSourceMenu.EnableMenu();
+                ImageSourceMenu.Instance.Enable();
             }
         }
 
@@ -160,7 +175,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
         /// </summary>
         private void SelectSource()
         {
-            if (ImageSourceMenu.TryGetSource(out ImageSourceMenu.Source source))
+            if (ImageSourceMenu.Instance.TryGetSource(out ImageSourceMenu.Source source))
             {
                 switch (source)
                 {
@@ -241,8 +256,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
             if (!string.IsNullOrWhiteSpace(filePath))
             {
                 DrawableHolder holder = Surface.GetComponent<DrawableHolder>();
-                imageObj = GameImage.PlaceImage(Surface, filePath, position,
-                    holder.OrderInLayer);
+                imageObj = GameImage.PlaceImage(Surface, filePath, position, holder.OrderInLayer);
                 imageObj.GetComponent<ImageValueHolder>().URL = url;
                 new AddImageNetAction(Surface.name, GameFinder.GetDrawableSurfaceParentName(Surface),
                     ImageConf.GetImageConf(imageObj)).Execute();
@@ -261,8 +275,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
             base.Undo();
             GameObject obj = GameFinder.FindAttachedOrLocalDescendant(memento.Surface.GetDrawableSurface(),
                 memento.Image.ID);
-            new EraseNetAction(memento.Surface.ID, memento.Surface.ParentID,
-                memento.Image.ID).Execute();
+            new EraseNetAction(memento.Surface.ID, memento.Surface.ParentID, memento.Image.ID).Execute();
             Destroyer.Destroy(obj);
         }
 
@@ -273,8 +286,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
         {
             base.Redo();
             GameImage.RePlaceImage(memento.Surface.GetDrawableSurface(), memento.Image);
-            new AddImageNetAction(memento.Surface.ID, memento.Surface.ParentID,
-                memento.Image).Execute();
+            new AddImageNetAction(memento.Surface.ID, memento.Surface.ParentID, memento.Image).Execute();
         }
 
         /// <summary>

@@ -180,7 +180,7 @@ namespace SEE.Game.City
 
             if (!gameObject.IsCodeCityDrawn())
             {
-                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n");
+                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n", gameObject);
                 return;
             }
             LoadAsync().Forget();
@@ -380,6 +380,10 @@ namespace SEE.Game.City
                     Debug.LogException(ex);
                     ShowNotification.Error("Data failure", $"Graph provider failed with: {ex.Message}\n", log: false);
                     throw;
+                }
+                finally
+                {
+                    IsPipelineRunning = false;
                 }
             }
             else

@@ -1,5 +1,5 @@
 ﻿using SEE.Graphs.Config;
-using SEE.UI.Menu.Drawable;
+using SEE.UI.Menu.Drawable.Line;
 using SEE.Utils.Config;
 using System.Collections.Generic;
 using UnityEngine;
@@ -102,8 +102,7 @@ namespace SEE.Game.Drawable.Configurations
 
             if (Colors.Length == 0)
             {
-                Colors = LineMenu.Instance.GameObject.GetComponent<HSVPicker.ColorPicker>()
-                    .Setup.DefaultPresetColors;
+                Colors = LineMenu.Instance.GameObject.GetComponent<HSVPicker.ColorPicker>().Setup.DefaultPresetColors;
             }
         }
     }
