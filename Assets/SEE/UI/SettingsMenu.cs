@@ -208,7 +208,7 @@ namespace SEE.UI
         private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, string bindingPath)
         {
             bindingToRebind = null;
-            SEEInput.KeyboardShortcutsEnabled = true;
+            EnableKeyboardShortcutsNextFrameAsync().Forget();
             bindingNotification.Close();
             string displayName = KeyBindings.BindingDisplayName(bindingPath);
             string question = $"Do you really want to reassign action \"{descriptor.Name}\" to key {displayName}?";
@@ -241,9 +241,28 @@ namespace SEE.UI
                 () =>
                 {
                     bindingToRebind = null;
-                    SEEInput.KeyboardShortcutsEnabled = true;
+                    EnableKeyboardShortcutsNextFrameAsync().Forget();
                     bindingNotification.Close();
                 });
+        }
+
+        /// <summary>
+        /// Re-enables the keyboard shortcuts in the next frame after a rebind has completed
+        /// or was cancelled.
+        /// </summary>
+        /// <remarks>The rebind operation finishes during the Input System update, before the
+        /// <c>Update</c> methods of this frame run. The key the user has just pressed (e.g.,
+        /// Escape to cancel) is therefore still reported as pressed in this frame. If the
+        /// shortcuts were enabled immediately, that key would also trigger the action it is
+        /// currently bound to. If another rebind has started in the meantime, the shortcuts
+        /// remain disabled.</remarks>
+        private async UniTaskVoid EnableKeyboardShortcutsNextFrameAsync()
+        {
+            await UniTask.NextFrame();
+            if (bindingToRebind == null)
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+            }
         }
 
         /// <summary>
