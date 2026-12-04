@@ -232,9 +232,6 @@ namespace SEE.Tools.AI
         /// <summary>Factory holding the beam above the focused game node.</summary>
         private MarkerFactory markerFactory;
 
-        /// <summary>Glow color SEE uses by default (see <c>Highlighter.GetHighlightEffect</c>).</summary>
-        private static readonly Color defaultGlowColor = Color.yellow;
-
         #region Result type (shape of a tool response)
 
         /// <summary>
@@ -799,6 +796,8 @@ namespace SEE.Tools.AI
                 RemoveStrongGlow(focused);
                 focused = null;
             }
+            // Only highlights of game nodes and edges destroyed meanwhile are left.
+            savedHighlights.Clear();
 
             markerFactory?.Clear();
             markerFactory = null;
@@ -859,13 +858,15 @@ namespace SEE.Tools.AI
             // NodeOperator, not Operator(): FadeTo and HitEffect only exist on the generic
             // GraphElementOperator<Color> that NodeOperator derives from.
             NodeOperator nodeOperator = gameNode.NodeOperator();
+            // The operator creates the HighlightEffect in its OnEnable, so it exists by now.
+            gameNode.TryGetComponent(out HighlightEffect effect);
+            SaveHighlight(nodeOperator, effect);
             nodeOperator.FadeTo(1f, AnimationFactor); // make sure it is fully visible
             nodeOperator.GlowIn(AnimationFactor);
-            // The operator creates the HighlightEffect in its OnEnable, so it exists by now.
-            if (gameNode.TryGetComponent(out HighlightEffect effect))
+            if (effect != null)
             {
                 effect.SetGlowColor(color ?? FocusGlowColor);
-                ApplyPulse(gameNode, effect, color ?? FocusGlowColor);
+                ApplyPulse(effect, color ?? FocusGlowColor);
                 effect.UpdateMaterialProperties();
             }
         }
@@ -875,11 +876,13 @@ namespace SEE.Tools.AI
         /// <param name="color">Glow color; null means <see cref="FocusGlowColor"/>.</param>
         private void GlowStrong(EdgeOperator edge, Color? color = null)
         {
+            edge.TryGetComponent(out HighlightEffect effect);
+            SaveHighlight(edge, effect);
             edge.GlowIn(AnimationFactor);
-            if (edge.TryGetComponent(out HighlightEffect effect))
+            if (effect != null)
             {
                 effect.SetGlowColor(color ?? FocusGlowColor);
-                ApplyPulse(edge.gameObject, effect, color ?? FocusGlowColor);
+                ApplyPulse(effect, color ?? FocusGlowColor);
                 effect.UpdateMaterialProperties();
             }
         }
@@ -1048,19 +1051,32 @@ namespace SEE.Tools.AI
             DesktopPlayerMovement.Local != null && DesktopPlayerMovement.Local.LastUserInputTime > since;
 
         /// <summary>
-        /// Gives <paramref name="target"/> a strong, pulsing highlight in <paramref name="color"/>:
-        /// a color tint over the whole object that pulses (<see cref="PulseSpeed"/>) and a thick
-        /// outline. The previous settings are saved once, for <see cref="RemoveStrongGlow"/>.
+        /// Saves how SEE highlights the game node or edge of <paramref name="elementOperator"/>
+        /// (whether it glows, in which color, and the settings <see cref="ApplyPulse"/> changes),
+        /// for <see cref="RemoveStrongGlow"/>. Only the first call per element saves, so that
+        /// several effects on the same element do not save each other's highlight. Must be
+        /// called before the element's highlight is changed.
         /// </summary>
-        /// <param name="target">Game node or edge.</param>
-        /// <param name="effect">Its highlight effect.</param>
-        /// <param name="color">Highlight color.</param>
-        private void ApplyPulse(GameObject target, HighlightEffect effect, Color color)
+        /// <param name="elementOperator">The operator of the game node or edge.</param>
+        /// <param name="effect">Its highlight effect; null if it has none.</param>
+        private void SaveHighlight(GraphElementOperator elementOperator, HighlightEffect effect)
         {
-            if (!savedHighlights.ContainsKey(target))
+            if (effect != null && !savedHighlights.ContainsKey(elementOperator.gameObject))
             {
-                savedHighlights[target] = new(effect);
+                savedHighlights[elementOperator.gameObject] = new(effect, elementOperator.IsGlowing);
             }
+        }
+
+        /// <summary>
+        /// Gives the game node or edge of <paramref name="effect"/> a strong, pulsing highlight
+        /// in <paramref name="color"/>: a color tint over the whole object that pulses
+        /// (<see cref="PulseSpeed"/>) and a thick outline. The previous settings must have been
+        /// saved by <see cref="SaveHighlight"/>.
+        /// </summary>
+        /// <param name="effect">The highlight effect of the game node or edge.</param>
+        /// <param name="color">Highlight color.</param>
+        private void ApplyPulse(HighlightEffect effect, Color color)
+        {
             effect.highlighted = true;
             effect.overlay = OverlayIntensity;
             effect.overlayColor = color;
@@ -1072,26 +1088,52 @@ namespace SEE.Tools.AI
             effect.outlineWidth = OutlineWidth;
         }
 
-        /// <summary>Turns glow and pulse off and restores SEE's highlight settings.</summary>
+        /// <summary>
+        /// Turns the pulse off and restores how SEE highlighted the game node or edge before
+        /// the effects (saved by <see cref="SaveHighlight"/>): if it glowed, it keeps glowing in
+        /// its previous color; otherwise its glow is turned off. An element whose highlight was
+        /// restored already (e.g. a node that is both caller and callee) is left alone.
+        /// </summary>
         /// <param name="gameNode">The game node or edge whose highlight is removed.</param>
         private void RemoveStrongGlow(GameObject gameNode)
         {
-            gameNode.Operator().GlowOut(AnimationFactor);
-            if (gameNode.TryGetComponent(out HighlightEffect effect))
+            GraphElementOperator elementOperator = gameNode.Operator();
+            if (!gameNode.TryGetComponent(out HighlightEffect effect))
             {
-                if (savedHighlights.TryGetValue(gameNode, out SavedHighlight saved))
-                {
-                    saved.Restore(effect);
-                    savedHighlights.Remove(gameNode);
-                }
-                effect.SetGlowColor(defaultGlowColor);
-                effect.UpdateMaterialProperties();
+                elementOperator.GlowOut(AnimationFactor);
+                return;
             }
+            if (!savedHighlights.Remove(gameNode, out SavedHighlight saved))
+            {
+                return;
+            }
+            saved.Restore(effect);
+            if (saved.Glowing)
+            {
+                elementOperator.GlowIn(AnimationFactor);
+            }
+            else
+            {
+                elementOperator.GlowOut(AnimationFactor);
+            }
+            effect.UpdateMaterialProperties();
         }
 
-        /// <summary>The highlight settings <see cref="ApplyPulse"/> changes, to restore them later.</summary>
+        /// <summary>
+        /// How SEE highlighted a game node or edge before the effects: its glow and the
+        /// settings <see cref="ApplyPulse"/> changes, to restore them later.
+        /// </summary>
         private readonly struct SavedHighlight
         {
+            /// <summary>Whether the element glowed (<see cref="GraphElementOperator.IsGlowing"/>).</summary>
+            internal bool Glowing { get; }
+
+            /// <summary>Saved <see cref="HighlightEffect.glowHQColor"/>.</summary>
+            private readonly Color glowColor;
+
+            /// <summary>Saved <see cref="HighlightEffect.highlighted"/>.</summary>
+            private readonly bool highlighted;
+
             /// <summary>Saved <see cref="HighlightEffect.overlay"/>.</summary>
             private readonly float overlay;
 
@@ -1118,8 +1160,12 @@ namespace SEE.Tools.AI
 
             /// <summary>Saves the settings of <paramref name="effect"/>.</summary>
             /// <param name="effect">The highlight effect.</param>
-            internal SavedHighlight(HighlightEffect effect)
+            /// <param name="glowing">Whether the element glows.</param>
+            internal SavedHighlight(HighlightEffect effect, bool glowing)
             {
+                Glowing = glowing;
+                glowColor = effect.glowHQColor;
+                highlighted = effect.highlighted;
                 overlay = effect.overlay;
                 overlayColor = effect.overlayColor;
                 overlayAnimationSpeed = effect.overlayAnimationSpeed;
@@ -1130,10 +1176,15 @@ namespace SEE.Tools.AI
                 outlineWidth = effect.outlineWidth;
             }
 
-            /// <summary>Writes the saved settings back to <paramref name="effect"/>.</summary>
+            /// <summary>
+            /// Writes the saved settings back to <paramref name="effect"/>, except whether the
+            /// element glows, which is up to its operator (see <see cref="Glowing"/>).
+            /// </summary>
             /// <param name="effect">The highlight effect.</param>
             internal void Restore(HighlightEffect effect)
             {
+                effect.SetGlowColor(glowColor);
+                effect.highlighted = highlighted;
                 effect.overlay = overlay;
                 effect.overlayColor = overlayColor;
                 effect.overlayAnimationSpeed = overlayAnimationSpeed;

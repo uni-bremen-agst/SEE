@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using HighlightPlus;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -39,6 +40,19 @@ namespace SEE.Tools.AI
         private const float hiddenThreshold = 0.01f;
 
         /// <summary>
+        /// Below this value of <see cref="HighlightEffect.glow"/>, an element counts as not
+        /// glowing; above 1 minus this value, as fully glowing.
+        /// </summary>
+        private const float glowThreshold = 0.01f;
+
+        /// <summary>
+        /// The glow color SEE has given an element before the effects. It differs from SEE's
+        /// default yellow and from the colors of <see cref="AgentCityEffects"/>, so a test
+        /// can tell whether the color was restored.
+        /// </summary>
+        private static readonly Color seeGlowColor = Color.red;
+
+        /// <summary>
         /// At most this many frames are waited for the city to create the edge meshes.
         /// </summary>
         private const int maxSetupFrames = 100;
@@ -58,6 +72,11 @@ namespace SEE.Tools.AI
         /// Source of the edge; the node whose neighbors are shown.
         /// </summary>
         private GameObject sourceNode;
+
+        /// <summary>
+        /// Target of the edge; the neighbor shown by <see cref="AgentCityEffects.ShowNeighbors"/>.
+        /// </summary>
+        private GameObject targetNode;
 
         /// <summary>
         /// The spline of the game edge from A to B.
@@ -105,7 +124,7 @@ namespace SEE.Tools.AI
             GameObject rootNode = DrawNode(renderer, root, cityObject.transform, Vector3.zero, new Vector3(1f, 0.0001f, 1f));
             Assert.That(rootNode, Is.Not.Null);
             sourceNode = DrawNode(renderer, source, rootNode.transform, new Vector3(-0.25f, 0, 0), new Vector3(0.25f, 0.25f, 0.25f));
-            GameObject targetNode = DrawNode(renderer, target, rootNode.transform, new Vector3(0.25f, 0, 0), new Vector3(0.25f, 0.25f, 0.25f));
+            targetNode = DrawNode(renderer, target, rootNode.transform, new Vector3(0.25f, 0, 0), new Vector3(0.25f, 0.25f, 0.25f));
 
             // Draw the edge from source to target, and remember its spline for later assertions.
             GameObject edgeObject = renderer.DrawEdge(edge, sourceNode, targetNode);
@@ -174,6 +193,7 @@ namespace SEE.Tools.AI
             createdObjects.Clear();
             effects = null;
             sourceNode = null;
+            targetNode = null;
             edgeSpline = null;
             yield return null;
         }
@@ -221,6 +241,108 @@ namespace SEE.Tools.AI
 
             Assert.That(edgeSpline.VisibleSegmentEnd, Is.LessThan(hiddenThreshold),
                         "The edge was hidden before the effects, so reset must hide it again.");
+        }
+
+        /// <summary>
+        /// The node whose neighbors are shown already glows in SEE's own color before the
+        /// effect (e.g. because the user selected it). Resetting must leave it glowing in
+        /// that color, not turn its glow off or make it yellow.
+        /// </summary>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ResetKeepsGlowOfShownNode()
+        {
+            yield return ResetKeepsGlow(sourceNode, () => effects.ShowNeighbors(sourceNode.name));
+        }
+
+        /// <summary>
+        /// A neighbor already glows in SEE's own color before its neighborhood is shown.
+        /// Resetting must leave it glowing in that color.
+        /// </summary>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ResetKeepsGlowOfNeighbor()
+        {
+            yield return ResetKeepsGlow(targetNode, () => effects.ShowNeighbors(sourceNode.name));
+        }
+
+        /// <summary>
+        /// A node highlighted together with others already glows in SEE's own color before.
+        /// Resetting must leave it glowing in that color.
+        /// </summary>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ResetKeepsGlowOfHighlightedNode()
+        {
+            yield return ResetKeepsGlow(sourceNode, () => effects.Highlight(new[] { sourceNode.name, targetNode.name }));
+        }
+
+        /// <summary>
+        /// An edge is shown and glows in SEE's own color before the effect (e.g. because
+        /// the user selected one of its nodes). Resetting must leave it glowing in that color.
+        /// </summary>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ResetKeepsGlowOfEdge()
+        {
+            edgeSpline.gameObject.EdgeOperator().Construct(0);
+            yield return ResetKeepsGlow(edgeSpline.gameObject, () => effects.ShowNeighbors(sourceNode.name));
+        }
+
+        /// <summary>
+        /// A node that does not glow before the effect must not glow after resetting, and
+        /// keep its glow color. This guards against keeping every glow on.
+        /// </summary>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ResetRemovesGlowAddedByEffect()
+        {
+            HighlightEffect highlight = sourceNode.NodeOperator().GetComponent<HighlightEffect>();
+            Assert.That(highlight, Is.Not.Null);
+            Assert.That(highlight.glow, Is.LessThan(glowThreshold), "The node must not glow before the effect.");
+            Color colorBefore = highlight.glowHQColor;
+
+            Assert.That(effects.ShowNeighbors(sourceNode.name).CallSucceeded, Is.True);
+            yield return new WaitForSeconds(settleSeconds);
+            Assert.That(highlight.glow, Is.GreaterThan(1 - glowThreshold), "ShowNeighbors must make the node glow.");
+
+            effects.ResetEffects();
+            yield return new WaitForSeconds(settleSeconds);
+
+            Assert.That(highlight.glow, Is.LessThan(glowThreshold), "The node did not glow before the effect.");
+            Assert.That(highlight.glowHQColor, Is.EqualTo(colorBefore), "The glow color must be restored.");
+        }
+
+        /// <summary>
+        /// Makes <paramref name="element"/> glow in <see cref="seeGlowColor"/> the way SEE
+        /// does, runs <paramref name="effect"/> and resets it. Asserts that the effect changed
+        /// the glow color and that the reset restores the glow and its color.
+        /// </summary>
+        /// <param name="element">The game node or edge that glows before the effect.</param>
+        /// <param name="effect">Runs the effect; it must affect <paramref name="element"/>.</param>
+        /// <returns>Enumerator for the Unity Test Runner.</returns>
+        private IEnumerator ResetKeepsGlow(GameObject element, System.Func<AgentCityEffects.EffectResult> effect)
+        {
+            element.Operator().GlowIn(0);
+            HighlightEffect highlight = element.GetComponent<HighlightEffect>();
+            Assert.That(highlight, Is.Not.Null);
+            highlight.SetGlowColor(seeGlowColor);
+            Assert.That(highlight.glow, Is.GreaterThan(1 - glowThreshold), "The element must glow before the effect.");
+
+            Assert.That(effect().CallSucceeded, Is.True);
+            yield return new WaitForSeconds(settleSeconds);
+            Assert.That(highlight.glowHQColor, Is.Not.EqualTo(seeGlowColor), "The effect must change the glow color.");
+
+            effects.ResetEffects();
+            yield return new WaitForSeconds(settleSeconds);
+
+            Assert.That(highlight.glow, Is.GreaterThan(1 - glowThreshold), "The element glowed before the effect, so it must glow after reset.");
+            Assert.That(highlight.glowHQColor, Is.EqualTo(seeGlowColor), "The glow color SEE had set must be restored.");
         }
 
         /// <summary>
