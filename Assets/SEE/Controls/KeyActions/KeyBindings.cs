@@ -6,6 +6,8 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.Layouts;
+using UnityEngine.InputSystem.Utilities;
 
 namespace SEE.Controls.KeyActions
 {
@@ -444,11 +446,47 @@ namespace SEE.Controls.KeyActions
                     "RightApple" => "RightMeta",
                     "LeftWindows" => "LeftMeta",
                     "RightWindows" => "RightMeta",
+                    "Print" => "PrintScreen",
+                    "Menu" => "ContextMenu",
+                    "AltGr" => "RightAlt",
                     _ => name
                 };
             }
 
-            return "<Keyboard>/" + char.ToLowerInvariant(name[0]) + name.Substring(1);
+            // Many KeyCodes have no counterpart on the Input System keyboard, e.g.,
+            // joystick buttons or shifted characters such as Exclaim or Hash.
+            return IsKeyboardControlName(name) ? "<Keyboard>/" + char.ToLowerInvariant(name[0]) + name.Substring(1) : null;
+        }
+
+        /// <summary>
+        /// Names and aliases of all controls of the Input System's keyboard layout (case-insensitive).
+        /// Loaded on first use.
+        /// </summary>
+        private static HashSet<string> keyboardControlNames;
+
+        /// <summary>
+        /// True if <paramref name="controlName"/> is the name or an alias of a control of the
+        /// Input System's keyboard layout, i.e., if <c>&lt;Keyboard&gt;/controlName</c> denotes
+        /// an existing key. The comparison is case-insensitive like Input System control paths.
+        /// </summary>
+        /// <param name="controlName">Control name to check, e.g., <c>printScreen</c>.</param>
+        /// <returns>True if the keyboard has such a control.</returns>
+        internal static bool IsKeyboardControlName(string controlName)
+        {
+            if (keyboardControlNames == null)
+            {
+                HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+                foreach (InputControlLayout.ControlItem control in InputSystem.LoadLayout("Keyboard").controls)
+                {
+                    names.Add(control.name.ToString());
+                    foreach (InternedString alias in control.aliases)
+                    {
+                        names.Add(alias.ToString());
+                    }
+                }
+                keyboardControlNames = names;
+            }
+            return !string.IsNullOrEmpty(controlName) && keyboardControlNames.Contains(controlName);
         }
 
         /// <summary>

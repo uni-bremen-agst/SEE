@@ -212,18 +212,20 @@ namespace SEE.Controls.KeyActions
             }
         }
 
-        /// <summary>Checks that an imported path is a syntactically valid keyboard control path.</summary>
+        /// <summary>Checks that an imported path is a valid path to an existing keyboard key.</summary>
         /// <param name="path">Control path to validate.</param>
-        /// <returns>True if the path parses as a keyboard control path.</returns>
+        /// <returns>True if the path parses as a keyboard control path and denotes an existing key.</returns>
         private static bool IsValidKeyboardBindingPath(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("<Keyboard>/", StringComparison.OrdinalIgnoreCase))
+            const string keyboardPrefix = "<Keyboard>/";
+            if (string.IsNullOrWhiteSpace(path) || !path.StartsWith(keyboardPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
             try
             {
-                return InputControlPath.Parse(path).Count() > 1;
+                return InputControlPath.Parse(path).Count() > 1
+                    && KeyBindings.IsKeyboardControlName(path.Substring(keyboardPrefix.Length));
             }
             catch (ArgumentException)
             {
