@@ -117,10 +117,17 @@ namespace SEE.Controls.KeyActions
         /// Checks whether the given key was pressed this frame using the Input System.
         /// </summary>
         /// <param name="key">Key whose press state is checked.</param>
-        /// <returns>True if the corresponding direct action was pressed this frame.</returns>
+        /// <returns>True if the corresponding direct action was pressed this frame
+        /// and <see cref="SEEInput.KeyboardShortcutsEnabled"/>.</returns>
+        /// <remarks>A key press triggers something on its own (e.g., Escape cancels), just like a
+        /// shortcut, so it is ignored while keyboard shortcuts are disabled, e.g., while the user
+        /// types into an input field or rebinds a key. <see cref="IsKeyPressed"/> and
+        /// <see cref="IsKeyUp"/> are not affected: a held modifier only modifies mouse
+        /// interactions, and a release must still be seen to end what the press started.</remarks>
         internal static bool IsKeyDown(Key key)
         {
-            return TryGetDirectKeyAction(key, out InputAction action) && action.WasPressedThisFrame();
+            return SEEInput.KeyboardShortcutsEnabled
+                && TryGetDirectKeyAction(key, out InputAction action) && action.WasPressedThisFrame();
         }
 
         /// <summary>
