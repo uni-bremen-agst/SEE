@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import uuid
 
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
@@ -36,10 +38,16 @@ OUTPUT_TAIL_LINES = 40
 MAX_LINE_LENGTH = 64 * 1024
 """Longer output lines are cut (in bytes while reading)."""
 MAX_HITS_LIMIT = 10_000
+LAST_HITS = 10
+"""At most this many of the hits after the first max_hits are kept and shown as last_hits."""
 """Upper bound for max_hits, so the kept hits stay small."""
 READ_SIZE = 64 * 1024
+STOP_CHECK_S = 0.05
+"""How often run_command checks whether the command must be stopped, in seconds."""
 READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
+LOGPOINT_POLL_S = 0.25
+"""How often probe_run asks SEE for the output of logpoints, in seconds."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
 
@@ -303,8 +311,9 @@ class OutputCollector:
     """Takes the output of the command line by line and keeps only what the answer needs.
 
     The output is never kept as a whole, so a probe in a hot loop cannot exhaust the memory:
-    only the first max_hits hits and the last OUTPUT_TAIL_LINES lines without a marker are kept;
-    the other hits are only counted. Lines are cut to MAX_LINE_LENGTH characters.
+    only the first max_hits hits, the last LAST_HITS hits after them and the last OUTPUT_TAIL_LINES
+    lines without a marker are kept; the other hits are only counted. Lines are cut to
+    MAX_LINE_LENGTH characters. limit_reached is set once max_hits hits were seen.
     probes: the normalized probes (dicts with file, line, expressions), indexed by probe id.
     """
 
@@ -314,7 +323,9 @@ class OutputCollector:
         self.hits = []
         self.total = 0
         self.counts = [0] * len(probes)
+        self.last = collections.deque(maxlen=LAST_HITS)
         self.tail = collections.deque(maxlen=OUTPUT_TAIL_LINES)
+        self.limit_reached = threading.Event()
         self.closed = False
         self.lock = threading.Lock()
 
@@ -341,9 +352,21 @@ class OutputCollector:
         self.total += 1
         self.counts[probe_id] += 1
         if len(self.hits) < self.max_hits:
-            probe = self.probes[probe_id]
-            values = {expression: shorten(value) for expression, value in zip(probe["expressions"], fields[1:])}
-            self.hits.append({"seq": self.total, "file": probe["file"], "line": probe["line"], "values": values})
+            self.hits.append(self._hit(self.total, probe_id, fields[1:]))
+        else:
+            self.last.append((self.total, probe_id, fields[1:]))  # turned into hits only when asked for
+        if self.total >= self.max_hits:
+            self.limit_reached.set()
+
+    def _hit(self, seq, probe_id, values):
+        probe = self.probes[probe_id]
+        return {"seq": seq, "file": probe["file"], "line": probe["line"],
+                "values": {expression: shorten(value) for expression, value in zip(probe["expressions"], values)}}
+
+    def last_hits(self):
+        """The last LAST_HITS hits after the first max_hits, oldest first."""
+        with self.lock:
+            return [self._hit(*entry) for entry in self.last]
 
     def read(self, stream):
         """Reads stream (bytes) to its end and adds its lines; a line longer than MAX_LINE_LENGTH bytes is cut."""
@@ -370,34 +393,141 @@ class OutputCollector:
         return "\n".join(self.tail)
 
 
-def run_command(command, directory, timeout_s, collector):
-    """Runs command in the system shell in directory; returns (exit code or None, timed out).
+def run_command(command, directory, timeout_s, collector, shell=True):
+    """Runs command in directory; returns (exit code or None, why it was stopped or None).
 
+    command is a string for the system shell, or (with shell false) a list of arguments.
     stdout and stderr are merged, so the marker lines keep their order relative to the program
-    output. The output is passed to collector while the command runs.
+    output. The output is passed to collector while the command runs. The command and all
+    processes it started are killed after timeout_s ("timeout") or as soon as the collector has
+    seen max_hits hits ("hit_limit"), so a program that hangs in a probed loop answers at once.
     """
     process = subprocess.Popen(
-        command, shell=True, cwd=directory,
+        command, shell=shell, cwd=directory,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
         start_new_session=os.name != "nt",
     )
     reader = threading.Thread(target=collector.read, args=(process.stdout,), daemon=True)
     reader.start()
-    try:
-        process.wait(timeout=timeout_s)
-        timed_out = False
-    except subprocess.TimeoutExpired:
+    deadline = time.monotonic() + timeout_s
+    stopped = None
+    while stopped is None:
+        try:
+            process.wait(timeout=max(0.0, min(STOP_CHECK_S, deadline - time.monotonic())))
+            break
+        except subprocess.TimeoutExpired:
+            if collector.limit_reached.is_set():
+                stopped = "hit_limit"
+            elif time.monotonic() >= deadline:
+                stopped = "timeout"
+    if stopped:
         kill_tree(process)
         process.wait()
-        timed_out = True
     # A process the command left running in the background may keep the output open;
     # its output is not waited for.
     reader.join(READER_GRACE_S)
     collector.close()
     if not reader.is_alive():
         process.stdout.close()
-    return (None if timed_out else process.returncode), timed_out
+    return (None if stopped else process.returncode), stopped
+
+
+class LocalRunner:
+    """Runs the command directly on this computer, in the system shell (cmd.exe on Windows)."""
+
+    name = "local"
+
+    def check(self):
+        """Raises ProbeError if the runner cannot be used; nothing to check for local runs."""
+
+    def run(self, command, directory, timeout_s, collector):
+        """Runs command in directory; returns (exit code or None, why stopped or None). See run_command."""
+        return run_command(command, directory, timeout_s, collector)
+
+
+class DockerRunner:
+    """Runs the command in a throw-away Docker container instead of on this computer.
+
+    The container has no network, sees only the disposable copy (mounted at /work, its working
+    directory), runs without capabilities and with limited memory, processes and CPUs, and is
+    removed afterwards; on timeout or at the hit limit it is killed. The command runs in /bin/sh.
+    """
+
+    name = "docker"
+    MOUNT = "/work"
+    MEMORY = "2g"
+    PIDS = "512"
+    CPUS = "2"
+
+    def __init__(self, image, docker="docker"):
+        if not isinstance(image, str) or not image.strip() or image.startswith("-"):
+            raise ProbeError("runner 'docker' needs image, e.g. 'mcr.microsoft.com/dotnet/sdk:8.0' "
+                             "or 'python:3.12-slim'.")
+        self.image = image.strip()
+        self.docker = docker
+        self.container = f"see-probe-{uuid.uuid4().hex[:12]}"
+
+    def check(self):
+        """Raises ProbeError if Docker is not running or the image is not on this computer.
+
+        Images are never pulled here: a pull needs the network and may take longer than the run.
+        """
+        try:
+            info = subprocess.run([self.docker, "info", "--format", "{{.ServerVersion}}"],
+                                  capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ProbeError(f"Docker is not available ({error}); install and start Docker, "
+                             "or use runner 'local'.") from None
+        if info.returncode != 0:
+            raise ProbeError("The Docker engine is not running; start Docker Desktop (or the Docker service), "
+                             "or use runner 'local'.")
+        image = subprocess.run([self.docker, "image", "inspect", "--format", "{{.Id}}", self.image],
+                               capture_output=True, timeout=30)
+        if image.returncode != 0:
+            raise ProbeError(f"The Docker image '{self.image}' is not on this computer. Ask the user to run "
+                             f"'docker pull {self.image}' once; probe_run does not download images.")
+
+    def arguments(self, command, directory):
+        """The arguments of docker run for command in the copy directory."""
+        arguments = [
+            self.docker, "run", "--rm", "--name", self.container,
+            "--network", "none",
+            "--pull", "never",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--memory", self.MEMORY, "--pids-limit", self.PIDS, "--cpus", self.CPUS,
+            "--volume", f"{os.path.abspath(directory)}:{self.MOUNT}",
+            "--workdir", self.MOUNT,
+            # Writable home for tools such as dotnet and pip, which the image's user may lack.
+            "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+            "--env", "DOTNET_NOLOGO=1", "--env", "PYTHONUNBUFFERED=1",
+        ]
+        if hasattr(os, "getuid"):
+            # Files the build writes into the copy must stay deletable by this user.
+            arguments += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        return arguments + ["--entrypoint", "/bin/sh", self.image, "-c", command]
+
+    def run(self, command, directory, timeout_s, collector):
+        """Runs command in a container; returns (exit code or None, why stopped or None). See run_command."""
+        try:
+            return run_command(self.arguments(command, directory), directory, timeout_s, collector, shell=False)
+        finally:
+            # Killing the docker client does not stop the container; remove it in any case,
+            # without hiding the result of the run if that fails.
+            try:
+                subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+
+def make_runner(arguments):
+    """The runner the arguments ask for: runner 'local' (default) or 'docker' with image."""
+    runner = arguments.get("runner") or "local"
+    if runner == "local":
+        return LocalRunner()
+    if runner == "docker":
+        return DockerRunner(arguments.get("image"))
+    raise ProbeError(f"Unknown runner '{runner}'; use 'local' or 'docker'.")
 
 
 def parse_hits(output, probes, max_hits):
@@ -549,40 +679,183 @@ def positive_int(arguments, name, default):
     return number
 
 
+def logpoint_message(probe_id, expressions):
+    """The DAP log message of a logpoint: the marker line of an inserted statement, with each
+    expression in braces, which the debug adapter replaces by its value."""
+    return f"{MARKER}\t{probe_id}" + "".join("\t{" + expression + "}" for expression in expressions)
+
+
+def see_json(see, tool, args):
+    """Sends a command to SEE; returns its answer as a dict, or None if SEE sent no JSON (e.g. not reachable)."""
+    _, text = see(tool, args)
+    try:
+        answer = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock=None, only_session_program=False):
+    """Runs the probes as logpoints in SEE's running debug session instead of inserting statements.
+
+    The debug adapter logs each probe's expressions without stopping and without changing any
+    file; no command runs. If the debuggee is paused, it is continued. Waits until it ends, pauses
+    (e.g. at a breakpoint of the user) or timeout_s passes, then removes the logpoints.
+    With only_session_program, SEE refuses the logpoints unless every probed file belongs to the
+    debugged program (lies in its project folder), so that an unrelated program is not continued.
+    Returns (answer, None), or (None, reason) if logpoints cannot be used.
+    sleep and clock replace time.sleep and time.monotonic in tests.
+    """
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    # The debug adapter evaluates {...} in a log message, so an expression must not contain braces.
+    braced = [e for p in probes for e in p["expressions"] if "{" in e or "}" in e]
+    if braced:
+        return None, f"The expression {braced[0]!r} contains a brace, which a logpoint message cannot hold."
+    root = arguments.get("root")
+    wanted = [{"file": os.path.join(root, p["file"]) if root else p["file"], "line": p["line"],
+               "message": logpoint_message(i, p["expressions"])} for i, p in enumerate(probes)]
+    request = {"probes": wanted}
+    if only_session_program:
+        request["only_session_program"] = True
+    answer = see_json(see, "logpoints_set", request)
+    if answer is None:
+        return None, "SEE is not reachable."
+    if not answer.get("ok"):
+        problems = [f"{p.get('file')}:{p.get('line')}: {p.get('message')}"
+                    for p in answer.get("probes", []) if not p.get("ok")]
+        return None, answer.get("message", "Logpoints are not available.") + (f" ({'; '.join(problems)})" if problems else "")
+
+    try:
+        notes = []
+        for probe, located in zip(probes, answer.get("probes", [])):
+            probe["file"] = located.get("path") or probe["file"]
+            if not located.get("ok"):
+                notes.append(f"{probe['file']}:{probe['line']}: {located.get('message')}")
+        if not answer.get("running") and not answer.get("request_pending"):
+            continued = see_json(see, "debug_continue", {})
+            if not (continued or {}).get("ok"):
+                notes.append(f"Could not continue the paused debuggee: {(continued or {}).get('message')}")
+
+        collector = OutputCollector(probes, max_hits)
+        dropped = 0
+        stopped_by = "timeout"
+        deadline = clock() + timeout_s
+        while True:
+            sleep(LOGPOINT_POLL_S)
+            poll = see_json(see, "logpoints_poll", {})
+            if poll is None:
+                stopped_by = "SEE not reachable"
+                break
+            for line in poll.get("lines", []):
+                collector.add_line(line)
+            dropped += poll.get("dropped", 0) or 0
+            if poll.get("ended"):
+                stopped_by = "the debug session ended"
+                break
+            if collector.limit_reached.is_set():
+                stopped_by = (f"the hit limit max_hits={max_hits} was reached (the debuggee keeps running "
+                              "without the logpoints)")
+                break
+            if not poll.get("running") and not poll.get("request_pending"):
+                stopped_by = f"the debuggee paused ({poll.get('stop_reason') or 'stopped'})"
+                break
+            if clock() >= deadline:
+                break
+    finally:
+        see_json(see, "logpoints_clear", {})
+
+    hits, total, last_hits = collector.hits, collector.total, collector.last_hits()
+    for probe, count in zip(probes, collector.counts):
+        probe["hits"] = count
+        del probe["language"]
+    path, see_message = show_in_see(see, "", probes, hits, arguments.get("show_path", True)) \
+        if hits else ([], "SEE not used: no hits.")
+    timed_out = stopped_by == "timeout"
+    message = (f"{total} hit(s) from logpoints in SEE's debug session"
+               + (f", showing the first {max_hits}" if total > max_hits else "")
+               + (f"; {dropped} more were dropped because SEE could not keep them" if dropped else "")
+               + f". Stopped waiting: {stopped_by if not timed_out else f'after {timeout_s} s'}.")
+    result = {
+        "ok": total > 0 or not timed_out,
+        "message": message,
+        "mode": "logpoints",
+        "timed_out": timed_out,
+        "stopped_by": stopped_by,
+        "hits_total": total,
+        "hits": hits,
+        "probes": probes,
+        "path": path,
+        "see": see_message,
+    }
+    if last_hits:
+        result["last_hits"] = last_hits
+    if notes:
+        result["notes"] = notes
+    return result, None
+
+
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
+    mode auto (default) inserts log statements (which need command), unless SEE's debug session
+    supports logpoints and debugs the program the probed files belong to; then it uses logpoints.
+    mode logpoints uses logpoints in any debug session; mode source never does.
     Returns the answer as a dict; ok is false if the probes could not run or the command failed
     without reaching any probe.
     """
     command = arguments.get("command")
-    if not isinstance(command, str) or not command.strip():
-        raise ProbeError("command (the shell command that builds and runs the program) is required.")
+    has_command = isinstance(command, str) and bool(command.strip())
+    mode = arguments.get("mode") or "auto"
+    if mode not in ("auto", "source", "logpoints"):
+        raise ProbeError(f"Unknown mode '{mode}'; use auto, source or logpoints.")
     probes = normalize_probes(arguments.get("probes"))
+    fallback = None
+    if mode in ("auto", "logpoints"):
+        timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+        max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
+        answer, fallback = run_logpoints(arguments, probes, see, timeout_s, max_hits,
+                                         only_session_program=mode == "auto")
+        if answer is not None:
+            return answer
+        if mode == "logpoints" or not has_command:
+            raise ProbeError(f"Logpoints cannot be used: {fallback} Give command to insert log statements "
+                             "into a copy of the project instead.")
+    if not has_command:
+        raise ProbeError("command (the shell command that builds and runs the program) is required.")
     # Without root, the project is the one loaded in SEE, not the folder the MCP server runs in.
     project_root = os.path.abspath(arguments.get("root") or project_root_from_see(probes, see))
     if not os.path.isdir(project_root):
         raise ProbeError(f"Project folder not found: {project_root}")
     timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
     max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
+    runner = make_runner(arguments)
+    runner.check()
 
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
         collector = OutputCollector(probes, max_hits)
-        exit_code, timed_out = run_command(command, copy.root, timeout_s, collector)
+        exit_code, stopped = runner.run(command, copy.root, timeout_s, collector)
     finally:
         copy.close()
 
-    hits, total, counts = collector.hits, collector.total, collector.counts
+    hits, total, counts, last_hits = collector.hits, collector.total, collector.counts, collector.last_hits()
     for probe, count in zip(probes, counts):
         probe["hits"] = count
         del probe["language"]
     path, see_message = show_in_see(see, project_root, probes, hits, arguments.get("show_path", True)) \
         if hits else ([], "SEE not used: no hits.")
 
+    timed_out = stopped == "timeout"
     failed = total == 0 and (timed_out or exit_code != 0)
-    if timed_out:
+    if stopped == "hit_limit":
+        message = (f"Stopped the program when the hit limit max_hits={max_hits} was reached; {total} hit(s) "
+                   f"were counted until it ended. Showing the first {len(hits)}"
+                   + (f" and the last {len(last_hits)} (last_hits: where the program was when stopped)"
+                      if last_hits else "")
+                   + ". Raise max_hits to let it run further.")
+    elif timed_out:
         message = f"Timed out after {timeout_s} s; {total} hit(s) before that."
     elif total == 0:
         message = (f"The command failed with exit code {exit_code} before any probe was reached "
@@ -596,14 +869,20 @@ def run_probes(arguments, see):
         "mode": "source",
         "root": project_root,
         "copy": copy.kind,
+        "runner": runner.name,
         "exit_code": exit_code,
         "timed_out": timed_out,
+        "stopped_at_hit_limit": stopped == "hit_limit",
         "hits_total": total,
         "hits": hits,
         "probes": probes,
         "path": path,
         "see": see_message,
     }
+    if last_hits:
+        answer["last_hits"] = last_hits
+    if fallback:
+        answer["logpoints_not_used"] = fallback
     if failed or total == 0 or exit_code != 0:
         answer["output_tail"] = collector.tail_text()
     return answer
@@ -631,14 +910,32 @@ TOOL = {
         "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
-        "from an inserted line: move the probe)."
+        "from an inserted line: move the probe). If SEE's debug session supports logpoints and the probed "
+        "files belong to the debugged program (mode auto), or with mode logpoints, the probes become "
+        "logpoints in that program instead: no file is changed, command is not run, a paused debuggee is "
+        "continued, and probe_run waits until it ends or pauses (at most timeout_s). Otherwise it inserts "
+        "log statements and runs command."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
             "command": {"type": "string",
-                        "description": "Shell command that builds and runs the program, executed in the copy "
-                                       "of root (cmd.exe on Windows, so chain with &&)."},
+                        "description": "Needed unless logpoints are used. Shell command that builds and runs "
+                                       "the program, executed in the copy "
+                                       "of root (runner local: cmd.exe on Windows, so chain with &&; "
+                                       "runner docker: /bin/sh in the container)."},
+            "mode": {"type": "string", "enum": ["auto", "logpoints", "source"],
+                     "description": "auto (default): inserted log statements (needs command), or logpoints "
+                                    "if SEE's debug session supports them and debugs the program the probed "
+                                    "files belong to. logpoints: logpoints in SEE's debug session whatever it "
+                                    "debugs. source: always inserted log statements."},
+            "runner": {"type": "string", "enum": ["local", "docker"],
+                       "description": "Where the command runs. local (default): on this computer. docker: in a "
+                                      "throw-away container without network that sees only the copy; needs image "
+                                      "and a running Docker. Prefer docker for untrusted projects."},
+            "image": {"type": "string",
+                      "description": "Docker image for runner docker, already pulled, e.g. "
+                                     "'mcr.microsoft.com/dotnet/sdk:8.0' or 'python:3.12-slim'."},
             "root": {"type": "string",
                      "description": "Project folder. Default: the source code directory of the SEE city "
                                     "whose graph contains the probed files (see status)."},
@@ -658,11 +955,15 @@ TOOL = {
                 },
             },
             "timeout_s": {"type": "integer", "description": f"Time limit in seconds (default {DEFAULT_TIMEOUT_S})."},
-            "max_hits": {"type": "integer", "description": f"Maximum hits returned (default {DEFAULT_MAX_HITS}, "
-                                                                f"at most {MAX_HITS_LIMIT}); further hits are only counted."},
+            "max_hits": {"type": "integer", "description": f"Hit limit (default {DEFAULT_MAX_HITS}, at most "
+                                                                f"{MAX_HITS_LIMIT}). Once it is reached, the program is "
+                                                                "stopped (with logpoints: probe_run stops waiting); the "
+                                                                "first max_hits hits are returned, and last_hits shows "
+                                                                f"up to {LAST_HITS} later ones: where the program was "
+                                                                "then. Raise it if later code must be reached."},
             "show_path": {"type": "boolean", "description": "Show the execution path in SEE (default true)."},
         },
-        "required": ["command", "probes"],
+        "required": ["probes"],
     },
 }
 

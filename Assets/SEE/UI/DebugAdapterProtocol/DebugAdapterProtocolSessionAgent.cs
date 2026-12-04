@@ -199,6 +199,173 @@ namespace SEE.UI.DebugAdapterProtocol
             executionPending = false;
         }
 
+        #region Logpoints
+
+        /// <summary>
+        /// Starts every line a logpoint of the AI agent's probe_run writes (the same marker as its
+        /// inserted log statements); such output is collected for the agent, not shown in the console.
+        /// </summary>
+        internal const string ProbeMarker = "@@SEE-PROBE@@";
+
+        /// <summary>At most this many logpoint lines are kept until the agent fetches them.</summary>
+        internal const int MaxLogpointLines = 10000;
+
+        /// <summary>Whether the debug adapter supports logpoints (<see cref="SourceBreakpoint.LogMessage"/>).</summary>
+        internal bool SupportsLogPoints => capabilities?.SupportsLogPoints == true;
+
+        /// <summary>
+        /// The logpoints of the agent by path (in the form of <see cref="DebugBreakpointManager"/>)
+        /// and line. They are sent to the adapter together with the user's breakpoints, but are not
+        /// shown in code windows. Main thread only.
+        /// </summary>
+        private readonly Dictionary<string, Dictionary<int, SourceBreakpoint>> logpoints = new();
+
+        /// <summary>Output lines of logpoints not yet fetched by the agent (written by the adapter's thread).</summary>
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> logpointLines = new();
+
+        /// <summary>Number of lines in <see cref="logpointLines"/>.</summary>
+        private int logpointLineCount;
+
+        /// <summary>Number of logpoint lines dropped because <see cref="MaxLogpointLines"/> were waiting.</summary>
+        private int droppedLogpointLines;
+
+        /// <summary>Whether the agent has logpoints set.</summary>
+        internal bool HasLogpoints => logpoints.Count > 0;
+
+        /// <summary>
+        /// Sets the agent's logpoints, replacing earlier ones, and sends them to the debug adapter.
+        /// A line with a breakpoint of the user keeps that breakpoint; its logpoint is skipped.
+        /// </summary>
+        /// <param name="wanted">Path (as <see cref="DebugBreakpointManager"/> stores it), line and log message.</param>
+        /// <returns>The logpoints skipped because of a breakpoint of the user.</returns>
+        internal List<(string path, int line)> SetLogpoints(IEnumerable<(string path, int line, string message)> wanted)
+        {
+            HashSet<string> changed = new(logpoints.Keys);
+            logpoints.Clear();
+            List<(string path, int line)> skipped = new();
+            foreach ((string path, int line, string message) in wanted)
+            {
+                if (DebugBreakpointManager.Breakpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> user)
+                    && user.ContainsKey(line))
+                {
+                    skipped.Add((path, line));
+                    continue;
+                }
+                if (!logpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> lines))
+                {
+                    logpoints.Add(path, lines = new());
+                }
+                lines[line] = new SourceBreakpoint { Line = line, LogMessage = message };
+                changed.Add(path);
+            }
+            // The adapter's thread may add lines meanwhile, so count each removal.
+            while (logpointLines.TryDequeue(out _))
+            {
+                System.Threading.Interlocked.Decrement(ref logpointLineCount);
+            }
+            System.Threading.Interlocked.Exchange(ref droppedLogpointLines, 0);
+            foreach (string path in changed)
+            {
+                SendBreakpoints(path);
+            }
+            return skipped;
+        }
+
+        /// <summary>Removes the agent's logpoints from the debug adapter.</summary>
+        internal void ClearLogpoints()
+        {
+            List<string> paths = logpoints.Keys.ToList();
+            logpoints.Clear();
+            foreach (string path in paths)
+            {
+                SendBreakpoints(path);
+            }
+        }
+
+        /// <summary>
+        /// The logpoint lines written since the last call, and how many were dropped meanwhile
+        /// because the agent did not fetch them in time.
+        /// </summary>
+        /// <param name="dropped">The number of dropped lines.</param>
+        /// <returns>The lines, oldest first.</returns>
+        internal List<string> TakeLogpointLines(out int dropped)
+        {
+            List<string> lines = new();
+            while (logpointLines.TryDequeue(out string line))
+            {
+                lines.Add(line);
+                System.Threading.Interlocked.Decrement(ref logpointLineCount);
+            }
+            dropped = System.Threading.Interlocked.Exchange(ref droppedLogpointLines, 0);
+            return lines;
+        }
+
+        /// <summary>
+        /// Takes the lines of <paramref name="output"/> that a logpoint of the agent wrote and
+        /// returns the rest, which is shown in the console as usual. Called on the adapter's thread.
+        /// </summary>
+        /// <param name="output">The output of an output event.</param>
+        /// <returns>The output without logpoint lines; null if nothing is left.</returns>
+        private string CollectLogpointOutput(string output)
+        {
+            if (output == null || !output.Contains(ProbeMarker))
+            {
+                return output;
+            }
+            List<string> rest = new();
+            foreach (string line in output.Split('\n'))
+            {
+                if (!line.Contains(ProbeMarker))
+                {
+                    rest.Add(line);
+                }
+                else if (System.Threading.Interlocked.Increment(ref logpointLineCount) <= MaxLogpointLines)
+                {
+                    logpointLines.Enqueue(line.TrimEnd('\r'));
+                }
+                else
+                {
+                    System.Threading.Interlocked.Decrement(ref logpointLineCount);
+                    System.Threading.Interlocked.Increment(ref droppedLogpointLines);
+                }
+            }
+            return rest.All(line => string.IsNullOrWhiteSpace(line)) ? null : string.Join("\n", rest);
+        }
+
+        /// <summary>
+        /// Sends the breakpoints of <paramref name="path"/> to the debug adapter: the user's
+        /// breakpoints and the agent's logpoints on other lines. Main thread only.
+        /// </summary>
+        /// <param name="path">The path, as <see cref="DebugBreakpointManager"/> stores it.</param>
+        private void SendBreakpoints(string path)
+        {
+            actions.Enqueue(() =>
+            {
+                adapterHost.SendRequest(new SetBreakpointsRequest
+                {
+                    Source = new Source { Path = path, Name = path },
+                    Breakpoints = BreakpointsToSend(path),
+                }, _ => { });
+            });
+        }
+
+        /// <summary>The user's breakpoints of <paramref name="path"/> plus the agent's logpoints on other lines.</summary>
+        /// <param name="path">The path, as <see cref="DebugBreakpointManager"/> stores it.</param>
+        /// <returns>The breakpoints to send.</returns>
+        private List<SourceBreakpoint> BreakpointsToSend(string path)
+        {
+            List<SourceBreakpoint> result = DebugBreakpointManager.Breakpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> user)
+                ? user.Values.ToList()
+                : new();
+            if (logpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> agent))
+            {
+                result.AddRange(agent.Values.Where(l => user == null || !user.ContainsKey(l.Line)));
+            }
+            return result;
+        }
+
+        #endregion
+
         /// <summary>The breakpoints of <see cref="DebugBreakpointManager"/> as (path, line) pairs.</summary>
         /// <returns>All breakpoints, ordered by path and line.</returns>
         internal static IEnumerable<(string path, int line)> AllBreakpoints() =>

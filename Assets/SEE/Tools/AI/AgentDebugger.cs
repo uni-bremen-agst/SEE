@@ -1,11 +1,14 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Collections.Generic;
+using Cysharp.Threading.Tasks;
 using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using Newtonsoft.Json.Linq;
+using SEE.Game.City;
 using SEE.Graphs;
 using SEE.UI.DebugAdapterProtocol;
+using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
 
 namespace SEE.Tools.AI
@@ -47,6 +50,7 @@ namespace SEE.Tools.AI
             {
                 ["ok"] = true,
                 ["session"] = session != null,
+                ["adapter"] = AdapterState(),
                 ["breakpoints"] = new JArray(DebugAdapterProtocolSession.AllBreakpoints()
                                                  .Select(b => new JObject { ["file"] = b.path, ["line"] = b.line }))
             };
@@ -144,6 +148,347 @@ namespace SEE.Tools.AI
                     : " It is sent to the debug adapter when a debug session starts.";
             }
             return new() { ["ok"] = true, ["message"] = message, ["file"] = path, ["line"] = line.Value };
+        }
+
+        /// <summary>
+        /// Fills the launch configuration of the .NET debug adapter (netcoredbg) and starts a
+        /// debug session, like the user would with the launch dialog and the Run button.
+        /// Returns once the session is created; it initializes during the next frames.
+        /// </summary>
+        /// <param name="adapterName">Name of the debug adapter; only "Netcore" (the default) can be
+        /// configured by the agent.</param>
+        /// <param name="program">The program's dll: absolute, or relative to <paramref name="cwd"/>.</param>
+        /// <param name="cwd">Working directory of the program; default: the folder of the program.</param>
+        /// <param name="arguments">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        /// <returns>The JSON answer.</returns>
+        internal JObject Start(string adapterName, string program, string cwd, IList<string> arguments, bool stopAtEntry)
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (!string.IsNullOrWhiteSpace(adapterName)
+                && !string.Equals(adapterName.Trim(), adapter.Name, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"Only the '{adapter.Name}' adapter (netcoredbg, for .NET programs) can be "
+                                                + "started by the agent; ask the user to start other adapters with SEE's Run button.");
+            }
+            if (DebugAdapterProtocolManager.ActiveSession != null)
+            {
+                return AgentCommandServer.Error("A debug session is already running; use debug_status.");
+            }
+            if (string.IsNullOrWhiteSpace(program))
+            {
+                return AgentCommandServer.Error("debug_start needs program: the dll of the built .NET program "
+                                                + "(e.g. bin/Debug/net8.0/App.dll).");
+            }
+            if (!string.IsNullOrWhiteSpace(cwd) && !Path.IsPathRooted(cwd))
+            {
+                return AgentCommandServer.Error($"cwd must be an absolute path, got '{cwd}'.");
+            }
+            if (!Path.IsPathRooted(program) && string.IsNullOrWhiteSpace(cwd))
+            {
+                return AgentCommandServer.Error("program must be absolute unless cwd is given.");
+            }
+            string programPath;
+            string workingDirectory;
+            try
+            {
+                programPath = Path.GetFullPath(Path.IsPathRooted(program) || string.IsNullOrWhiteSpace(cwd)
+                                                   ? program : Path.Combine(cwd, program));
+                workingDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(cwd) ? Path.GetDirectoryName(programPath) : cwd);
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException or PathTooLongException)
+            {
+                return AgentCommandServer.Error($"Invalid path: {e.Message}");
+            }
+            if (!File.Exists(programPath))
+            {
+                return AgentCommandServer.Error($"Program not found: {programPath}. Build the project first.");
+            }
+            if (!programPath.EndsWith(".dll", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"netcoredbg launches the program's .dll, not '{Path.GetFileName(programPath)}'.");
+            }
+            if (!Directory.Exists(workingDirectory))
+            {
+                return AgentCommandServer.Error($"Working directory not found: {workingDirectory}");
+            }
+            if (!DebugAdapterInstaller.IsInstalled(adapter))
+            {
+                return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}. "
+                                                + "Call debug_install_adapter; SEE then asks the user for consent.");
+            }
+
+            adapter.ConfigureLaunch(programPath, workingDirectory, arguments, stopAtEntry);
+            AbstractSEECity city = CityContaining(programPath) ?? CityContaining(workingDirectory);
+            if (!DebugAdapterProtocolManager.TryStart(adapter, city, out string problem))
+            {
+                return AgentCommandServer.Error(problem);
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"Debug session starting for {programPath}"
+                              + (stopAtEntry ? " (stops at entry)" : "")
+                              + ". Breakpoints already set are sent to it. Call debug_status to see when it stops.",
+                ["program"] = programPath,
+                ["cwd"] = workingDirectory,
+                ["city"] = city != null ? city.name : null
+            };
+        }
+
+        /// <summary>
+        /// Asks the user in SEE whether to install the .NET debug adapter netcoredbg (pinned
+        /// version, SHA256-checked) and installs it if they agree. Returns at once.
+        /// </summary>
+        /// <returns>The JSON answer; the outcome is reported by <see cref="Status"/>.</returns>
+        internal JObject InstallAdapter()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (DebugAdapterInstaller.IsInstalled(adapter))
+            {
+                return new() { ["ok"] = true, ["message"] = $"netcoredbg is already installed in {adapter.AdapterWorkingDirectory}." };
+            }
+            if (!DebugAdapterInstaller.IsBusy)
+            {
+                DebugAdapterInstaller.AskAndInstallAsync(adapter, "The AI agent (Ask SEE)").Forget();
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"SEE asks the user whether to install netcoredbg {DebugAdapterPackage.Version}. "
+                              + "Nothing is installed without their consent. Call debug_status to see the outcome "
+                              + "(adapter.install_state).",
+                ["install_state"] = DebugAdapterInstaller.State.ToString()
+            };
+        }
+
+        /// <summary>Whether the .NET debug adapter is installed and how its installation stands.</summary>
+        /// <returns>JSON with installed, folder, install_state and install_message.</returns>
+        private static JObject AdapterState()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            return new()
+            {
+                ["name"] = adapter.Name,
+                ["installed"] = DebugAdapterInstaller.IsInstalled(adapter),
+                ["folder"] = adapter.AdapterWorkingDirectory,
+                ["install_state"] = DebugAdapterInstaller.State.ToString(),
+                ["install_message"] = DebugAdapterInstaller.Message
+            };
+        }
+
+        /// <summary>The city whose source code directory contains <paramref name="path"/>, or null.</summary>
+        /// <param name="path">An absolute path.</param>
+        /// <returns>The city with the longest such directory.</returns>
+        private static AbstractSEECity CityContaining(string path)
+        {
+            string normalized = path.Replace('\\', '/').TrimEnd('/') + "/";
+            return UnityEngine.Object.FindObjectsByType<AbstractSEECity>(UnityEngine.FindObjectsSortMode.None)
+                              .Select(c => (city: c, directory: SourceLocator.SourceDirectoryOf(c)))
+                              .Where(c => c.directory != null)
+                              .Select(c => (c.city, directory: c.directory.Replace('\\', '/').TrimEnd('/') + "/"))
+                              .Where(c => normalized.StartsWith(c.directory, System.StringComparison.OrdinalIgnoreCase))
+                              .OrderByDescending(c => c.directory.Length)
+                              .Select(c => c.city)
+                              .FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Sets logpoints for probe_run in the running debug session (replacing earlier ones):
+        /// each logs its message, with {expressions} evaluated by the debug adapter, instead of
+        /// stopping. Used by probe_run, not offered to the agent as a tool of its own.
+        /// </summary>
+        /// <param name="args">"probes": objects with file, line and message; "only_session_program":
+        /// if true, nothing is set unless every file lies in the project folder of the debugged program.</param>
+        /// <returns>The JSON answer: per probe its absolute file, or why it was not set; "supported"
+        /// is false if there is no session or the adapter cannot log.</returns>
+        internal JObject SetLogpoints(JObject args)
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session == null || !session.IsReady)
+            {
+                return Unsupported(session == null ? "No debug session runs." : "The debug session is still starting.");
+            }
+            if (!session.SupportsLogPoints)
+            {
+                return Unsupported("The debug adapter does not support logpoints.");
+            }
+            if (args["probes"] is not JArray probes || probes.Count == 0)
+            {
+                return AgentCommandServer.Error("logpoints_set needs probes: [{file, line, message}].");
+            }
+
+            List<(string path, int line, string message)> wanted = new();
+            JArray results = new();
+            foreach (JObject probe in probes.OfType<JObject>())
+            {
+                string file = (string)probe["file"];
+                int line = probe["line"]?.Type == JTokenType.Integer ? (int)probe["line"] : 0;
+                string message = (string)probe["message"];
+                JObject result = new() { ["file"] = file, ["line"] = line };
+                results.Add(result);
+                if (string.IsNullOrWhiteSpace(file) || line < 1 || string.IsNullOrEmpty(message))
+                {
+                    result["ok"] = false;
+                    result["message"] = "Needs file, line (at least 1) and message.";
+                }
+                else if (!TryAbsolutePath(file, line, out string path, out string problem)
+                         || !TryCheckLine(path.Replace('\\', Path.DirectorySeparatorChar), line, out problem))
+                {
+                    result["ok"] = false;
+                    result["message"] = problem;
+                }
+                else
+                {
+                    result["ok"] = true;
+                    result["path"] = path;
+                    wanted.Add((path, line, message));
+                }
+            }
+            if (results.Count != probes.Count)
+            {
+                return AgentCommandServer.Error("Each probe must be an object with file, line and message.");
+            }
+            if (wanted.Count == probes.Count && ((bool?)args["only_session_program"] ?? false))
+            {
+                // probe_run's default mode: logpoints only for the program being debugged.
+                string directory = SessionProjectDirectory(session, out string why);
+                string outside = directory == null ? null
+                    : wanted.Select(w => w.path).FirstOrDefault(p => !IsInside(p, directory));
+                if (directory == null || outside != null)
+                {
+                    return new()
+                    {
+                        ["ok"] = false,
+                        ["supported"] = true,
+                        ["in_session_program"] = false,
+                        ["message"] = directory == null
+                            ? $"It is unknown which files belong to the debugged program: {why}"
+                            : $"{outside} is not part of the debugged program (its project folder is {directory}).",
+                        ["probes"] = results
+                    };
+                }
+            }
+            if (wanted.Count < probes.Count)
+            {
+                // All or nothing: probe_run then falls back to inserted log statements.
+                return new()
+                {
+                    ["ok"] = false,
+                    ["supported"] = true,
+                    ["message"] = "Not every probe could be set as a logpoint.",
+                    ["probes"] = results
+                };
+            }
+            List<(string path, int line)> skipped = session.SetLogpoints(wanted);
+            foreach (JObject result in results.OfType<JObject>())
+            {
+                if (skipped.Contains(((string)result["path"], (int)result["line"])))
+                {
+                    result["ok"] = false;
+                    result["message"] = "The user has a breakpoint on this line; it stops there instead of logging.";
+                }
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["supported"] = true,
+                ["message"] = $"{wanted.Count - skipped.Count} logpoint(s) set.",
+                ["probes"] = results,
+                ["running"] = session.IsDebuggeeRunning,
+                ["request_pending"] = session.ExecutionPending
+            };
+
+            static JObject Unsupported(string why) => new() { ["ok"] = false, ["supported"] = false, ["message"] = why };
+        }
+
+        /// <summary>
+        /// The project folder of the debugged program: the source code directory of the session's
+        /// city. For netcoredbg, the launched program (or its working directory) must lie in it too,
+        /// since the city may just be the default one and unrelated to the program.
+        /// </summary>
+        /// <param name="session">The active session.</param>
+        /// <param name="why">Why the folder is unknown, or null.</param>
+        /// <returns>The folder, or null if unknown.</returns>
+        private static string SessionProjectDirectory(DebugAdapterProtocolSession session, out string why)
+        {
+            string directory = SourceLocator.SourceDirectoryOf(session.City);
+            if (directory == null)
+            {
+                why = "the debug session's city has no source code directory.";
+                return null;
+            }
+            if (session.Adapter is NetCoreDebugAdapter netCore)
+            {
+                (string program, string cwd) = netCore.LaunchTarget;
+                if (!IsInside(program, directory) && !IsInside(cwd, directory))
+                {
+                    why = $"the debugged program {program} does not lie in {directory}, the source folder "
+                          + $"of the debug session's city '{session.City.name}'.";
+                    return null;
+                }
+            }
+            why = null;
+            return directory;
+        }
+
+        /// <summary>Whether <paramref name="path"/> is <paramref name="directory"/> or lies within it.</summary>
+        /// <param name="path">An absolute path, or null.</param>
+        /// <param name="directory">An absolute directory.</param>
+        /// <returns>Whether it lies inside; false for null or invalid paths.</returns>
+        private static bool IsInside(string path, string directory)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+            {
+                return false;
+            }
+            try
+            {
+                string Normalize(string p) => Path.GetFullPath(p).Replace('\\', '/').TrimEnd('/') + "/";
+                return Normalize(path).StartsWith(Normalize(directory), System.StringComparison.OrdinalIgnoreCase);
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The logpoint lines written since the last call, and the state of the debuggee, so that
+        /// probe_run knows when to stop waiting.
+        /// </summary>
+        /// <returns>The JSON answer with lines, dropped, ended, running and request_pending.</returns>
+        internal JObject PollLogpoints()
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session == null)
+            {
+                return new() { ["ok"] = true, ["ended"] = true, ["lines"] = new JArray(), ["dropped"] = 0 };
+            }
+            List<string> lines = session.TakeLogpointLines(out int dropped);
+            return new()
+            {
+                ["ok"] = true,
+                ["ended"] = false,
+                ["lines"] = new JArray(lines),
+                ["dropped"] = dropped,
+                ["running"] = session.IsDebuggeeRunning,
+                ["request_pending"] = session.ExecutionPending,
+                ["stop_reason"] = session.IsDebuggeeRunning ? null : session.LastStopReason
+            };
+        }
+
+        /// <summary>Removes the logpoints of probe_run.</summary>
+        /// <returns>The JSON answer.</returns>
+        internal JObject ClearLogpoints()
+        {
+            DebugAdapterProtocolSession session = DebugAdapterProtocolManager.ActiveSession;
+            if (session != null && session.HasLogpoints)
+            {
+                session.ClearLogpoints();
+                return new() { ["ok"] = true, ["message"] = "Logpoints removed." };
+            }
+            return new() { ["ok"] = true, ["message"] = "No logpoints were set." };
         }
 
         /// <summary>Lets the paused debuggee continue; returns immediately.</summary>

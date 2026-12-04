@@ -230,6 +230,11 @@ namespace SEE.UI.Menu
         /// <param name="configuration">The configuration for the dialog.</param>
         private void ShowMenu(ConfirmConfiguration configuration)
         {
+            // Show texts as they are: TextMeshPro would otherwise turn a backslash followed by
+            // n or t (e.g. in the path C:\SEE\Adapters\netcoredbg) into a line break or tab.
+            // Real line breaks in the texts are not affected.
+            Title.parseCtrlCharacters = false;
+            Description.parseCtrlCharacters = false;
             Title.text = configuration.Title;
             Description.text = configuration.Description;
             YesButton.buttonText = configuration.YesText;
