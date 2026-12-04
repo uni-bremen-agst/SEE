@@ -1,4 +1,5 @@
-﻿using SEE.Extensions;
+﻿using SEE.Controls.KeyActions;
+using SEE.Extensions;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.Configurations;
 using SEE.Net.Actions.Drawable;
@@ -24,7 +25,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
         {
             deletedConfig = null;
 
-            if (!Input.GetMouseButtonDown(0)
+            if (!KeyBindings.IsMouseButtonDown(0)
                 || !Raycasting.RaycastAnything(out RaycastHit raycastHit)
                 || !StickyNoteSelection.IsSelectableObject(raycastHit.collider.gameObject))
             {

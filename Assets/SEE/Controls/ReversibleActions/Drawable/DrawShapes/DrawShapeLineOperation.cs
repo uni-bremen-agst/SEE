@@ -12,6 +12,7 @@ using SEE.Utils;
 using System;
 using System.Linq;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
 {
@@ -301,8 +302,8 @@ namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
         internal void AddPoint(GameObject shape, GameObject surface, DrawShapeLineCapController lineCapController)
         {
             if (!SEEInput.LeftMouseDown()
-                || Input.GetKey(KeyCode.LeftControl)
-                || Input.GetKey(KeyCode.LeftShift)
+                || KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
+                || KeyBindings.IsKeyPressed(InputKey.LeftShift)
                 || !IsDrawing
                 || ShapeMenu.GetSelectedShape() != ShapePointsCalculator.Shape.Line
                 || !Selector.SelectQueryHasOrIsSurfaceWithoutMouse(out RaycastHit raycastHit)
@@ -371,7 +372,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
         internal bool TryAddFinalPoint(GameObject shape, GameObject surface)
         {
             if (!SEEInput.MouseUp(MouseButton.Left)
-                || !Input.GetKey(KeyCode.LeftControl)
+                || !KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                 || !IsDrawing
                 || positions.Length == 0
                 || ShapeMenu.GetSelectedShape() != ShapePointsCalculator.Shape.Line
