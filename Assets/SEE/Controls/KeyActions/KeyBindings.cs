@@ -48,6 +48,9 @@ namespace SEE.Controls.KeyActions
         /// <summary>Whether bindings have been loaded and the action map enabled.</summary>
         private static bool bindingsLoaded;
 
+        /// <summary>Whether loading the bindings failed in <see cref="TryLoadKeyBindings"/>.</summary>
+        private static bool loadingFailed;
+
         /// <summary>
         /// The active interactive keyboard rebind operation, if one is running.
         /// </summary>
@@ -147,7 +150,10 @@ namespace SEE.Controls.KeyActions
             {
                 return false;
             }
-            LoadKeyBindings();
+            if (!TryLoadKeyBindings())
+            {
+                return false;
+            }
             InputAction action = GetInputActionMap().FindAction("PlayerMenuDigit" + digit, throwIfNotFound: false);
             return action != null && action.WasPressedThisFrame();
         }
@@ -216,7 +222,10 @@ namespace SEE.Controls.KeyActions
             {
                 return false;
             }
-            LoadKeyBindings();
+            if (!TryLoadKeyBindings())
+            {
+                return false;
+            }
             action = GetInputActionMap().FindAction(actionName, throwIfNotFound: false);
             return action != null;
         }
@@ -245,9 +254,43 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the action exists in the loaded map.</returns>
         private static bool TryGetInputAction(KeyAction keyAction, out InputAction action)
         {
-            LoadKeyBindings();
+            action = null;
+            if (!TryLoadKeyBindings())
+            {
+                return false;
+            }
             action = GetInputActionMap().FindAction(keyAction.ToString(), throwIfNotFound: false);
             return action != null;
+        }
+
+        /// <summary>
+        /// Like <see cref="LoadKeyBindings"/>, but for the per-frame input queries: if the
+        /// Input Action asset cannot be loaded or does not match the registered actions,
+        /// the error is logged once and false is returned instead of throwing; later calls
+        /// return false immediately, so that every key query just reports "not pressed".
+        /// </summary>
+        /// <returns>True if the key bindings are loaded and the action map is enabled.</returns>
+        private static bool TryLoadKeyBindings()
+        {
+            if (bindingsLoaded)
+            {
+                return true;
+            }
+            if (loadingFailed)
+            {
+                return false;
+            }
+            try
+            {
+                LoadKeyBindings();
+                return true;
+            }
+            catch (Exception exception)
+            {
+                loadingFailed = true;
+                Debug.LogError($"Could not load the key bindings. Keyboard shortcuts are disabled: {exception.Message}\n");
+                return false;
+            }
         }
 
         /// <summary>Loads the action asset and returns SEE's action map.</summary>
@@ -420,7 +463,11 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if <paramref name="keyAction"/> is bound.</returns>
         internal static bool TryGetKeyActionDescriptor(KeyAction keyAction, out KeyActionDescriptor descriptor)
         {
-            LoadKeyBindings();
+            if (!TryLoadKeyBindings())
+            {
+                descriptor = null;
+                return false;
+            }
             return keyBindings.TryGetValue(keyAction, out descriptor);
         }
 
@@ -530,8 +577,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the action is registered and has a non-empty binding.</returns>
         internal static bool TryGetBindingDisplayName(KeyAction keyAction, out string displayName)
         {
-            LoadKeyBindings();
-            if (keyBindings.TryGetValue(keyAction, out KeyActionDescriptor descriptor))
+            if (TryLoadKeyBindings() && keyBindings.TryGetValue(keyAction, out KeyActionDescriptor descriptor))
             {
                 displayName = BindingDisplayName(descriptor.BindingPath);
                 return !string.IsNullOrEmpty(descriptor.BindingPath);
