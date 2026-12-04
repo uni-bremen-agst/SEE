@@ -1,4 +1,6 @@
 using Michsky.MUIP;
+using SEE.Controls.Players;
+using SEE.Extensions;
 using SEE.Graphs;
 using SEE.UI.Window;
 using SEE.UI.Window.CallStackWindow;
@@ -64,7 +66,7 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 callStackWindow = manager.Windows.OfType<CallStackWindow>().FirstOrDefault() ?? Canvas.AddComponent<CallStackWindow>();
                 callStackWindow.OnFrameSelected = ShowStackFrame;
-                callStackWindow.Frames = IsRunning ? new List<StackFrame>() : stackFrames;
+                callStackWindow.StackFrames = IsRunning ? new List<StackFrame>() : stackFrames;
                 manager.AddWindow(callStackWindow);
             }
             manager.ActiveWindow = callStackWindow;
@@ -78,7 +80,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             if (callStackWindow != null)
             {
-                callStackWindow.Frames = IsRunning ? new List<StackFrame>() : stackFrames;
+                callStackWindow.StackFrames = IsRunning ? new List<StackFrame>() : stackFrames;
             }
         }
 
@@ -105,7 +107,7 @@ namespace SEE.UI.DebugAdapterProtocol
             if (callStackWindow != null)
             {
                 callStackWindow.OnFrameSelected = null;
-                callStackWindow.Frames = new List<StackFrame>();
+                callStackWindow.StackFrames = new List<StackFrame>();
             }
         }
     }

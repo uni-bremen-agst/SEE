@@ -56,7 +56,7 @@ namespace SEE.UI.Window.CallStackWindow
         /// The stack frames shown, innermost first. Setting it rebuilds the list.
         /// Null is treated like an empty list.
         /// </summary>
-        public IList<StackFrame> Frames
+        public IList<StackFrame> StackFrames
         {
             get => frames;
             set
@@ -117,7 +117,7 @@ namespace SEE.UI.Window.CallStackWindow
         }
 
         /// <summary>
-        /// Replaces all rows by one row per frame in <see cref="Frames"/>.
+        /// Replaces all rows by one row per frame in <see cref="StackFrames"/>.
         /// </summary>
         private void Rebuild()
         {
