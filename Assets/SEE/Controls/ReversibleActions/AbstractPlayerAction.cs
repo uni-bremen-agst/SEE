@@ -32,6 +32,21 @@ namespace SEE.Controls.ReversibleActions
         public bool ExecuteViaContextMenu { get; set; } = false;
 
         /// <summary>
+        /// Whether this action was initiated through the context menu.
+        /// Unlike <see cref="ExecuteViaContextMenu"/>, this information
+        /// remains available after the action has completed so that undo
+        /// and redo can preserve the user's selected tool.
+        /// </summary>
+        public bool WasExecutedViaContextMenu { get; internal set; }
+
+        /// <summary>
+        /// The action state that was active before this action was initiated through
+        /// the context menu, or null if this action was not initiated there.
+        /// Used to restore the user's tool when this action is undone before it completed.
+        /// </summary>
+        public ActionStateType ActionStateBeforeContextMenu { get; internal set; }
+
+        /// <summary>
         /// Whether the current action was canceled without being completed.
         /// </summary>
         public bool IsCanceled { get; protected set; }

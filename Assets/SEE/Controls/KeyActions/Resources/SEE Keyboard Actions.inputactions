@@ -537,6 +537,15 @@
                                          "initialStateCheck":  false
                                      },
                                      {
+                                         "name":  "AskSee",
+                                         "type":  "Button",
+                                         "id":  "2693e864-a01c-455a-a18b-4695c1a8da42",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "",
+                                         "initialStateCheck":  false
+                                     },
+                                     {
                                          "name":  "DirectLeftControl",
                                          "type":  "Button",
                                          "id":  "8dfc4149-f9f6-4005-b6a6-eff57b95a779",
@@ -698,7 +707,7 @@
                                       {
                                           "name":  "",
                                           "id":  "a08b0478-242b-49ac-809f-a0e031eedfa0",
-                                          "path":  "\u003cKeyboard\u003e/j",
+                                          "path":  "\u003cKeyboard\u003e/pause",
                                           "interactions":  "",
                                           "processors":  "",
                                           "groups":  "",
@@ -1319,6 +1328,17 @@
                                           "processors":  "",
                                           "groups":  "",
                                           "action":  "ToggleEchoFace",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "4edccadc-5e34-44a8-a9f1-8c48a14a7c12",
+                                          "path":  "\u003cKeyboard\u003e/j",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "",
+                                          "action":  "AskSee",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       },
