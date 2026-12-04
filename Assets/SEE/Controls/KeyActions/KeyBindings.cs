@@ -836,12 +836,45 @@ namespace SEE.Controls.KeyActions
             {
                 throw new ArgumentException($"Could not find the Input Action for {descriptor.Name}.", nameof(descriptor));
             }
-            keyBindings.ResetBinding(descriptor, path);
             InputAction action = inputActionMap.FindAction(keyAction.ToString(), throwIfNotFound: true);
+            CheckNotReserved(action, descriptor, path);
+            keyBindings.ResetBinding(descriptor, path);
             action.Disable();
             action.ApplyBindingOverride(0, path);
             action.Enable();
             SaveBindingOverrides();
+        }
+
+        /// <summary>
+        /// Throws if <paramref name="path"/> is used by one of the fixed actions of the SEE map
+        /// that cannot be rebound, i.e., the actions not registered as a <see cref="KeyAction"/>,
+        /// such as the direct modifier and Escape keys or the player-menu digits. If a
+        /// registered action used such a key, both actions would be triggered together.
+        /// </summary>
+        /// <remarks>Some actions share their default key with a fixed action by design
+        /// (e.g., <see cref="KeyAction.DragHovered"/> and Left Ctrl). Rebinding such an
+        /// action back to its own default is therefore allowed.</remarks>
+        /// <param name="action">The registered action to be rebound.</param>
+        /// <param name="descriptor">The descriptor of <paramref name="action"/>.</param>
+        /// <param name="path">The new control path for <paramref name="action"/>.</param>
+        /// <exception cref="KeyMap.KeyBindingsExistsException">A fixed action uses <paramref name="path"/>.</exception>
+        private static void CheckNotReserved(InputAction action, KeyActionDescriptor descriptor, string path)
+        {
+            if (action.bindings.Count > 0
+                && string.Equals(action.bindings[0].path, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            HashSet<string> registered = new(keyBindings.Select(binding => binding.Key.ToString()));
+            InputAction reserved = inputActionMap.actions.FirstOrDefault(
+                other => !registered.Contains(other.name)
+                         && other.bindings.Any(binding => string.Equals(binding.effectivePath, path,
+                                                                        StringComparison.OrdinalIgnoreCase)));
+            if (reserved != null)
+            {
+                throw new KeyMap.KeyBindingsExistsException($"Cannot register control path {path} for {descriptor.Name}."
+                    + $" It is reserved for {reserved.name}.\n");
+            }
         }
 
         /// <summary>
