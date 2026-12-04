@@ -717,11 +717,11 @@ namespace SEE.Controls.KeyActions
         internal static void SetBindingForPath(KeyActionDescriptor descriptor, string path)
         {
             LoadKeyBindings();
-            keyBindings.ResetBinding(descriptor, path);
             if (!TryGetKeyActionForDescriptor(descriptor, out KeyAction keyAction))
             {
                 throw new ArgumentException($"Could not find the Input Action for {descriptor.Name}.", nameof(descriptor));
             }
+            keyBindings.ResetBinding(descriptor, path);
             InputAction action = inputActionMap.FindAction(keyAction.ToString(), throwIfNotFound: true);
             action.Disable();
             action.ApplyBindingOverride(0, path);
