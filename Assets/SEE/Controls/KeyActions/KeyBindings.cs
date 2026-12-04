@@ -20,8 +20,6 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         private const string keyboardActionAssetFile = "SEE Keyboard Actions";
 
-        // Ctrl-Z/Ctrl-Y are reserved for Undo/Redo; digits 0-9 are reserved for the player menu.
-
         /// <summary>
         /// Path to the legacy key bindings file imported for existing installations.
         /// </summary>
@@ -555,6 +553,8 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         static KeyBindings()
         {
+            // Ctrl-Z/Ctrl-Y are reserved for Undo/Redo; digits 0-9 are reserved for the player menu.
+
             // Note: The order of the key actions is important. They are displayed to the
             // user in the order of appearance here.
 
