@@ -89,10 +89,22 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 codeWindow = Canvas.AddComponent<CodeWindow>();
                 codeWindow.Title = Path.GetFileName(lastCodePath);
-                codeWindow.EnterFromFileAsync(lastCodePath).Forget();
+                UniTask loading = codeWindow.EnterFromFileAsync(lastCodePath);
                 manager.AddWindow(codeWindow);
-                codeWindow.OnComponentInitialized += Mark;
+                // The file is read asynchronously; marking the line before it is loaded would
+                // address the single line of the "Loading..." text.
+                codeWindow.OnComponentInitialized += () => MarkWhenLoadedAsync().Forget();
                 codeWindow.OnComponentInitialized += MakeActive;
+
+                async UniTaskVoid MarkWhenLoadedAsync()
+                {
+                    await loading;
+                    // The window destroys itself if the file cannot be read.
+                    if (codeWindow != null)
+                    {
+                        Mark();
+                    }
+                }
             }
             else
             {
