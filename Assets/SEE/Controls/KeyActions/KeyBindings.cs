@@ -1,6 +1,7 @@
 ﻿using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -260,8 +261,12 @@ namespace SEE.Controls.KeyActions
                 inputActionAsset = Resources.Load<InputActionAsset>(keyboardActionAssetFile);
                 if (inputActionAsset == null)
                 {
-                    throw new System.IO.FileNotFoundException("Could not load the SEE Keyboard Actions Input Action Asset.",
-                                                              keyboardActionAssetFile);
+                    throw new FileNotFoundException("Could not load the SEE Keyboard Actions Input Action Asset.",
+                                                    keyboardActionAssetFile);
+                }
+                else
+                {
+                    Debug.Log($"Loaded SEE Keyboard Actions Input Action Asset from {keyboardActionAssetFile}\n");
                 }
                 inputActionMap = inputActionAsset.FindActionMap("SEE", throwIfNotFound: false);
                 if (inputActionMap == null)
@@ -313,11 +318,37 @@ namespace SEE.Controls.KeyActions
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
             {
                 InputAction action = actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false);
-                if (action == null || action.bindings.Count != 1)
+                if (action == null)
                 {
-                    throw new InvalidInputActionAssetException($"Input Action asset has no single default binding for {binding.Key}.");
+                    throw new InvalidInputActionAssetException($"Input Action binding for {binding.Key} not found.");
+                }
+                int count = action.bindings.Count;
+                if (count > 1)
+                {
+                    throw new InvalidInputActionAssetException($"Input Action asset has multiple default bindings for {binding.Key}.");
+                }
+                if (count == 0)
+                {
+                    throw new InvalidInputActionAssetException($"Input Action asset has no default bindings for {binding.Key}.");
                 }
                 binding.Value.BindingPath = action.bindings[0].path;
+            }
+        }
+
+        /// <summary>
+        /// Dumps the content of <paramref name="actionMap"/>.
+        /// Can be used for debugging.
+        /// </summary>
+        /// <param name="actionMap">The map to be dumped.</param>
+        private static void Dump(InputActionMap actionMap)
+        {
+            foreach (InputAction action in actionMap.actions)
+            {
+                Debug.Log($"Action {action.name} has {action.bindings.Count} bindings.\n");
+                foreach (InputBinding binding in action.bindings)
+                {
+                    Debug.Log($"  Binding path: {binding.path}\n");
+                }
             }
         }
 
@@ -753,11 +784,11 @@ namespace SEE.Controls.KeyActions
 
             InputActionMap actionMap = GetInputActionMap();
             InitializeDescriptorsFromAssetDefaults(actionMap);
-            if (System.IO.File.Exists(inputBindingOverridesPath))
+            if (File.Exists(inputBindingOverridesPath))
             {
                 try
                 {
-                    string storedOverrides = System.IO.File.ReadAllText(inputBindingOverridesPath);
+                    string storedOverrides = File.ReadAllText(inputBindingOverridesPath);
                     BindingOverrideData storedData = JsonConvert.DeserializeObject<BindingOverrideData>(storedOverrides);
                     if (storedData != null && storedData.Version > 1)
                     {
@@ -769,13 +800,13 @@ namespace SEE.Controls.KeyActions
                         ? storedData.Overrides : storedOverrides;
                     if (storedData != null && storedData.Version == 1 && storedData.Overrides == null)
                     {
-                        throw new System.IO.InvalidDataException("The saved input binding overrides have no payload.");
+                        throw new InvalidDataException("The saved input binding overrides have no payload.");
                     }
                     inputActionAsset.LoadBindingOverridesFromJson(overrideJson);
                     CopyEffectivePathsToDescriptors(actionMap);
                     if (HasDuplicateRegisteredPaths())
                     {
-                        throw new System.IO.InvalidDataException("The saved input bindings contain duplicate control paths.");
+                        throw new InvalidDataException("The saved input bindings contain duplicate control paths.");
                     }
                 }
                 catch (Exception exception)
@@ -824,6 +855,7 @@ namespace SEE.Controls.KeyActions
             try
             {
                 // Import existing user settings. The old file remains readable and is not rewritten.
+                // Note: If keyBindingsPath does not exist, nothing happens and the asset defaults remain in effect.
                 keyBindings.Load(keyBindingsPath);
             }
             catch (Exception exception)
@@ -831,6 +863,5 @@ namespace SEE.Controls.KeyActions
                 Debug.LogError($"Could not import legacy key bindings. SEE will use the asset defaults: {exception.Message}\n");
             }
         }
-
     }
 }
