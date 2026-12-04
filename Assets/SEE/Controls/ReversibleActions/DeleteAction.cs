@@ -21,6 +21,7 @@ using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {

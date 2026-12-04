@@ -15,6 +15,7 @@ using SEE.GraphElementRefs;
 using SEE.UserSettings;
 using SEE.Net.Actions.GraphElement;
 using SEE.Controls.KeyActions;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {

@@ -13,6 +13,7 @@ using SEE.GraphElementRefs;
 using SEE.Net.Actions.GraphElement;
 using SEE.Controls.KeyActions;
 using SEE.ReversibleActionHistory;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {

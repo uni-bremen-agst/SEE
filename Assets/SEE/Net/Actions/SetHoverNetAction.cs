@@ -1,5 +1,5 @@
 ﻿using System.Collections.Generic;
-using SEE.Controls;
+using SEE.Controls.Interactables;
 using UnityEngine.Assertions;
 
 namespace SEE.Net.Actions

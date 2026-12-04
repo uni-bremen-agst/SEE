@@ -8,6 +8,7 @@ using SEE.IDE;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.Players
 {
