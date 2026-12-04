@@ -13,6 +13,13 @@ namespace SEE.Controls.KeyActions
     /// </summary>
     internal static class KeyBindings
     {
+        /// <summary>
+        /// The name of the keyboard action file for SEE. Contains
+        /// all registered actions and their default bindings.
+        /// It is a <see cref="InputActionAsset"/> file.
+        /// </summary>
+        private const string keyboardActionAssetFile = "SEE Keyboard Actions";
+
         // Ctrl-Z/Ctrl-Y are reserved for Undo/Redo; digits 0-9 are reserved for the player menu.
 
         /// <summary>
@@ -58,6 +65,17 @@ namespace SEE.Controls.KeyActions
             /// <summary>Override payload, serialized under the existing lowercase JSON field name.</summary>
             [JsonProperty("overrides")]
             internal string Overrides { get; set; }
+        }
+
+        /// <summary>
+        /// An exception indicating that the Input Action asset does not match SEE's
+        /// registered actions, e.g., because the SEE map or a default binding is missing.
+        /// </summary>
+        internal class InvalidInputActionAssetException : Exception
+        {
+            /// <summary>Creates an exception for a malformed Input Action asset.</summary>
+            /// <param name="message">Description of the inconsistency.</param>
+            internal InvalidInputActionAssetException(string message) : base(message) { }
         }
 
         /// <summary>
@@ -235,20 +253,22 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Loads the action asset and returns SEE's action map.</summary>
         /// <returns>The action map named <c>SEE</c>.</returns>
-        /// <exception cref="InvalidOperationException">The action asset is missing or does not contain the map.</exception>
+        /// <exception cref="System.IO.FileNotFoundException">The action asset cannot be loaded from the resources.</exception>
+        /// <exception cref="InvalidInputActionAssetException">The action asset does not contain the map.</exception>
         private static InputActionMap GetInputActionMap()
         {
             if (inputActionMap == null)
             {
-                inputActionAsset = Resources.Load<InputActionAsset>("SEE Keyboard Actions");
+                inputActionAsset = Resources.Load<InputActionAsset>(keyboardActionAssetFile);
                 if (inputActionAsset == null)
                 {
-                    throw new InvalidOperationException("Could not load the SEE Keyboard Actions Input Action Asset.");
+                    throw new System.IO.FileNotFoundException("Could not load the SEE Keyboard Actions Input Action Asset.",
+                                                              keyboardActionAssetFile);
                 }
                 inputActionMap = inputActionAsset.FindActionMap("SEE", throwIfNotFound: false);
                 if (inputActionMap == null)
                 {
-                    throw new InvalidOperationException("The SEE Keyboard Actions Input Action Asset has no SEE map.");
+                    throw new InvalidInputActionAssetException("The SEE Keyboard Actions Input Action Asset has no SEE map.");
                 }
             }
             return inputActionMap;
@@ -289,7 +309,7 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Initializes registered descriptors from the Input Action asset's defaults.</summary>
         /// <param name="actionMap">Map containing one default binding for each registered action.</param>
-        /// <exception cref="InvalidOperationException">A registered action is missing or does not have exactly one binding.</exception>
+        /// <exception cref="InvalidInputActionAssetException">A registered action is missing or does not have exactly one binding.</exception>
         private static void InitializeDescriptorsFromAssetDefaults(InputActionMap actionMap)
         {
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
@@ -297,7 +317,7 @@ namespace SEE.Controls.KeyActions
                 InputAction action = actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false);
                 if (action == null || action.bindings.Count != 1)
                 {
-                    throw new InvalidOperationException($"Input Action asset has no single default binding for {binding.Key}.");
+                    throw new InvalidInputActionAssetException($"Input Action asset has no single default binding for {binding.Key}.");
                 }
                 binding.Value.BindingPath = action.bindings[0].path;
             }
@@ -565,7 +585,13 @@ namespace SEE.Controls.KeyActions
                      KeyActionCategory.General, "Toggles voice controlled commands.");
             Register(KeyAction.OpenSnapshotWindow, "Open snapshot window",
                      KeyActionCategory.General, "Opens the snapshot window.");
-
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            // Ask SEE (AI agent); like the agent itself, only in the Editor and development builds.
+            Register(KeyAction.AskSee, "Ask SEE",
+                     KeyActionCategory.General,
+                     "Opens the Ask SEE box to ask an AI agent about the code. "
+                     + "With Ctrl, Alt or Shift: debug keys of the agent's city effects.");
+#endif
 
             // Movement
             Register(KeyAction.BoostCameraSpeed, "Boost speed",
@@ -679,20 +705,12 @@ namespace SEE.Controls.KeyActions
             // EchoFace
             Register(KeyAction.ToggleEchoFace, "Toggle EchoFace",
                      KeyActionCategory.General, "Toggles facial tracking with EchoFace on and off.");
-
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-            // Ask SEE (AI agent); like the agent itself, only in the Editor and development builds.
-            Register(KeyAction.AskSee, KeyCode.J, "Ask SEE",
-                     KeyActionCategory.General,
-                     "Opens the Ask SEE box to ask an AI agent about the code. "
-                     + "With Ctrl, Alt or Shift: debug keys of the agent's city effects.");
-#endif
         }
 
         /// <summary>Applies and persists a new control path for a registered action.</summary>
         /// <param name="descriptor">Registered action descriptor to update.</param>
         /// <param name="path">New Input System control path.</param>
-        /// <exception cref="InvalidOperationException">The descriptor has no matching Input System action.</exception>
+        /// <exception cref="ArgumentException">The descriptor has no matching Input System action.</exception>
         /// <exception cref="KeyMap.KeyBindingsExistsException">Another action already uses the path.</exception>
         /// <exception cref="System.IO.IOException">The updated overrides cannot be saved.</exception>
         /// <exception cref="UnauthorizedAccessException">The process cannot write the settings file.</exception>
@@ -702,7 +720,7 @@ namespace SEE.Controls.KeyActions
             keyBindings.ResetBinding(descriptor, path);
             if (!TryGetKeyActionForDescriptor(descriptor, out KeyAction keyAction))
             {
-                throw new InvalidOperationException($"Could not find the Input Action for {descriptor.Name}.");
+                throw new ArgumentException($"Could not find the Input Action for {descriptor.Name}.", nameof(descriptor));
             }
             InputAction action = inputActionMap.FindAction(keyAction.ToString(), throwIfNotFound: true);
             action.Disable();
@@ -724,7 +742,8 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Loads saved overrides or imports legacy preferences, then enables SEE's action map.</summary>
         /// <remarks>Initialization runs once. Invalid saved overrides fall back to asset defaults and legacy preferences.</remarks>
-        /// <exception cref="InvalidOperationException">The action asset is missing or its registered actions do not match the descriptors.</exception>
+        /// <exception cref="System.IO.FileNotFoundException">The action asset cannot be loaded from the resources.</exception>
+        /// <exception cref="InvalidInputActionAssetException">The action asset's registered actions do not match the descriptors.</exception>
         internal static void LoadKeyBindings()
         {
             if (bindingsLoaded)
@@ -742,7 +761,7 @@ namespace SEE.Controls.KeyActions
                     BindingOverrideData storedData = JsonConvert.DeserializeObject<BindingOverrideData>(storedOverrides);
                     if (storedData != null && storedData.Version > 1)
                     {
-                        throw new InvalidOperationException($"Unsupported input binding settings version {storedData.Version}.");
+                        throw new NotSupportedException($"Unsupported input binding settings version {storedData.Version}.");
                     }
                     // Accept an unwrapped Unity override string as well, for compatibility with
                     // development builds created before the versioned settings envelope.
@@ -750,13 +769,13 @@ namespace SEE.Controls.KeyActions
                         ? storedData.Overrides : storedOverrides;
                     if (storedData != null && storedData.Version == 1 && storedData.Overrides == null)
                     {
-                        throw new InvalidOperationException("The saved input binding overrides have no payload.");
+                        throw new System.IO.InvalidDataException("The saved input binding overrides have no payload.");
                     }
                     inputActionAsset.LoadBindingOverridesFromJson(overrideJson);
                     CopyEffectivePathsToDescriptors(actionMap);
                     if (HasDuplicateRegisteredPaths())
                     {
-                        throw new InvalidOperationException("The saved input bindings contain duplicate control paths.");
+                        throw new System.IO.InvalidDataException("The saved input bindings contain duplicate control paths.");
                     }
                 }
                 catch (Exception exception)
