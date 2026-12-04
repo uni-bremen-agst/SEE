@@ -1,6 +1,13 @@
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Assertions;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
+using SEE.Controls;
 using SEE.Controls.Interactables;
 using SEE.Controls.KeyActions;
-using SEE.Controls;
 using SEE.Extensions;
 using SEE.Game;
 using SEE.GraphElementRefs;
@@ -8,13 +15,6 @@ using SEE.Graphs;
 using SEE.UI;
 using SEE.UserSettings;
 using SEE.XR;
-using System.Collections.Generic;
-﻿using System;
-using UnityEngine.Assertions;
-using UnityEngine.EventSystems;
-using UnityEngine.InputSystem.UI;
-using UnityEngine.InputSystem;
-using UnityEngine;
 
 namespace SEE.Utils
 {
