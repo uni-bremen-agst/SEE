@@ -358,9 +358,20 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if at least one of these modifier keys is held.</returns>
         private static bool ModifierKeyHeld()
         {
-            return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)
-                || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)
-                || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            GetModifierKeyState(out bool ctrl, out bool alt, out bool shift);
+            return ctrl || alt || shift;
+        }
+
+        /// <summary>Reads modifier state from the active Input System keyboard.</summary>
+        /// <param name="ctrl">Whether either Ctrl key is held.</param>
+        /// <param name="alt">Whether either Alt key is held.</param>
+        /// <param name="shift">Whether either Shift key is held.</param>
+        internal static void GetModifierKeyState(out bool ctrl, out bool alt, out bool shift)
+        {
+            Keyboard keyboard = Keyboard.current;
+            ctrl = keyboard != null && keyboard.ctrlKey.isPressed;
+            alt = keyboard != null && keyboard.altKey.isPressed;
+            shift = keyboard != null && keyboard.shiftKey.isPressed;
         }
 
         /// <summary>

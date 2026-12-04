@@ -114,15 +114,6 @@
                                          "initialStateCheck":  false
                                      },
                                      {
-                                         "name":  "AskSee",
-                                         "type":  "Button",
-                                         "id":  "abfb1a9c-1a67-4c7b-ae78-12bc517d3542",
-                                         "expectedControlType":  "Button",
-                                         "processors":  "",
-                                         "interactions":  "",
-                                         "initialStateCheck":  false
-                                     },				     
-                                     {
                                          "name":  "OpenSnapshotWindow",
                                          "type":  "Button",
                                          "id":  "875a2b4f-2b2f-40e1-9fc3-ee79422df2ea",
@@ -546,6 +537,15 @@
                                          "initialStateCheck":  false
                                      },
                                      {
+                                         "name":  "AskSee",
+                                         "type":  "Button",
+                                         "id":  "2693e864-a01c-455a-a18b-4695c1a8da42",
+                                         "expectedControlType":  "Button",
+                                         "processors":  "",
+                                         "interactions":  "",
+                                         "initialStateCheck":  false
+                                     },
+                                     {
                                          "name":  "DirectLeftControl",
                                          "type":  "Button",
                                          "id":  "8dfc4149-f9f6-4005-b6a6-eff57b95a779",
@@ -707,7 +707,7 @@
                                       {
                                           "name":  "",
                                           "id":  "a08b0478-242b-49ac-809f-a0e031eedfa0",
-                                          "path":  "\u003cKeyboard\u003e/j",
+                                          "path":  "\u003cKeyboard\u003e/semicolon",
                                           "interactions":  "",
                                           "processors":  "",
                                           "groups":  "",
@@ -811,17 +811,6 @@
                                           "processors":  "",
                                           "groups":  "",
                                           "action":  "ToggleVoiceControl",
-                                          "isComposite":  false,
-                                          "isPartOfComposite":  false
-                                      },
-                                      {
-                                          "name":  "",
-                                          "id":  "f3ac02e4-0be5-4f1d-964a-21ae7b30a015",
-                                          "path":  "\u003cKeyboard\u003e/j",
-                                          "interactions":  "",
-                                          "processors":  "",
-                                          "groups":  "",
-                                          "action":  "AskSee",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       },
@@ -1339,6 +1328,17 @@
                                           "processors":  "",
                                           "groups":  "",
                                           "action":  "ToggleEchoFace",
+                                          "isComposite":  false,
+                                          "isPartOfComposite":  false
+                                      },
+                                      {
+                                          "name":  "",
+                                          "id":  "4edccadc-5e34-44a8-a9f1-8c48a14a7c12",
+                                          "path":  "\u003cKeyboard\u003e/j",
+                                          "interactions":  "",
+                                          "processors":  "",
+                                          "groups":  "",
+                                          "action":  "AskSee",
                                           "isComposite":  false,
                                           "isPartOfComposite":  false
                                       },

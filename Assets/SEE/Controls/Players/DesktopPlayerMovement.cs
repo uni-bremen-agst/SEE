@@ -592,7 +592,7 @@ namespace SEE.Controls.Players
             }
 
             // Keep the mouse position current, so rotating right after the flight does not jump.
-            lastAxis = new Vector2(Input.mousePosition.x, Input.mousePosition.y);
+            lastAxis = SEEInput.MousePosition;
 
             if (t >= 1f)
             {

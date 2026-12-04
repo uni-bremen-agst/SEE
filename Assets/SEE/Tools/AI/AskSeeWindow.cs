@@ -279,7 +279,7 @@ namespace SEE.Tools.AI
                 return false;
             }
             // Input uses a bottom-left origin, OnGUI a top-left one.
-            Vector2 mouse = Input.mousePosition;
+            Vector2 mouse = SEEInput.MousePosition;
             return windowRect.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
         }
 
