@@ -318,10 +318,14 @@ namespace SEE.Game.City
                 (Color start, Color end) newColors = GetEdgeGradient(edgeChange.Edge.State());
                 EdgeOperator edgeOperator = edge.EdgeOperator();
                 edgeOperator.ShowOrHide(!edgeChange.Edge.HasToggle(Edge.IsHiddenToggle), city.EdgeLayoutSettings.AnimationKind);
-                edgeOperator.ChangeColorsTo((newColors.start, newColors.end), useAlpha: false);
+                // Edges coming from state Undefined are newly added (e.g., by loading a subgraph).
+                // They are colored immediately and not highlighted.
+                bool newlyAdded = edgeChange.OldState == State.Undefined;
+                edgeOperator.ChangeColorsTo((newColors.start, newColors.end), factor: newlyAdded ? 0 : 1, useAlpha: false);
 
-                if (!previousEdgeStates.TryGetValue(edgeChange.Edge.ID, out State previous)
-                    || previous != edgeChange.NewState)
+                if (!newlyAdded
+                    && (!previousEdgeStates.TryGetValue(edgeChange.Edge.ID, out State previous)
+                        || previous != edgeChange.NewState))
                 {
                     // Mark changed edges compared to previous version.
                     edgeOperator.GlowIn();

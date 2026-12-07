@@ -373,7 +373,20 @@ namespace SEE.Game.CityRendering
             p.End();
             Debug.Log($"Built \"{Settings.NodeLayoutSettings.Kind}\" node layout for {gameNodes.Count} nodes in {p.GetElapsedTime()} [h:m:s:ms].\n");
 
-            CreateGameNodeHierarchy(nodeMap, parent);
+            // The culling area (portal) is defined by the Plane of the code city. Usually, the
+            // parent is the code city. If it is not (e.g., a sub-root of a reflexion city into
+            // which a subgraph is loaded), the code city containing the parent is used.
+            GameObject portalRoot = parent;
+            if (!parent.TryGetComponent(out Plane _))
+            {
+                GameObject codeCity = parent.GetCodeCity();
+                if (codeCity != null)
+                {
+                    portalRoot = codeCity;
+                }
+            }
+
+            CreateGameNodeHierarchy(nodeMap, parent, portalRoot);
 
             // Decorations must be applied after the blocks have been placed, so that
             // we also know their positions.
@@ -389,7 +402,7 @@ namespace SEE.Game.CityRendering
             {
                 try
                 {
-                    edgeLayouts = await EdgeLayoutAsync(gameNodes.Values, rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
+                    edgeLayouts = await EdgeLayoutAsync(EdgeLayoutNodes(), rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -403,7 +416,14 @@ namespace SEE.Game.CityRendering
                 }
             }
 
-            Portal.SetPortal(parent);
+            if (portalRoot == parent)
+            {
+                Portal.SetPortal(parent);
+            }
+            else
+            {
+                Portal.SetPortal(portalRoot, parent, Portal.IncludeDescendants.AllDescendants);
+            }
 
             // Add light to simulate emissive effect
             // AddLight(nodeToGameObject, parent);
@@ -427,6 +447,32 @@ namespace SEE.Game.CityRendering
             }
 
             updateProgress?.Invoke(1.0f);
+
+            // The nodes for the edge layout. A hierarchical edge layout needs a single root
+            // to find the lowest common ancestor of two nodes. If no unique root was added
+            // and there are several roots, the parent's node (e.g., a sub-root of a reflexion
+            // city) becomes their common root, for the edge layout only.
+            ICollection<LayoutGameNode> EdgeLayoutNodes()
+            {
+                ICollection<LayoutGameNode> layoutNodes = gameNodes.Values;
+                if (!doNotAddUniqueRoot || !parent.TryGetNode(out Node _))
+                {
+                    return layoutNodes;
+                }
+                IList<LayoutGameNode> roots = LayoutNodes.GetRoots(layoutNodes);
+                if (roots.Count <= 1)
+                {
+                    return layoutNodes;
+                }
+                LayoutGameNode commonRoot = new(parent);
+                foreach (LayoutGameNode root in roots)
+                {
+                    commonRoot.AddChild(root);
+                }
+                List<LayoutGameNode> result = new(layoutNodes) { commonRoot };
+                LayoutNodes.SetLevels(result);
+                return result;
+            }
 
             void AddGameRootNodeIfNecessary(Graph graph, IDictionary<Node, GameObject> nodeMap)
             {
@@ -484,12 +530,19 @@ namespace SEE.Game.CityRendering
         /// <param name="nodeMap">Mapping of graph nodes onto their representing game object.</param>
         /// <param name="root">The parent of every game object not nested in any other game object
         /// (must not be null).</param>
+        /// <param name="portalRoot">The object whose Plane defines the culling area (portal) of
+        /// the game nodes; if null, <paramref name="root"/> is used.</param>
         /// <exception cref="ArgumentNullException">Thrown if <paramref name="root"/> is null.</exception>
-        public static void CreateGameNodeHierarchy(IDictionary<Node, GameObject> nodeMap, GameObject root)
+        public static void CreateGameNodeHierarchy(IDictionary<Node, GameObject> nodeMap, GameObject root,
+                                                   GameObject portalRoot = null)
         {
             if (root == null)
             {
                 throw new ArgumentNullException(nameof(root));
+            }
+            if (portalRoot == null)
+            {
+                portalRoot = root;
             }
             foreach (KeyValuePair<Node, GameObject> entry in nodeMap)
             {
@@ -499,7 +552,7 @@ namespace SEE.Game.CityRendering
                 // If node is a root, it will be added to parent as a child.
                 // Otherwise, node is a child of another game node.
                 AddToParent(entry.Value, parent == null ? root : nodeMap[parent]);
-                Portal.SetPortal(root, entry.Value);
+                Portal.SetPortal(portalRoot, entry.Value);
             }
         }
 
