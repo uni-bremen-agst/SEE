@@ -78,7 +78,7 @@ namespace SEE.Game.Avatars
         /// This lower threshold allows animations to continue when hand detection confidence temporarily drops below
         /// <see cref="acceptableHandPresenceProbability"/>, preventing a delay between the avatar's hand and the user's
         /// actual movements due to detection confidence fluctuations. Values below this threshold are considered
-        /// too ureliable and may cause chaotic hand movemnts.
+        /// too unreliable and may cause chaotic hand movements.
         /// </summary>
         private const float minimumAcceptableHandPresenceProbability = 0.25f;
 
@@ -146,47 +146,52 @@ namespace SEE.Game.Avatars
         private readonly MediaPipeHandLandmarks handLandmarks = new();
 
         /// <summary>
-        /// Tracks how long right hand is not detected by MediaPipe.
-        /// Used to determine when a hand has been lost for too long, triggering a reset to the neutral position.
+        /// Tracks how long the right hand is not detected by MediaPipe.
+        /// Used to determine when a hand has been lost for too long, triggering
+        /// a reset to the neutral position.
         /// </summary>
         private float rightHandLostTime = 0f;
 
         /// <summary>
         /// Tracks how long the right hand has been continuously detected.
-        /// Used to ensure that the presence of the hand in the camera picture is stable before animating the avatar.
+        /// Used to ensure that the presence of the hand in the camera picture is
+        /// stable before animating the avatar.
         /// </summary>
         private float rightHandDetectedTime = 0f;
 
         /// <summary>
         /// Tracks how long the left hand has been continuously detected.
-        /// Used to ensure that the presence of the hand in the camera picture is stable before animating the avatar.
+        /// Used to ensure that the presence of the hand in the camera picture is
+        /// stable before animating the avatar.
         /// </summary>
         private float leftHandDetectedTime = 0f;
 
         /// <summary>
         /// Tracks how long the left hand is not detected by MediaPipe.
-        /// Used to determine when a hand has been lost for too long, triggering a reset to the neutral position.
+        /// Used to determine when a hand has been lost for too long, triggering
+        /// a reset to the neutral position.
         private float leftHandLostTime = 0f;
 
         /// <summary>
-        /// Maximum duration a hand can remain undetected before assigning the neutral hand position to the avatar.
+        /// Maximum duration (in seconds) a hand can remain undetected before assigning the
+        /// neutral hand position to the avatar.
         /// </summary>
         private const float maxLostTime = 1.5f;
 
         /// <summary>
-        /// Minimum duration a hand must remain continuously detected before
+        /// Minimum duration (in seconds) a hand must remain continuously detected before
         /// its presence is considered valid and movement is animated.
         /// </summary>
         private const float minDetectedTime = 1f;
 
         /// <summary>
-        /// The time the left hand gesture has been continuously detected.
+        /// The time (in seconds) the left hand gesture has been continuously detected.
         /// Used to ensure the gesture is stable before it is applied to the avatar.
         /// </summary>
         private float leftHandGestureDetectedTime = 0f;
 
         /// <summary>
-        /// Tracks how long the left hand gesture has not been detected.
+        /// Tracks how long the left hand gesture has not been detected (in seconds).
         /// Used to determine when to stop applying the gesture animation.
         /// </summary>
         private float leftHandGestureLostTime = 0f;
@@ -494,7 +499,7 @@ namespace SEE.Game.Avatars
             RightHandTransformState.NewMediapipeCoordinates.y = mediapipeRightHandPosition.y;
             RightHandTransformState.NewMediapipeCoordinates.z = mediapipeRightHandPosition.z;
 
-            String detectedHandSide = DetermineDetectedHandSide(mediapipeLeftHandPosition, mediapipeRightHandPosition);
+            string detectedHandSide = DetermineDetectedHandSide(mediapipeLeftHandPosition, mediapipeRightHandPosition);
 
             // Increase the detection duration and reduce the lost duration when hand presence and visibility are reliable.
             if (mediapipeLeftHandPosition.presence > acceptableHandPresenceProbability && mediapipeLeftHandPosition.visibility > acceptableHandPresenceProbability)
