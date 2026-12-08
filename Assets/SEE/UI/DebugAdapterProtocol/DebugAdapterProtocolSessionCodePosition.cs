@@ -38,41 +38,51 @@ namespace SEE.UI.DebugAdapterProtocol
             lastCodePath = stackFrameWithSource.Source.Path;
             lastCodeLine = stackFrameWithSource.Line;
 
-            if (sourceRangeIndex != null)
+            if (TryGetNodeAt(lastCodePath, lastCodeLine, out Node node))
             {
-                string sourceRangeIndexPath = lastCodePath.Replace("\\", "/");
-                if (sourceRangeIndexPath.StartsWith(City.SourceCodeDirectory.AbsolutePath))
+                if (lastHighlighted != null && lastHighlighted.ID != node.ID)
                 {
-                    sourceRangeIndexPath = sourceRangeIndexPath.Substring(City.SourceCodeDirectory.AbsolutePath.Length);
-                    if (sourceRangeIndexPath.StartsWith("/"))
+                    Edge edge = lastHighlighted.Outgoings.FirstOrDefault(e => e.Target.ID == node.ID);
+                    if (edge)
                     {
-                        sourceRangeIndexPath = sourceRangeIndexPath.Substring(1);
+                        edge.Operator().Highlight(highlightDurationInitial, false);
                     }
                 }
-                Node node;
-                if (sourceRangeIndex.TryGetValue(sourceRangeIndexPath, lastCodeLine, out node))
-                {
-                    if (lastHighlighted != null && lastHighlighted.ID != node.ID)
-                    {
-                        Edge edge = lastHighlighted.Outgoings.FirstOrDefault(e => e.Target.ID == node.ID);
-                        if (edge)
-                        {
-                            edge.Operator().Highlight(highlightDurationInitial, false);
-                        }
-                    }
-                    float duration = lastHighlighted == null || lastHighlighted.ID != node.ID ? highlightDurationInitial : highlightDurationRepeated;
-                    lastHighlighted = node;
-                    ShowCodePosition(true, true, highlightDurationInitial);
-                }
-                else
-                {
-                    ShowCodePosition(true, true, -1);
-                }
+                float duration = lastHighlighted == null || lastHighlighted.ID != node.ID ? highlightDurationInitial : highlightDurationRepeated;
+                lastHighlighted = node;
+                ShowCodePosition(true, true, highlightDurationInitial);
             }
             else
             {
                 ShowCodePosition(true, true, -1);
             }
+        }
+
+        /// <summary>
+        /// Looks up the node of the city whose source range contains <paramref name="line"/>
+        /// of the file <paramref name="path"/>.
+        /// </summary>
+        /// <param name="path">The absolute path of the file, as the debug adapter reports it.</param>
+        /// <param name="line">The line (1-based).</param>
+        /// <param name="node">The node found, or null.</param>
+        /// <returns>Whether a node was found.</returns>
+        private bool TryGetNodeAt(string path, int line, out Node node)
+        {
+            node = null;
+            if (sourceRangeIndex == null || path == null)
+            {
+                return false;
+            }
+            string sourceRangeIndexPath = path.Replace("\\", "/");
+            if (sourceRangeIndexPath.StartsWith(City.SourceCodeDirectory.AbsolutePath))
+            {
+                sourceRangeIndexPath = sourceRangeIndexPath.Substring(City.SourceCodeDirectory.AbsolutePath.Length);
+                if (sourceRangeIndexPath.StartsWith("/"))
+                {
+                    sourceRangeIndexPath = sourceRangeIndexPath.Substring(1);
+                }
+            }
+            return sourceRangeIndex.TryGetValue(sourceRangeIndexPath, line, out node);
         }
 
         /// <summary>
@@ -83,13 +93,29 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="highlightDuration">The highlight duration (seconds) in the city.</param>
         private void ShowCodePosition(bool makeActive = false, bool scroll = false, float highlightDuration = highlightDurationInitial)
         {
+            ShowCode(lastCodePath, lastCodeLine, lastHighlighted, makeActive, scroll, highlightDuration);
+        }
+
+        /// <summary>
+        /// Shows <paramref name="line"/> of the file <paramref name="path"/> in a code window
+        /// (opening one if needed) and highlights <paramref name="node"/> in the city.
+        /// </summary>
+        /// <param name="path">The absolute path of the file.</param>
+        /// <param name="line">The line to mark (1-based).</param>
+        /// <param name="node">The node to highlight; may be null.</param>
+        /// <param name="makeActive">Whether to make the code window active.</param>
+        /// <param name="scroll">Whether to scroll the code window.</param>
+        /// <param name="highlightDuration">The highlight duration (seconds) in the city.
+        /// Nothing is highlighted if it is not positive.</param>
+        private void ShowCode(string path, int line, Node node, bool makeActive, bool scroll, float highlightDuration)
+        {
             WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
-            CodeWindow codeWindow = manager.Windows.OfType<CodeWindow>().FirstOrDefault(window => Filenames.OnCurrentPlatform(window.FilePath) == Filenames.OnCurrentPlatform(lastCodePath));
+            CodeWindow codeWindow = manager.Windows.OfType<CodeWindow>().FirstOrDefault(window => Filenames.OnCurrentPlatform(window.FilePath) == Filenames.OnCurrentPlatform(path));
             if (codeWindow == null)
             {
                 codeWindow = Canvas.AddComponent<CodeWindow>();
-                codeWindow.Title = Path.GetFileName(lastCodePath);
-                codeWindow.EnterFromFileAsync(lastCodePath).Forget();
+                codeWindow.Title = Path.GetFileName(path);
+                codeWindow.EnterFromFileAsync(path).Forget();
                 manager.AddWindow(codeWindow);
                 codeWindow.OnComponentInitialized += Mark;
                 codeWindow.OnComponentInitialized += MakeActive;
@@ -99,9 +125,9 @@ namespace SEE.UI.DebugAdapterProtocol
                 Mark();
                 MakeActive();
             }
-            if (lastHighlighted && highlightDuration > 0)
+            if (node && highlightDuration > 0)
             {
-                lastHighlighted.Operator().Highlight(highlightDuration, false);
+                node.Operator().Highlight(highlightDuration, false);
             }
 
             lastCodeWindow = codeWindow;
@@ -118,11 +144,11 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 if (scroll)
                 {
-                    codeWindow.ScrolledVisibleLine = lastCodeLine;
+                    codeWindow.ScrolledVisibleLine = line;
                 }
                 else
                 {
-                    codeWindow.MarkLine(lastCodeLine);
+                    codeWindow.MarkLine(line);
                 }
             }
         }
