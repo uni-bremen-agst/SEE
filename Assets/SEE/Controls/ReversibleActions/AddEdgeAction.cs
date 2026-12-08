@@ -1,9 +1,9 @@
 ﻿using System.Collections.Generic;
+using System;
+using UnityEngine;
 using SEE.UI.Notification;
 using SEE.Extensions;
 using SEE.Utils;
-using System;
-using UnityEngine;
 using SEE.Audio;
 using SEE.Graphs;
 using SEE.SceneManipulation;
@@ -12,6 +12,7 @@ using SEE.UserSettings;
 using SEE.GraphElementRefs;
 using SEE.Net.Actions.GraphElement;
 using SEE.Controls.KeyActions;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -196,7 +197,7 @@ namespace SEE.Controls.ReversibleActions
             else
             {
                 if (HoveredObject != null
-                    && Input.GetMouseButtonDown(0)
+                    && KeyBindings.IsMouseButtonDown(0)
                     && !Raycasting.IsMouseOverGUI()
                     && HoveredObject.HasNodeRef())
                 {

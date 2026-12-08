@@ -1,7 +1,7 @@
 ﻿using UnityEngine;
-using SEE.Utils;
 using System;
-using SEE.Controls;
+using SEE.Utils;
+using SEE.Controls.Interactables;
 using SEE.Factories;
 
 namespace SEE.Game.Avatars

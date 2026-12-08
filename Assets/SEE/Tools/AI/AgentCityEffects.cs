@@ -1429,9 +1429,7 @@ namespace SEE.Tools.AI
                 return;
             }
 
-            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-            bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+            SEEInput.GetModifierKeyState(out bool ctrl, out bool alt, out bool shift);
 
             EffectResult result;
             if (shift)

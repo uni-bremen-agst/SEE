@@ -6,6 +6,7 @@ using SEE.Net.Actions.Drawable;
 using SEE.UI.Menu.Drawable;
 using SEE.UI.Menu.Drawable.StickyNoteRotation;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
 {
@@ -153,10 +154,10 @@ namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
             if (SEEInput.ScrollUp())
             {
                 value = interactionType == WheelInteractionType.Rotate
-                    ? Input.GetKey(KeyCode.LeftControl)
+                    ? KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                         ? ValueHolder.RotateFast
                         : ValueHolder.Rotate
-                    : Input.GetKey(KeyCode.LeftControl)
+                    : KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                         ? ValueHolder.ScaleUpFast
                         : ValueHolder.ScaleUp;
 
@@ -166,10 +167,10 @@ namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
             if (SEEInput.ScrollDown())
             {
                 value = interactionType == WheelInteractionType.Rotate
-                    ? Input.GetKey(KeyCode.LeftControl)
+                    ? KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                         ? -ValueHolder.RotateFast
                         : -ValueHolder.Rotate
-                    : Input.GetKey(KeyCode.LeftControl)
+                    : KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                         ? ValueHolder.ScaleDownFast
                         : ValueHolder.ScaleDown;
 

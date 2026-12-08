@@ -19,10 +19,10 @@
 // TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 // SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-using SEE.Controls;
-using SEE.Controls.KeyActions;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
 
 namespace SEE.Game.Charts
 {
