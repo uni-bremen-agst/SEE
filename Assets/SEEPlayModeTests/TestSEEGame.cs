@@ -95,54 +95,70 @@ namespace SEE.Net
         /// (identified by <see cref="HostButtonPath"/>) in the dialog to select the network
         /// configuration and start the game. After that, play-mode tests can be run.
         /// </summary>
-        /// <returns>An enumerator that waits for the scene transition.</returns>
+        /// <returns>An enumerator that waits for the scene transition and network startup.</returns>
         [UnitySetUp]
         public IEnumerator SetUp()
         {
             Debug.Log($"[SetUp] Wait until prior scene has been unloaded (if any): {currentlyLoadedScene}...\n");
-            // Wait until host is shut down.
             float previousSceneDeadline = Time.realtimeSinceStartup + 10f;
             while (currentlyLoadedScene != string.Empty && Time.realtimeSinceStartup < previousSceneDeadline)
             {
                 yield return null;
             }
+
             Assert.That(currentlyLoadedScene, Is.Empty, "The previous test scene was not unloaded.");
             Debug.Log($"[SetUp] Starting the game by loading {StartScene}...\n");
 
             SceneManager.LoadScene(StartScene, LoadSceneMode.Single);
-            // SceneManager.LoadScene loads the scene in the next frame, that is, it does not load
-            // immediately. That is why wait until the next frame.
             yield return new WaitForEndOfFrame();
 
-            // Wait until StartScene is loaded.
             Debug.Log($"[SetUp] Waiting for scene {StartScene} to be loaded...\n");
             float startSceneDeadline = Time.realtimeSinceStartup + 30f;
             while (currentlyLoadedScene != StartScene && Time.realtimeSinceStartup < startSceneDeadline)
             {
                 yield return null;
             }
+
             Assert.That(currentlyLoadedScene, Is.EqualTo(StartScene), "The start scene did not load.");
             Debug.Log($"[SetUp] Scene {StartScene} has been loaded...\n");
 
-            // Make sure we have our network manager.
-            Assert.That(Unity.Netcode.NetworkManager.Singleton, Is.Not.Null,
-                        $"There is no {nameof(Unity.Netcode.NetworkManager)} in scene {StartScene}.");
+            Unity.Netcode.NetworkManager networkManager = Unity.Netcode.NetworkManager.Singleton;
+            Assert.That(networkManager != null, Is.True, $"There is no NetworkManager in scene {StartScene}.");
 
-            // Simulate that the Host button in the Network Configuration dialog is
-            // pressed by the user.
             float menuDeadline = Time.realtimeSinceStartup + 10f;
             while (GameObject.Find(HostButtonPath) == null && Time.realtimeSinceStartup < menuDeadline)
             {
                 yield return null;
             }
+
             Debug.Log($"[SetUp] Pressing button {HostButtonPath}...\n");
             PressButton(HostButtonPath);
             yield return new WaitForEndOfFrame();
 
             Assert.That(UserSetting.Instance, Is.Not.Null,
                         $"There is no {nameof(UserSetting.Instance)} instance after pressing {HostButtonPath}.");
-            Debug.Log($"[SetUp] Finished.\n");
+            Assert.That(UserSetting.Instance.Network, Is.Not.Null, "The network configuration is missing.");
+            string gameScene = UserSetting.Instance.Network.GameScene;
+
+            Debug.Log($"[SetUp] Waiting for game scene {gameScene} and host startup...\n");
+            float gameDeadline = Time.realtimeSinceStartup + 30f;
+            while (Time.realtimeSinceStartup < gameDeadline
+                   && (SceneManager.GetActiveScene().name != gameScene || networkManager == null
+                       || !networkManager.IsHost || !networkManager.IsListening || networkManager.ShutdownInProgress))
+            {
+                yield return null;
+            }
+
+            // Allow scene objects to execute their initial lifecycle methods.
             yield return null;
+
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(gameScene), "The game scene did not load.");
+            Assert.That(networkManager != null, Is.True, "The NetworkManager was destroyed during startup.");
+            Assert.That(networkManager.IsHost, Is.True, "The network did not start as a host.");
+            Assert.That(networkManager.IsListening, Is.True, "The host is not listening.");
+            Assert.That(networkManager.ShutdownInProgress, Is.False, "The network is shutting down.");
+
+            Debug.Log($"[SetUp] Finished. Game scene {gameScene} and host are ready.\n");
         }
 
         /// <summary>

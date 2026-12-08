@@ -74,6 +74,11 @@ namespace SEE.Game.Worlds
         private DissonanceComms dissonanceComms = null;
 
         /// <summary>
+        /// The network manager on which the server-side connection callbacks are registered.
+        /// </summary>
+        private NetworkManager registeredNetworkManager;
+
+        /// <summary>
         /// The information needed to spawn player avatars.
         /// </summary>
         /// <remarks>This field must not be readonly. It will be changed by Odin during serialization.</remarks>
@@ -136,11 +141,91 @@ namespace SEE.Game.Worlds
         }
 
         /// <summary>
-        /// Runs <see cref="SpawnPlayer"/>.
+        /// Initializes the local Dissonance player name before voice communication starts.
         /// </summary>
+        /// <exception cref="Exception">Thrown if the network configuration is missing.</exception>
         private void OnEnable()
         {
-            SpawnPlayer();
+            if (UserSetting.Instance.Network == null)
+            {
+                throw new Exception("Network configuration not found.\n");
+            }
+
+            if (dissonanceComms == null)
+            {
+                dissonanceComms = FindFirstObjectByType<DissonanceComms>();
+                // The local player name must be set before Dissonance starts.
+                dissonanceComms.LocalPlayerName = UserSetting.Instance.Player.PlayerName;
+            }
+        }
+
+        /// <summary>
+        /// Registers server-side connection callbacks when the spawner is spawned.
+        /// </summary>
+        public override void OnNetworkSpawn()
+        {
+            base.OnNetworkSpawn();
+            if (IsServer)
+            {
+                registeredNetworkManager = NetworkManager;
+                registeredNetworkManager.OnClientConnectedCallback += ClientConnects;
+                registeredNetworkManager.OnClientDisconnectCallback += ClientDisconnects;
+            }
+        }
+
+        /// <summary>
+        /// Spawns the host's local player after all in-scene network objects have been spawned.
+        /// </summary>
+        protected override void OnInSceneObjectsSpawned()
+        {
+            base.OnInSceneObjectsSpawned();
+            if (IsHost)
+            {
+                SpawnPlayer();
+            }
+        }
+
+        /// <summary>
+        /// Requests the local player for a pure client after initial network session synchronization.
+        /// </summary>
+        protected override void OnNetworkSessionSynchronized()
+        {
+            base.OnNetworkSessionSynchronized();
+            if (IsClient && !IsServer)
+            {
+                SpawnPlayer();
+            }
+        }
+
+        /// <summary>
+        /// Unregisters the server-side connection callbacks when the spawner is despawned.
+        /// </summary>
+        public override void OnNetworkDespawn()
+        {
+            UnregisterNetworkCallbacks();
+            base.OnNetworkDespawn();
+        }
+
+        /// <summary>
+        /// Releases any remaining connection callbacks when the spawner is destroyed.
+        /// </summary>
+        public override void OnDestroy()
+        {
+            UnregisterNetworkCallbacks();
+            base.OnDestroy();
+        }
+
+        /// <summary>
+        /// Unregisters the connection callbacks from the network manager that registered them.
+        /// </summary>
+        private void UnregisterNetworkCallbacks()
+        {
+            if (registeredNetworkManager != null)
+            {
+                registeredNetworkManager.OnClientConnectedCallback -= ClientConnects;
+                registeredNetworkManager.OnClientDisconnectCallback -= ClientDisconnects;
+            }
+            registeredNetworkManager = null;
         }
 
         /// <summary>
@@ -156,53 +241,34 @@ namespace SEE.Game.Worlds
         }
 
         /// <summary>
-        /// This method sets <see cref="dissonanceComms"/>, registers <see cref="ClientConnects(ulong)"/>
-        /// on the <see cref="NetworkManager.Singleton.OnClientConnectedCallback"/> and spawns
-        /// the first local client.
+        /// Spawns the local host player or requests the local player from the server after synchronization.
+        /// Does nothing if a local player already exists or the network is shutting down.
         /// </summary>
         private void SpawnPlayer()
         {
-            Net.Network networkConfig = UserSetting.Instance.Network
-                ?? throw new Exception("Network configuration not found.\n");
-
-            // Wait until Dissonance is created.
-            if (ReferenceEquals(dissonanceComms, null))
+            NetworkManager networkManager = this.NetworkManager;
+            if (!IsSpawned || !IsClient || networkManager == null || !networkManager.IsListening
+                || networkManager.ShutdownInProgress || networkManager.LocalClient.PlayerObject != null)
             {
-                dissonanceComms = FindFirstObjectByType<DissonanceComms>();
-                // We need to set the local player name in DissonanceComms
-                // before Dissonance is started. That is why we cannot afford
-                // to wait until the next frame.
-                dissonanceComms.LocalPlayerName = UserSetting.Instance.Player.PlayerName;
-            }
-
-            NetworkManager networkManager = NetworkManager.Singleton;
-
-            // Terminate this co-routine if not run by the server (or host).
-            if (!networkManager.IsServer)
-            {
-                // Note: When we arrive here, a connection is established only
-                // from a "pure" client -- that is, one that is neither server
-                // nor host. A pure client is to request spawning a player
-                // via the following call back.
-                networkManager.OnClientConnectedCallback += OnClientIsConnected;
                 return;
             }
 
-            // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            // The following code will be executed only on the server (host).
-            // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+            ulong clientId = networkManager.LocalClientId;
+            string playerName = UserSetting.Instance.Player.PlayerName;
+            uint avatarIndex = UserSetting.Instance.Player.AvatarIndex;
 
-            // The callback to invoke once a client connects. This callback is only
-            // run on the server. The following callbacks are just informative.
-            // They do not spawn a player.
-            networkManager.OnClientConnectedCallback += ClientConnects;
-            networkManager.OnClientDisconnectCallback += ClientDisconnects;
             // Spawn the local player. This code is executed by a host only.
-            // "Pure" servers (i.e., those that are not hosts) must not spawn a player.
-            if (networkManager.IsHost)
+            // Pure servers (i.e., those that are not hosts) must not spawn a local player.
+            if (IsHost)
             {
-                // Spawn the local player for this host.
-                Spawn(networkManager.LocalClientId, UserSetting.Instance.Player.PlayerName, UserSetting.Instance.Player.AvatarIndex);
+                Spawn(clientId, playerName, avatarIndex);
+            }
+            else
+            {
+                // A pure client requests its player from the server after network session synchronization.
+                // Only the server is allowed to spawn the player network object.
+                Log($"Player with client {clientId} is connected with server (client side).\n");
+                SpawnOnServerRpc(clientId, playerName, avatarIndex);
             }
         }
 
@@ -236,20 +302,6 @@ namespace SEE.Game.Worlds
         private static void ClientDisconnects(ulong clientId)
         {
             Log($"Player with ID {clientId} disconnects.\n");
-        }
-
-        /// <summary>
-        /// Requests to spawn a player on the server. Is used as callback registered
-        /// at <see cref="SpawnPlayer"/>. The player name and avatar index
-        /// are retrieved from the local configuration on the client side.
-        /// </summary>
-        /// <param name="clientId">The network ID of the connecting client.</param>
-        /// <remarks>This code is executed on all connecting "pure" clients, i.e., on
-        /// a client that is not also a server (i.e., a host).</remarks>
-        private void OnClientIsConnected(ulong clientId)
-        {
-            Log($"Player with client {clientId} is connected with server (client side).\n");
-            SpawnOnServerRpc(clientId, UserSetting.Instance.Player.PlayerName, UserSetting.Instance.Player.AvatarIndex);
         }
 
         /// <summary>

@@ -142,11 +142,25 @@ namespace SEE.Net.Util
 
         /// <summary>
         /// Initializes the client by downloading files, synchronizing with the server and instantiating Code Cities.
+        /// Requests action synchronization only if the original action network is still active after initialization.
         /// </summary>
+        /// <returns>A task that completes after city initialization and the synchronization request, if applicable.
+        /// </returns>
         internal static async UniTask InitializeClientAsync()
         {
+            ActionNetwork actionNetwork = Network.ActionNetworkInst;
             await InitializeCitiesAsync();
-            Network.ActionNetworkInst.Value?.SyncClientServerRpc(NetworkManager.Singleton.LocalClientId);
+            if (actionNetwork == null || !actionNetwork.IsSpawned
+                || !ReferenceEquals(Network.ActionNetworkInst, actionNetwork))
+            {
+                return;
+            }
+
+            NetworkManager networkManager = actionNetwork.NetworkManager;
+            if (networkManager != null && networkManager.IsListening && !networkManager.ShutdownInProgress)
+            {
+                actionNetwork.SyncClientServerRpc(networkManager.LocalClientId);
+            }
         }
 
         /// <summary>

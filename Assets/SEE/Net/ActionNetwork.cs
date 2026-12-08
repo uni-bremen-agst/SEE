@@ -48,11 +48,27 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Fetches the multiplayer city files from the backend on the server or host.
+        /// Registers this instance for network communication and fetches the multiplayer city files
+        /// from the backend on the server or host.
         /// </summary>
         public override void OnNetworkSpawn()
         {
+            base.OnNetworkSpawn();
+            Network.ActionNetworkInst = this;
             FetchCities();
+        }
+
+        /// <summary>
+        /// Unregisters this instance when the network object is despawned.
+        /// </summary>
+        public override void OnNetworkDespawn()
+        {
+            if (ReferenceEquals(Network.ActionNetworkInst, this))
+            {
+                Network.ActionNetworkInst = null;
+            }
+            networkIsSetUp = false;
+            base.OnNetworkDespawn();
         }
 
         /// <summary>
