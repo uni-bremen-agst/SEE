@@ -384,6 +384,14 @@ namespace SEE.Tools.AI
                 "debug_status" => Debugger.Status(BoolArgument(args, "focus") ?? false),
                 "set_breakpoint" => Debugger.SetBreakpoint(StringArgument(args, "file"), IntArgument(args, "line"), add: true),
                 "remove_breakpoint" => Debugger.SetBreakpoint(StringArgument(args, "file"), IntArgument(args, "line"), add: false),
+                "debug_start" => Debugger.Start(StringArgument(args, "adapter"), StringArgument(args, "program"),
+                                                StringArgument(args, "cwd"), StringListArgument(args, "args"),
+                                                BoolArgument(args, "stop_at_entry") ?? false),
+                "debug_install_adapter" => Debugger.InstallAdapter(),
+                // Used by probe_run in the MCP server, not offered as tools of their own.
+                "logpoints_set" => Debugger.SetLogpoints(args),
+                "logpoints_poll" => Debugger.PollLogpoints(),
+                "logpoints_clear" => Debugger.ClearLogpoints(),
                 "debug_continue" => Debugger.Continue(),
                 "debug_step" => Debugger.Step(StringArgument(args, "kind")),
                 "debug_stack" => Debugger.Stack(IntArgument(args, "limit") ?? 20),
@@ -393,10 +401,14 @@ namespace SEE.Tools.AI
 
             bool callSucceeded = (bool?)response["ok"] ?? false;
             string message = (string)response["message"] ?? "";
-            Debug.Log($"[{nameof(AgentCommandServer)}] {tool} {args.ToString(Newtonsoft.Json.Formatting.None)} -> "
-                      + $"{(callSucceeded ? "OK" : "FAILED")}: {message}\n");
+            if (tool != "logpoints_poll") // probe_run polls several times a second
+            {
+                Debug.Log($"[{nameof(AgentCommandServer)}] {tool} {args.ToString(Newtonsoft.Json.Formatting.None)} -> "
+                          + $"{(callSucceeded ? "OK" : "FAILED")}: {message}\n");
+            }
             if (ShowNotifications && tool is not ("status" or "find_symbol" or "neighbors" or "node_at"
-                                                  or "debug_status" or "debug_stack" or "debug_variables"))
+                                                  or "debug_status" or "debug_stack" or "debug_variables"
+                                                  or "logpoints_set" or "logpoints_poll" or "logpoints_clear"))
             {
                 if (callSucceeded)
                 {

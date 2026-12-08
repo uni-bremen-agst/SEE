@@ -25,7 +25,9 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
 
         public override string AdapterWorkingDirectory { get; set; } = Path.Combine(AdapterDirectory, "netcoredbg");
 
-        public override string AdapterFileName { get; set; } = "netcoredbg.exe";
+        public override string AdapterFileName { get; set; } =
+            Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer
+                ? "netcoredbg.exe" : "netcoredbg";
 
         public override string AdapterArguments { get; set; } = "--interpreter=vscode";
 
@@ -160,6 +162,28 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
             group.AddProperty(launchStopAtEntryProperty);
         }
 
+
+        /// <summary>
+        /// Sets the launch configuration without the dialog (used by the AI agent's debug_start).
+        /// </summary>
+        /// <param name="program">Absolute path of the program's dll.</param>
+        /// <param name="cwd">Absolute path of the working directory of the program.</param>
+        /// <param name="args">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        internal void ConfigureLaunch(string program, string cwd, IEnumerable<string> args, bool stopAtEntry)
+        {
+            launchProgram = program;
+            launchCwd = cwd;
+            launchArgs = args?.ToList() ?? new();
+            launchStopAtEntry = stopAtEntry;
+            launchSessionId = Guid.NewGuid().ToString();
+        }
+
+        /// <summary>
+        /// The program of the current launch configuration, as it is passed to netcoredbg
+        /// (<c>${cwd}</c> replaced), and its working directory.
+        /// </summary>
+        internal (string program, string cwd) LaunchTarget => (launchProgram?.Replace("${cwd}", launchCwd), launchCwd);
 
         public override void SaveLaunchConfig()
         {
