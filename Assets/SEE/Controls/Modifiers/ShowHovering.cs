@@ -1,5 +1,6 @@
-﻿using SEE.Utils;
-using UnityEngine;
+﻿using UnityEngine;
+using SEE.Controls.Interactables;
+using SEE.Utils;
 
 namespace SEE.Controls.Modifiers
 {

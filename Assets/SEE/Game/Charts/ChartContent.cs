@@ -21,7 +21,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
-using SEE.Controls;
+using SEE.Controls.Interactables;
 using SEE.Controls.KeyActions;
 using SEE.Graphs;
 using SEE.Extensions;

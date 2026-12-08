@@ -1,8 +1,11 @@
-﻿using NUnit.Framework;
-using SEE.Utils;
+﻿using Newtonsoft.Json;
+using NUnit.Framework;
 using System;
 using System.IO;
 using UnityEngine;
+using UnityEngine.TestTools;
+
+using SEE.Utils;
 
 namespace SEE.Controls.KeyActions
 {
@@ -18,7 +21,7 @@ namespace SEE.Controls.KeyActions
         public void TestBind()
         {
             KeyMap map = new();
-            KeyActionDescriptor expected = new("Help", "Provides help", KeyActionCategory.General, KeyCode.H);
+            KeyActionDescriptor expected = NewDescriptor("Help", "<Keyboard>/h");
             map.Bind(KeyAction.Help, expected);
 
             Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor actual), Is.True,
@@ -36,7 +39,7 @@ namespace SEE.Controls.KeyActions
         private void AreEqual(KeyActionDescriptor expected, KeyActionDescriptor actual)
         {
             Assert.That(actual.Name, Is.EqualTo(expected.Name), "Name");
-            Assert.That(actual.KeyCode, Is.EqualTo(expected.KeyCode), "KeyCode");
+            Assert.That(actual.BindingPath, Is.EqualTo(expected.BindingPath), "BindingPath");
             Assert.That(actual.Category, Is.EqualTo(expected.Category), "Category");
             Assert.That(actual.Description, Is.EqualTo(expected.Description), "Description");
         }
@@ -51,8 +54,7 @@ namespace SEE.Controls.KeyActions
             try
             {
                 KeyMap map = new();
-                map.Save(filename);
-
+                File.WriteAllText(filename, "[]");
                 map.Load(filename);
             }
             finally
@@ -74,17 +76,15 @@ namespace SEE.Controls.KeyActions
                 KeyMap savedMap = new();
                 const string keyActionName = "Help";
                 const KeyAction keyAction = KeyAction.Help;
-                savedMap.Bind(keyAction, NewDescriptor(keyActionName, KeyCode.H));
-                savedMap.Save(filename);
+                savedMap.Bind(keyAction, NewDescriptor(keyActionName, "<Keyboard>/h"));
+                File.WriteAllText(filename, "[{\"KeyCode\":\"H\",\"ActionName\":\"Help\"}]");
 
                 // Read the previously saved binding again.
                 KeyMap loadedMap = new();
                 // Note: Loading will ignore every action whose name does not exist yet.
                 // Hence, we need to add a binding for keyAction. We will use a
-                // different KeyCode, however, so that we can check whether everything
-                // was loaded correctly. The binding file stores only the name of the
-                // action and the associated KeyCode.
-                loadedMap.Bind(keyAction, NewDescriptor(keyActionName, KeyCode.X));
+                // different path, so we can check that the saved path is imported.
+                loadedMap.Bind(keyAction, NewDescriptor(keyActionName, "<Keyboard>/x"));
                 loadedMap.Load(filename);
 
                 AreEqual(savedMap, loadedMap);
@@ -95,9 +95,155 @@ namespace SEE.Controls.KeyActions
             }
         }
 
-        private static KeyActionDescriptor NewDescriptor(string keyActionName, KeyCode keyCode)
+        /// <summary>Checks legacy spelling conversions, including platform-specific modifier aliases.</summary>
+        /// <param name="legacy">Stored KeyCode name.</param>
+        /// <param name="expected">Expected keyboard path.</param>
+        [TestCase("a", "<Keyboard>/a")]
+        [TestCase("Alpha0", "<Keyboard>/0")]
+        [TestCase("Keypad3", "<Keyboard>/numpad3")]
+        [TestCase("Return", "<Keyboard>/enter")]
+        [TestCase("LeftControl", "<Keyboard>/leftCtrl")]
+        [TestCase("RightControl", "<Keyboard>/rightCtrl")]
+        [TestCase("LeftCommand", "<Keyboard>/leftMeta")]
+        [TestCase("RightCommand", "<Keyboard>/rightMeta")]
+        [TestCase("LeftApple", "<Keyboard>/leftMeta")]
+        [TestCase("RightApple", "<Keyboard>/rightMeta")]
+        [TestCase("LeftWindows", "<Keyboard>/leftMeta")]
+        [TestCase("RightWindows", "<Keyboard>/rightMeta")]
+        public void TestLegacyConversion(string legacy, string expected)
         {
-            return new(keyActionName, "Provides help", KeyActionCategory.General, keyCode);
+            KeyMap map = LoadEntries(new { ActionName = "Help", KeyCode = legacy });
+            Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor descriptor), Is.True);
+            Assert.That(descriptor.BindingPath, Is.EqualTo(expected));
+        }
+
+        /// <summary>Invalid legacy codes are rejected and leave the existing binding unchanged.</summary>
+        /// <param name="legacy">Invalid or unsupported stored key.</param>
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("NotAKey")]
+        [TestCase("999999")]
+        [TestCase("None")]
+        [TestCase("Mouse0")]
+        public void TestInvalidLegacyConversion(string legacy)
+        {
+            LogAssert.Expect(LogType.Warning, $"Ignoring invalid legacy key '{legacy}' for action 'Help'.\n");
+            AssertHelpUnchanged(LoadEntries(new { ActionName = "Help", KeyCode = legacy }));
+        }
+
+        /// <summary>Explicit keyboard paths take precedence over the legacy KeyCode field.</summary>
+        [Test]
+        public void TestExplicitBindingPath()
+        {
+            KeyMap map = LoadEntries(new { ActionName = "Help", BindingPath = "<Keyboard>/f12", KeyCode = "H" });
+            Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor descriptor), Is.True);
+            Assert.That(descriptor.BindingPath, Is.EqualTo("<Keyboard>/f12"));
+        }
+
+        /// <summary>Malformed and non-keyboard paths are skipped even with a valid legacy fallback.</summary>
+        /// <param name="path">Invalid imported path.</param>
+        [TestCase(" ")]
+        [TestCase("Keyboard/h")]
+        [TestCase("<Keyboard>")]
+        [TestCase("<Mouse>/leftButton")]
+        [TestCase("<Gamepad>/buttonSouth")]
+        public void TestInvalidBindingPath(string path)
+        {
+            LogAssert.Expect(LogType.Warning, $"Ignoring invalid control path '{path}' for action 'Help'.\n");
+            AssertHelpUnchanged(LoadEntries(new { ActionName = "Help", BindingPath = path, KeyCode = "H" }));
+        }
+
+        /// <summary>Null entries and missing action names are skipped; later valid entries still import.</summary>
+        [Test]
+        public void TestIncompleteEntries()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                LogAssert.Expect(LogType.Warning, "Ignoring an incomplete entry in the legacy key bindings.\n");
+            }
+            LogAssert.Expect(LogType.Warning, "Ignoring legacy key binding for unknown action 'Unknown'.\n");
+            KeyMap map = LoadEntries(null, new { KeyCode = "H" }, new { ActionName = " " },
+                                     new { ActionName = "Unknown", KeyCode = "H" },
+                                     new { ActionName = "Help", KeyCode = "H" });
+            Assert.That(map.Count, Is.EqualTo(1));
+            Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor descriptor), Is.True);
+            Assert.That(descriptor.BindingPath, Is.EqualTo("<Keyboard>/h"));
+        }
+
+        /// <summary>Case-insensitive conflicts with retained bindings reject the entire import atomically.</summary>
+        [Test]
+        public void TestImportConflictIsAtomic()
+        {
+            KeyMap map = new();
+            map.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/x"));
+            map.Bind(KeyAction.ToggleMenu, NewDescriptor("Menu", "<Keyboard>/y"));
+            Assert.That(() => ImportEntries(map, new { ActionName = "Help", BindingPath = "<Keyboard>/Y" }),
+                        Throws.TypeOf<Exception>());
+            AssertHelpUnchanged(map);
+            Assert.That(map.TryGetValue(KeyAction.ToggleMenu, out KeyActionDescriptor menu), Is.True);
+            Assert.That(menu.BindingPath, Is.EqualTo("<Keyboard>/y"));
+        }
+
+        /// <summary>Swapped keys are valid when the complete import contains no duplicates.</summary>
+        [Test]
+        public void TestImportSwappedBindings()
+        {
+            KeyMap map = new();
+            map.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/x"));
+            map.Bind(KeyAction.ToggleMenu, NewDescriptor("Menu", "<Keyboard>/y"));
+            ImportEntries(map, new { ActionName = "Help", BindingPath = "<Keyboard>/y" },
+                          new { ActionName = "Menu", BindingPath = "<Keyboard>/x" });
+            Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor help), Is.True);
+            Assert.That(help.BindingPath, Is.EqualTo("<Keyboard>/y"));
+            Assert.That(map.TryGetValue(KeyAction.ToggleMenu, out KeyActionDescriptor menu), Is.True);
+            Assert.That(menu.BindingPath, Is.EqualTo("<Keyboard>/x"));
+        }
+
+        /// <summary>Creates an isolated map and imports the supplied entries.</summary>
+        /// <param name="entries">JSON entries to import.</param>
+        /// <returns>The imported map.</returns>
+        private static KeyMap LoadEntries(params object[] entries)
+        {
+            KeyMap map = new();
+            map.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/x"));
+            ImportEntries(map, entries);
+            return map;
+        }
+
+        /// <summary>Imports through a unique temporary file which is removed even when loading fails.</summary>
+        /// <param name="map">Isolated destination map.</param>
+        /// <param name="entries">JSON entries to import.</param>
+        private static void ImportEntries(KeyMap map, params object[] entries)
+        {
+            string filename = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(filename, JsonConvert.SerializeObject(entries));
+                map.Load(filename);
+            }
+            finally
+            {
+                FileIO.DeleteIfExists(filename);
+            }
+        }
+
+        /// <summary>Checks that a skipped or rejected entry preserves the original shortcut.</summary>
+        /// <param name="map">Imported map.</param>
+        private static void AssertHelpUnchanged(KeyMap map)
+        {
+            Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor descriptor), Is.True);
+            Assert.That(descriptor.BindingPath, Is.EqualTo("<Keyboard>/x"));
+            Assert.That(descriptor.Name, Is.EqualTo("Help"));
+            Assert.That(descriptor.Description, Is.EqualTo("Provides help"));
+            Assert.That(descriptor.Category, Is.EqualTo(KeyActionCategory.General));
+        }
+
+        private static KeyActionDescriptor NewDescriptor(string keyActionName, string bindingPath)
+        {
+            return new(keyActionName, "Provides help", KeyActionCategory.General)
+            {
+                BindingPath = bindingPath
+            };
         }
 
         /// <summary>
@@ -119,24 +265,24 @@ namespace SEE.Controls.KeyActions
                 // is contained in both savedMap and loadedMap, yet with different keys
                 const string help = "Help";
                 const KeyAction helpAction = KeyAction.Help;
-                savedMap.Bind(helpAction, NewDescriptor(help, KeyCode.H));
+                savedMap.Bind(helpAction, NewDescriptor(help, "<Keyboard>/h"));
 
                 // is contained only in savedMap => should be ignored
                 const string snap = "Snap";
                 const KeyAction snapAction = KeyAction.Snap;
-                savedMap.Bind(snapAction, NewDescriptor(snap, KeyCode.S));
-
-                savedMap.Save(filename);
+                savedMap.Bind(snapAction, NewDescriptor(snap, "<Keyboard>/s"));
+                File.WriteAllText(filename,
+                    "[{\"KeyCode\":\"H\",\"ActionName\":\"Help\"},{\"KeyCode\":\"S\",\"ActionName\":\"Snap\"}]");
 
                 KeyMap loadedMap = new();
                 // help action should be loaded; if we wouldn't add it before loading, it would be ignored;
-                // yet, we are using a different key code
-                loadedMap.Bind(helpAction, NewDescriptor(help, KeyCode.X));
+                // yet, we are using a different path.
+                loadedMap.Bind(helpAction, NewDescriptor(help, "<Keyboard>/x"));
 
                 // is contained only in loadedMap => must contained to exist unchanged
                 const string menu = "Menu";
                 const KeyAction menuAction = KeyAction.ToggleMenu;
-                KeyActionDescriptor menuDescriptor = NewDescriptor(menu, KeyCode.Y);
+                KeyActionDescriptor menuDescriptor = NewDescriptor(menu, "<Keyboard>/y");
                 loadedMap.Bind(menuAction, menuDescriptor);
 
                 loadedMap.Load(filename);
@@ -149,11 +295,11 @@ namespace SEE.Controls.KeyActions
                 }
 
                 {
-                    // helpAction is in both bindings, but its key code was changed
+                    // helpAction is in both bindings, but its path was changed
                     Assert.That(loadedMap.TryGetKeyActionDescriptorByName(help, out KeyActionDescriptor actual),
                                 Is.True, $"There is no binding named {help}.");
-                    // help was saved with KeyCode.H
-                    Assert.That(actual.KeyCode, Is.EqualTo(KeyCode.H));
+                    // help was saved with <Keyboard>/h
+                    Assert.That(actual.BindingPath, Is.EqualTo("<Keyboard>/h"));
                 }
 
                 {
@@ -187,8 +333,8 @@ namespace SEE.Controls.KeyActions
                 File.WriteAllText(filename, content);
 
                 KeyMap loadedMap = new();
-                loadedMap.Bind(KeyAction.Help, NewDescriptor("Help", KeyCode.X));
-                loadedMap.Bind(KeyAction.ToggleMenu, NewDescriptor("Toggle", KeyCode.Y));
+                loadedMap.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/x"));
+                loadedMap.Bind(KeyAction.ToggleMenu, NewDescriptor("Toggle", "<Keyboard>/y"));
                 Assert.That(() => loadedMap.Load(filename), Throws.TypeOf<Exception>());
             }
             finally
@@ -205,8 +351,8 @@ namespace SEE.Controls.KeyActions
         public void TestInconsistency()
         {
             KeyMap map = new();
-            map.Bind(KeyAction.Help, NewDescriptor("Help", KeyCode.X));
-            Assert.That(() => map.Bind(KeyAction.ToggleMenu, NewDescriptor("Toggle", KeyCode.X)),
+            map.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/x"));
+            Assert.That(() => map.Bind(KeyAction.ToggleMenu, NewDescriptor("Toggle", "<Keyboard>/x")),
                         Throws.TypeOf<ArgumentException>());
         }
 

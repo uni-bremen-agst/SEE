@@ -84,7 +84,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
                 return false;
             }
 
-            if (inProgress && !mouseWasReleased && Input.GetMouseButtonUp(0))
+            if (inProgress && !mouseWasReleased && KeyBindings.IsMouseButtonUp(0))
             {
                 mouseWasReleased = true;
             }
