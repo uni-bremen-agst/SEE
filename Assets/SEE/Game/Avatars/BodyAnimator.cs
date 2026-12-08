@@ -213,7 +213,7 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// Indicates whether an asynchronous GPU readback of the webcam texture is currently in progress.
         /// </summary>
-        private bool isWebcamTextureReedbackPending = false;
+        private bool isWebcamTextureReadbackPending = false;
 
         /// <summary>
         /// Tracks the number of frames in which no pose landmarks are detected by MediaPipe.
@@ -316,7 +316,7 @@ namespace SEE.Game.Avatars
                     // If the avatar's hands are already in the starting position and ready for animation.
                     if (HandsAnimator.BringHandsToStartPositions())
                     {
-                        if (!isWebcamTextureReedbackPending && webCamTexture.didUpdateThisFrame)
+                        if (!isWebcamTextureReadbackPending && webCamTexture.didUpdateThisFrame)
                         {
                             StartCoroutine(ReadWebcamTexture());
                         }
@@ -486,14 +486,14 @@ namespace SEE.Game.Avatars
 
         /// <summary>
         /// Asynchronously reads the current webcam image into <c>nextTextureFrame<c>.
-        /// If the reedback succeeds, swaps <c>nextTextureFrame</c> and <c>currentTextureFrame</c> so that
+        /// If the readback succeeds, swaps <c>nextTextureFrame</c> and <c>currentTextureFrame</c> so that
         /// newly captured image will be used for animations.
         /// </summary>
         /// <returns>An <see cref="IEnumerator"/> that can be used with
-        /// <see cref="MonoBehaviour.StartCoroutine(IEnumerator)"/> to execute the GPU reedback asynchronously.</returns>
+        /// <see cref="MonoBehaviour.StartCoroutine(IEnumerator)"/> to execute the GPU readback asynchronously.</returns>
         private IEnumerator ReadWebcamTexture()
         {
-            isWebcamTextureReedbackPending = true;
+            isWebcamTextureReadbackPending = true;
 
             // Needed to flip the image since MediaPipe and Unity handle pixel data differently.
             AsyncGPUReadbackRequest req = nextTextureFrame.ReadTextureAsync(webCamTexture, flipHorizontally: true, flipVertically: false);
@@ -503,12 +503,12 @@ namespace SEE.Game.Avatars
             if (req.hasError)
             {
                 Debug.LogError($"Failed to read texture from the image source\n");
-                isWebcamTextureReedbackPending = false;
+                isWebcamTextureReadbackPending = false;
                 yield break;
             }
 
             (nextTextureFrame, currentTextureFrame) = (currentTextureFrame, nextTextureFrame);
-            isWebcamTextureReedbackPending = false;
+            isWebcamTextureReadbackPending = false;
         }
 
         /// <summary>
