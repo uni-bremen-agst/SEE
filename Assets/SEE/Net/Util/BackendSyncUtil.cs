@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Threading;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -42,14 +43,21 @@ namespace SEE.Net.Util
         private const string serverContentDirectory = "Multiplayer/";
 
         /// <summary>
+        /// An optional absolute multiplayer directory for isolated tests.
+        /// Must only be changed when no network session is active.
+        /// </summary>
+        internal static string MultiplayerDataPathOverride { get; set; }
+
+        /// <summary>
         /// Path to the local "Multiplayer" directory.
         /// In this directory, files from the backend server will be stored.
         /// Those files will also be synced when modified by the current user or a different remote user.
         /// </summary>
-        /// <remarks><see cref="Path.Combine"/> may silently drop its earlier arguments if
-        /// its second argument is a rooted path. Yet, this cannot happen according to our
-        /// initialization of <see cref="serverContentDirectory"/>.</remarks>
-        static public string MultiplayerDataPath => Path.Combine(Application.streamingAssetsPath, serverContentDirectory);
+        /// <remarks>
+        /// Defaults to the multiplayer directory within the streaming assets unless an absolute override is set.
+        /// </remarks>
+        public static string MultiplayerDataPath =>
+            MultiplayerDataPathOverride ?? Path.Combine(Application.streamingAssetsPath, serverContentDirectory);
 
         /// <summary>
         /// The data structure for logging into the backend.
@@ -144,12 +152,16 @@ namespace SEE.Net.Util
         /// Initializes the client by downloading files, synchronizing with the server and instantiating Code Cities.
         /// Requests action synchronization only if the original action network is still active after initialization.
         /// </summary>
+        /// <param name="cancellationToken">The token of the original network session.</param>
         /// <returns>A task that completes after city initialization and the synchronization request, if applicable.
         /// </returns>
-        internal static async UniTask InitializeClientAsync()
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        internal static async UniTask InitializeClientAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ActionNetwork actionNetwork = Network.ActionNetworkInst;
-            await InitializeCitiesAsync();
+            await InitializeCitiesAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (actionNetwork == null || !actionNetwork.IsSpawned
                 || !ReferenceEquals(Network.ActionNetworkInst, actionNetwork))
             {
@@ -347,16 +359,23 @@ namespace SEE.Net.Util
 
         /// <summary>
         /// Downloads the multiplayer files and instantiates Code Cities.
+        /// Stops any previous file monitoring before preparing the multiplayer directory.
         /// </summary>
-        internal static async UniTask InitializeCitiesAsync()
+        /// <param name="cancellationToken">The token of the current network session.</param>
+        /// <returns>A task that completes after the cities have been initialized.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        internal static async UniTask InitializeCitiesAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            FileWatcher.StopWatching();
             if (!string.IsNullOrWhiteSpace(Network.ServerId) && !string.IsNullOrWhiteSpace(UserSetting.BackendDomain))
             {
                 ClearMultiplayerData();
-                await DownloadAllFilesAsync();
+                await DownloadAllFilesAsync(cancellationToken);
             }
+            cancellationToken.ThrowIfCancellationRequested();
             Logger.Log("Initializing Multiplayer Cities...\n");
-            await LoadCitiesAsync();
+            await LoadCitiesAsync(cancellationToken);
         }
 
         /// <summary>
@@ -374,33 +393,45 @@ namespace SEE.Net.Util
         }
 
         /// <summary>
-        /// Retrieves all multiplayer files from the backend server.
+        /// Retrieves all multiplayer files from the backend server and starts monitoring the downloaded files.
         /// </summary>
-        private static async UniTask DownloadAllFilesAsync()
+        /// <param name="cancellationToken">The token of the current network session.</param>
+        /// <returns>A task that completes after the download and watcher registration, if applicable.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask DownloadAllFilesAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Logger.Log($"Backend API URL is: {UserSetting.BackendServerAPI}.\n");
 
-            if (!await LogInAsync())
+            if (!await LogInAsync(cancellationToken))
             {
                 Logger.LogError("Unable to download files!\n");
                 return;
             }
 
-            List<FileData> files = await GetFilesAsync(Network.ServerId);
+            cancellationToken.ThrowIfCancellationRequested();
+            List<FileData> files = await GetFilesAsync(Network.ServerId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (files == null)
+            {
+                return;
+            }
             Logger.Log($"Downloading {files.Count} files to: {MultiplayerDataPath}.\n");
             foreach (FileData file in files)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     Logger.Log($"Downloading file: {file.Name}.\n");
-                    string localFileName = Path.Combine(serverContentDirectory, file.Name);
-                    bool success = await DownloadFileAsync(file.Id, localFileName);
+                    string localFileName = Path.Combine(MultiplayerDataPath, file.Name);
+                    bool success = await DownloadFileAsync(file.Id, localFileName, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (success && file.ContentType.ToLower() == "application/zip")
                     {
                         Logger.Log($"Extracting ZIP file: {file.Name}.\n");
                         try
                         {
-                            Unzip(localFileName, Path.Combine(serverContentDirectory, file.ProjectType), true);
+                            Unzip(localFileName, Path.Combine(MultiplayerDataPath, file.ProjectType), true);
                         }
                         catch (Exception e)
                         {
@@ -408,31 +439,85 @@ namespace SEE.Net.Util
                         }
                     }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception e)
                 {
                     Logger.LogError($"Error downloading file: {file.Name}: {e.Message}.\n");
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             Logger.Log("Done downloading!\n");
-            FileWatcher.Watch(MultiplayerDataPath, OnMultiplayerFileChange, OnMultiplayerFileRenamed, OnMultiplayerFileDeleted);
+            FileWatcher.Watch(MultiplayerDataPath,
+                (sender, e) => OnMultiplayerFileChange(sender, e, cancellationToken),
+                (sender, e) => OnMultiplayerFileRenamed(sender, e, cancellationToken),
+                (sender, e) => OnMultiplayerFileDeleted(sender, e, cancellationToken));
         }
 
         /// <summary>
-        /// Sends a file delete event to the backend.
+        /// Determines whether a path identifies a file within a multiplayer project directory.
+        /// Rejects paths outside the multiplayer directory, project roots and existing directories.
+        /// </summary>
+        /// <param name="filePath">The absolute path reported by the file watcher.</param>
+        /// <param name="projectType">The name of the containing project directory, if valid.</param>
+        /// <param name="relativePath">The file path relative to the project directory, if valid.</param>
+        /// <returns>True if the path identifies a potential project file; otherwise, false.</returns>
+        private static bool TryGetProjectFilePath(string filePath, out string projectType, out string relativePath)
+        {
+            projectType = null;
+            relativePath = null;
+            if (string.IsNullOrWhiteSpace(filePath) || !Path.IsPathRooted(filePath))
+            {
+                return false;
+            }
+
+            string root = Path.GetFullPath(MultiplayerDataPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string fullPath = Path.GetFullPath(filePath);
+            StringComparison comparison = Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!fullPath.StartsWith(root, comparison) || Directory.Exists(fullPath))
+            {
+                return false;
+            }
+
+            string path = fullPath.Substring(root.Length);
+            int separator = path.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
+            if (separator <= 0 || separator == path.Length - 1)
+            {
+                return false;
+            }
+
+            projectType = path.Substring(0, separator);
+            relativePath = path.Substring(separator + 1);
+            return true;
+        }
+
+        /// <summary>
+        /// Sends a file delete event to the backend for a path within a multiplayer project directory.
         /// </summary>
         /// <param name="fileName">The absolute path of the file which was deleted.</param>
-        /// <returns>An empty UniTask</returns>
-        private static async UniTask OnMultiplayerFileDeletedAsync(string fileName)
+        /// <param name="cancellationToken">The token of the session that registered the watcher.</param>
+        /// <returns>An empty UniTask.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask OnMultiplayerFileDeletedAsync(string fileName, CancellationToken cancellationToken)
         {
             await UniTask.SwitchToMainThread();
-            string projectType = Filenames.GetRootFolder(fileName.Substring(MultiplayerDataPath.Length));
-            string relativePath = fileName.Substring(MultiplayerDataPath.Length + projectType.Length + 1);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryGetProjectFilePath(fileName, out string projectType, out string relativePath))
+            {
+                Logger.Log($"Ignoring deletion outside project files: {fileName}.\n");
+                return;
+            }
 
-            string url = UserSetting.BackendServerAPI + $"server/deleteProjectFile?id={Network.ServerId}&projectType={projectType}&filePath={relativePath}";
+            string url = UserSetting.BackendServerAPI +
+                $"server/deleteProjectFile?id={Network.ServerId}&projectType={projectType}&filePath={relativePath}";
 
-            UnityWebRequest request = new UnityWebRequest(url, "POST");
-
-            await request.SendWebRequest();
+            using UnityWebRequest request = new UnityWebRequest(url, "POST");
+            await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (request.result != UnityWebRequest.Result.Success)
             {
@@ -443,17 +528,25 @@ namespace SEE.Net.Util
                 Logger.Log("File updated successfully.\n");
             }
         }
+
         /// <summary>
         /// This method will be called, when a file in the multiplayer directory was changed.
         ///
         /// It sends the file change to the server and ensures no duplicated file events will be fired.
         /// </summary>
-        /// <param name="sender">Sender object</param>
+        /// <param name="sender">Sender object.</param>
         /// <param name="e">File update event.</param>
-        private static void OnMultiplayerFileChange(object sender, FileSystemEventArgs e)
+        /// <param name="cancellationToken">The token of the session that registered the watcher.</param>
+        private static void OnMultiplayerFileChange(
+            object sender,
+            FileSystemEventArgs e,
+            CancellationToken cancellationToken)
         {
-            FileWatcher.IgnoreFileOneTime(e.FullPath);
-            SendFileChangeToServerAsync(e.FullPath).Forget();
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                FileWatcher.IgnoreFileOneTime(e.FullPath);
+                SendFileChangeToServerAsync(e.FullPath, cancellationToken).Forget();
+            }
         }
 
         /// <summary>
@@ -461,12 +554,19 @@ namespace SEE.Net.Util
         ///
         /// It sends the file change to the server and ensures no duplicated file events will be fired.
         /// </summary>
-        /// <param name="sender">Sender object</param>
+        /// <param name="sender">Sender object.</param>
         /// <param name="e">File rename event.</param>
-        private static void OnMultiplayerFileRenamed(object sender, RenamedEventArgs e)
+        /// <param name="cancellationToken">The token of the session that registered the watcher.</param>
+        private static void OnMultiplayerFileRenamed(
+            object sender,
+            RenamedEventArgs e,
+            CancellationToken cancellationToken)
         {
-            FileWatcher.IgnoreFileOneTime(e.FullPath);
-            OnMultiplayerFileRenamedAsync(e.OldFullPath, e.FullPath).Forget();
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                FileWatcher.IgnoreFileOneTime(e.FullPath);
+                OnMultiplayerFileRenamedAsync(e.OldFullPath, e.FullPath, cancellationToken).Forget();
+            }
         }
 
         /// <summary>
@@ -474,34 +574,57 @@ namespace SEE.Net.Util
         ///
         /// It sends the file change to the server and ensures no duplicated file events will be fired.
         /// </summary>
-        /// <param name="sender">Sender object</param>
-        /// <param name="e">File rename event.</param>
-        private static void OnMultiplayerFileDeleted(object sender, FileSystemEventArgs e)
+        /// <param name="sender">Sender object.</param>
+        /// <param name="e">File delete event.</param>
+        /// <param name="cancellationToken">The token of the session that registered the watcher.</param>
+        private static void OnMultiplayerFileDeleted(
+            object sender,
+            FileSystemEventArgs e,
+            CancellationToken cancellationToken)
         {
-            FileWatcher.IgnoreFileOneTime(e.FullPath);
-            OnMultiplayerFileDeletedAsync(e.FullPath).Forget();
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                FileWatcher.IgnoreFileOneTime(e.FullPath);
+                OnMultiplayerFileDeletedAsync(e.FullPath, cancellationToken).Forget();
+            }
         }
 
         /// <summary>
-        /// Sends a file rename update to the backend.
+        /// Sends a file rename event to the backend for a rename within the same multiplayer project directory.
         /// </summary>
         /// <param name="oldFilePath">The old path of the file.</param>
         /// <param name="newFilePath">The new path of the file.</param>
+        /// <param name="cancellationToken">The token of the session that registered the watcher.</param>
         /// <returns>An empty UniTask.</returns>
-        private static async UniTask OnMultiplayerFileRenamedAsync(string oldFilePath, string newFilePath)
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask OnMultiplayerFileRenamedAsync(
+            string oldFilePath,
+            string newFilePath,
+            CancellationToken cancellationToken)
         {
             await UniTask.SwitchToMainThread();
+            cancellationToken.ThrowIfCancellationRequested();
 
-            string projectType = Filenames.GetRootFolder(newFilePath.Substring(MultiplayerDataPath.Length));
+            if (!TryGetProjectFilePath(oldFilePath, out string oldProjectType, out string relativeOldPath)
+                || !TryGetProjectFilePath(newFilePath, out string projectType, out string relativeNewPath))
+            {
+                Logger.Log($"Ignoring rename outside project files: {oldFilePath} -> {newFilePath}.\n");
+                return;
+            }
+            if (oldProjectType != projectType)
+            {
+                Logger.LogWarning($"Renaming files between projects is not supported: "
+                    + $"{oldFilePath} -> {newFilePath}.\n");
+                return;
+            }
 
-            string relativeOldPath = oldFilePath.Substring(MultiplayerDataPath.Length + projectType.Length + 1);
-            string relativeNewPath = newFilePath.Substring(MultiplayerDataPath.Length + projectType.Length + 1);
+            string url = UserSetting.BackendServerAPI +
+                $"server/renameProjectFile?id={Network.ServerId}&projectType={projectType}" +
+                $"&oldFilePath={relativeOldPath}&newFilePath={relativeNewPath}";
 
-            string url = UserSetting.BackendServerAPI + $"server/renameProjectFile?id={Network.ServerId}&projectType={projectType}&oldFilePath={relativeOldPath}&newFilePath={relativeNewPath}";
-
-            UnityWebRequest request = new UnityWebRequest(url, "POST");
-
-            await request.SendWebRequest();
+            using UnityWebRequest request = new UnityWebRequest(url, "POST");
+            await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (request.result != UnityWebRequest.Result.Success)
             {
@@ -515,19 +638,32 @@ namespace SEE.Net.Util
 
         /// <summary>
         /// Sends a file update to the server.
+        /// Ignores directory events, paths outside project directories and files that no longer exist.
         /// </summary>
         /// <param name="filePath">The absolute path of the file which was updated.</param>
-        /// <returns>An empty UniTask</returns>
-        public static async UniTask SendFileChangeToServerAsync(string filePath)
+        /// <param name="cancellationToken">An optional token to cancel the file update.</param>
+        /// <returns>An empty UniTask.</returns>
+        /// <exception cref="OperationCanceledException">Thrown if the file update is cancelled.</exception>
+        public static async UniTask SendFileChangeToServerAsync(
+            string filePath,
+            CancellationToken cancellationToken = default)
         {
             await UniTask.SwitchToMainThread();
+            cancellationToken.ThrowIfCancellationRequested();
 
-            string projectType = Filenames.GetRootFolder(filePath.Substring(MultiplayerDataPath.Length));
-            string relativePath = filePath.Substring(MultiplayerDataPath.Length + projectType.Length + 1);
-            string url = UserSetting.BackendServerAPI + $"server/updateProjectFile?id={Network.ServerId}&projectType={projectType}&filePath={relativePath}";
+            if (!TryGetProjectFilePath(filePath, out string projectType, out string relativePath)
+                || !File.Exists(filePath))
+            {
+                Logger.Log($"Ignoring update of a non-project or missing file: {filePath}.\n");
+                return;
+            }
+
+            string url = UserSetting.BackendServerAPI +
+                $"server/updateProjectFile?id={Network.ServerId}&projectType={projectType}&filePath={relativePath}";
 
             using UnityWebRequest request = CreateFileUploadRequest(url, File.ReadAllBytes(filePath), relativePath);
-            await request.SendWebRequest().ToUniTask();
+            await request.SendWebRequest().ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (request.result != UnityWebRequest.Result.Success)
             {
@@ -574,13 +710,14 @@ namespace SEE.Net.Util
         /// Throws an IOException if the file does not exist in local storage.
         /// Additionally, the exceptions raised by ZipFile.ExtractToDirectory() are not caught.
         /// </summary>
-        /// <param name="relativeZipPath">The path of the ZIP file to be extracted relative to the streaming assets.</param>
-        /// <param name="relativeTtargetPath">The path of the target directory in which the file should be extracted relative to the streaming assets.</param>
-        /// <param name="stripSingleRootDir">Determines if a single root directory is stripped during extraction (if present).</param>
-        private static void Unzip(string relativeZipPath, string relativeTtargetPath, bool stripSingleRootDir = false)
+        /// <param name="zipPath">The absolute path of the ZIP file to be extracted.</param>
+        /// <param name="targetPath">The absolute path of the directory in which the file should be extracted.</param>
+        /// <param name="stripSingleRootDir">Determines if a single root directory is stripped during extraction
+        /// (if present).</param>
+        /// <exception cref="IOException">Thrown if the ZIP file does not exist or extraction fails due to an I/O
+        /// error.</exception>
+        private static void Unzip(string zipPath, string targetPath, bool stripSingleRootDir = false)
         {
-            string zipPath = Path.Combine(Application.streamingAssetsPath, relativeZipPath);
-            string targetPath = Path.Combine(Application.streamingAssetsPath, relativeTtargetPath);
             if (!File.Exists(zipPath))
             {
                 throw new IOException($"The file does not exist: '{zipPath}'");
@@ -591,7 +728,8 @@ namespace SEE.Net.Util
             ZipFile.ExtractToDirectory(zipPath, tempTargetPath);
 
             string[] dirs = Directory.GetDirectories(tempTargetPath);
-            bool doStripSingleRootDir = stripSingleRootDir && Directory.GetFiles(tempTargetPath).Length == 0 && dirs.Length == 1;
+            bool doStripSingleRootDir =
+                stripSingleRootDir && Directory.GetFiles(tempTargetPath).Length == 0 && dirs.Length == 1;
             if (doStripSingleRootDir)
             {
                 Directory.Move(dirs[0], targetPath);
@@ -608,33 +746,37 @@ namespace SEE.Net.Util
         /// Throws an IOException if the file already exists in local storage.
         /// </summary>
         /// <param name="id">The unique identifier of the file to be retrieved.</param>
-        /// <param name="path">The path and filename of the file to be saved locally after retrieval.</param>
+        /// <param name="path">The absolute path and filename of the file to be saved locally after retrieval.</param>
+        /// <param name="cancellationToken">The token of the current network session.</param>
         /// <returns>
         /// A <see cref="UniTask{Boolean}"/> indicating whether the file retrieval was successful.
         /// Returns true if the file is successfully retrieved and saved; otherwise, false.
         /// </returns>
-        /// <remarks>
-        /// On successful retrieval, the file is stored with the specified path relative to the
-        /// Application.streamingAssetsPath.
-        /// </remarks>
-        private static async UniTask<bool> DownloadFileAsync(string id, string path)
+        /// <remarks>An aborted download removes its incomplete file.</remarks>
+        /// <exception cref="IOException">Thrown if the target file already exists.</exception>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask<bool> DownloadFileAsync(
+            string id,
+            string path,
+            CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(path))
             {
                 Logger.LogWarning("Parameters must not be empty!\n");
                 return false;
             }
-            string targetPath = Path.Combine(Application.streamingAssetsPath, path);
-            if (File.Exists(targetPath))
+            if (File.Exists(path))
             {
-                throw new IOException($"The file already exists: '{targetPath}'");
+                throw new IOException($"The file already exists: '{path}'");
             }
 
             string url = UserSetting.BackendServerAPI + "file/download?id=" + id;
             using UnityWebRequest getRequest = UnityWebRequest.Get(url);
-            getRequest.downloadHandler = new DownloadHandlerFile(targetPath);
+            getRequest.downloadHandler = new DownloadHandlerFile(path) { removeFileOnAbort = true };
             UnityWebRequestAsyncOperation asyncOp = getRequest.SendWebRequest();
-            await asyncOp.ToUniTask();
+            await asyncOp.ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (getRequest.result != UnityWebRequest.Result.Success)
             {
@@ -652,15 +794,18 @@ namespace SEE.Net.Util
         /// If the login is successful, the server responds with a cookie containing a JWT (JSON Web Token)
         /// that is stored in Unity's cookie cache and used for subsequent API calls.
         ///
-        /// Precondition: <see cref="Network.ServerId"/> and <see cref="UserSettings.Instance.Network.RoomPassword"/>
+        /// Precondition: <see cref="Network.ServerId"/> and <see cref="UserSetting.Instance"/> with a room password
         /// must be set.
         /// </summary>
+        /// <param name="cancellationToken">An optional token to cancel the login request.</param>
         /// <returns>
         /// A <see cref="UniTask{Boolean}"/> indicating whether the login was successful.
         /// Returns true if the login is successful; otherwise, false.
         /// </returns>
-        public static async UniTask<bool> LogInAsync()
+        /// <exception cref="OperationCanceledException">Thrown if the request is cancelled.</exception>
+        public static async UniTask<bool> LogInAsync(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             const string title = "No connection to backend";
 
             if (string.IsNullOrEmpty(Network.ServerId))
@@ -678,7 +823,8 @@ namespace SEE.Net.Util
             UnityWebRequest.ClearCookieCache(new Uri(url));
             using UnityWebRequest signinRequest = UnityWebRequest.Post(url, postBody, "application/json");
             UnityWebRequestAsyncOperation asyncOp = signinRequest.SendWebRequest();
-            await asyncOp.ToUniTask();
+            await asyncOp.ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (signinRequest.result != UnityWebRequest.Result.Success)
             {
@@ -695,13 +841,17 @@ namespace SEE.Net.Util
         /// Fetches the metadata for all files associated to the server ID.
         /// </summary>
         /// <param name="serverId">The server ID.</param>
+        /// <param name="cancellationToken">The token of the current network session.</param>
         /// <returns>A list of file metadata objects if the request was successful, or null if not.</returns>
-        private static async UniTask<List<FileData>> GetFilesAsync(string serverId)
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask<List<FileData>> GetFilesAsync(string serverId, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             string url = UserSetting.BackendServerAPI + "server/files?id=" + serverId;
             using UnityWebRequest fetchRequest = UnityWebRequest.Get(url);
             UnityWebRequestAsyncOperation operation = fetchRequest.SendWebRequest();
-            await operation.ToUniTask();
+            await operation.ToUniTask(cancellationToken: cancellationToken, cancelImmediately: true);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (fetchRequest.result != UnityWebRequest.Result.Success)
             {
@@ -718,24 +868,38 @@ namespace SEE.Net.Util
         /// <summary>
         /// Loads all available Code Cities in the scene.
         /// </summary>
-        private static async UniTask LoadCitiesAsync()
+        /// <param name="cancellationToken">The token of the current network session.</param>
+        /// <returns>A task that completes after loading the available cities.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask LoadCitiesAsync(CancellationToken cancellationToken)
         {
             foreach (string city in cities.Keys)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string path = Path.Combine(MultiplayerDataPath, city);
                 if (Directory.Exists(path))
                 {
                     Logger.Log($"Found {city}...\n");
-                    await LoadCityAsync(path, cities[city]);
+                    await LoadCityAsync(path, cities[city], cancellationToken);
                 }
             }
         }
 
         /// <summary>
         /// Loads a Code City in the scene.
+        /// Does not draw the city if the network session ends during data loading.
         /// </summary>
-        private static async UniTask LoadCityAsync(string dirPath, string gameObjectPath)
+        /// <param name="dirPath">The directory containing the city files.</param>
+        /// <param name="gameObjectPath">The scene path of the city game object.</param>
+        /// <param name="cancellationToken">The token of the current network session.</param>
+        /// <returns>A task that completes after loading and drawing the city, if applicable.</returns>
+        /// <exception cref="OperationCanceledException">Thrown when the network session is cancelled.</exception>
+        private static async UniTask LoadCityAsync(
+            string dirPath,
+            string gameObjectPath,
+            CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             GameObject codeCity = GameObject.Find(gameObjectPath);
             SEECity seeCity = codeCity.GetComponent<SEECity>() as SEECity;
             seeCity.Reset();
@@ -751,7 +915,11 @@ namespace SEE.Net.Util
             seeCity.ConfigurationPath = new DataPath(configPath);
             seeCity.LoadConfiguration();
             await seeCity.LoadDataAsync();
-            seeCity.DrawGraph();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (seeCity != null)
+            {
+                seeCity.DrawGraph();
+            }
         }
 
         /// <summary>

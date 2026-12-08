@@ -164,18 +164,20 @@ namespace SEE.Net
         /// <summary>
         /// Shuts down the network after each test case and triggers the
         /// unloading of the <see cref="currentlyLoadedScene"/> by loading <see cref="EmptyScene"/>.
+        /// Destroys the persistent network manager and its associated components so the next test can start
+        /// with a fresh application instance in the same play-mode session.
         /// <see cref="currentlyLoadedScene"/> will be the empty string after calling this method.
         /// </summary>
-        /// <returns>An enumerator that waits for the scene transition.</returns>
+        /// <returns>An enumerator that waits for network shutdown and the scene transition.</returns>
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            Debug.Log($"[TearDown] Started.\n");
+            Debug.Log("[TearDown] Started.\n");
 
+            Unity.Netcode.NetworkManager networkManager = Unity.Netcode.NetworkManager.Singleton;
             bool shutdownCompleted = true;
             try
             {
-                Unity.Netcode.NetworkManager networkManager = Unity.Netcode.NetworkManager.Singleton;
                 if (networkManager != null)
                 {
                     if (networkManager.IsListening)
@@ -188,7 +190,8 @@ namespace SEE.Net
                     {
                         yield return null;
                     }
-                    shutdownCompleted = networkManager == null || !networkManager.ShutdownInProgress;
+                    shutdownCompleted = networkManager == null || (!networkManager.ShutdownInProgress
+                        && !networkManager.IsListening && !networkManager.IsClient && !networkManager.IsServer);
                 }
             }
             finally
@@ -202,11 +205,23 @@ namespace SEE.Net
             {
                 yield return null;
             }
+            yield return null;
+
+            // Keep the user settings available while the game scene is being unloaded.
+            // Netcode preserves the manager across scene changes, so destroy it explicitly afterwards.
+            if (networkManager != null)
+            {
+                UnityEngine.Object.Destroy(networkManager.gameObject);
+                yield return null;
+            }
+
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(EmptyScene),
                         "The test scene was not unloaded.");
             Assert.That(shutdownCompleted, Is.True, "The network did not shut down before unloading the test scene.");
-            Debug.Log($"[TearDown] Finished.\n");
-            yield return null;
+            Assert.That(networkManager == null, Is.True, "The persistent NetworkManager was not destroyed.");
+            Assert.That(Unity.Netcode.NetworkManager.Singleton == null, Is.True,
+                        "A NetworkManager remains after test teardown.");
+            Debug.Log("[TearDown] Finished.\n");
         }
 
         /// <summary>

@@ -1,42 +1,161 @@
 ﻿using NUnit.Framework;
+using SEE.Game.Avatars;
+using SEE.Net.Actions.Table;
+using SEE.UserSettings;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 
 namespace SEE.Net
 {
     /// <summary>
-    /// Tests for starting the network configuration.
+    /// Tests for starting, shutting down and restarting the network configuration.
     /// </summary>
     internal class TestNetwork : TestSEEGame
     {
         /// <summary>
         /// Tests the selection of the network configuration and starting a host.
-        /// We will first start the game once (via <see cref="TestInitialStart"/>
-        /// and then re-start it once more (via <see cref="TestRestart"/> in order
-        /// to check that we can move from one test case to the next one without
-        /// any problem. This is basically a sanity check to see whether we can
-        /// move from one test case to the next one without any problem of
-        /// the set-up and tear-down in <see cref="TestSEEGame"/>.
+        /// Verifies the local player, its registered name and the current action network.
         /// </summary>
-        [Test]
-        public void TestInitialStart()
+        [UnityTest]
+        public IEnumerator TestInitialStart()
         {
-            Debug.Log($"[TestInitialStart] Started.\n");
-            // All the checked assertions are already in SetUp. There is
-            // nothing be checked here.
+            Debug.Log("[TestInitialStart] Started.\n");
+            yield return AssertHostReady();
             Debug.Log("[TestInitialStart] Finished.\n");
-
         }
 
         /// <summary>
-        /// Tests the re-entering of the play mode.
+        /// Tests a complete shutdown and restart within the same play-mode test.
+        /// Verifies that the old session is cleaned up before a new host is started.
         /// </summary>
-        [Test]
-        public void TestRestart()
+        [UnityTest]
+        public IEnumerator TestRestart()
         {
-            Debug.Log($"[TestRestart] Started.\n");
-            // All the checked assertions are already in SetUp. There is
-            // nothing be checked here.
-            Debug.Log("[TestRestart] Finished\n");
+            Debug.Log("[TestRestart] Started.\n");
+            yield return AssertHostReady();
+
+            NetworkManager previousManager = NetworkManager.Singleton;
+            NetworkObject previousPlayer = previousManager.LocalClient.PlayerObject;
+            ulong previousPlayerId = previousPlayer.NetworkObjectId;
+            ActionNetwork previousActionNetwork = Network.ActionNetworkInst;
+            Dictionary<string, List<Fragment>> previousFragments = previousActionNetwork.fragmentsGatherer;
+            GameObject previousDispatcher = GameObject.Find("UnityMainThreadDispatcher");
+            GameObject previousVoice = GameObject.Find("RTVoice");
+            string actionName = "TestRestart-" + System.Guid.NewGuid().ToString("N");
+            string packetId = System.Guid.NewGuid().ToString("N");
+
+            // Send a replayable action without creating a local table.
+            new SpawnTableNetAction(actionName, Vector3.zero, Vector3.one).Execute();
+            previousActionNetwork.BroadcastActionServerRpc(packetId, 2, 0, "Incomplete", null);
+
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (!Network.NetworkActionList.Exists(action => action.Contains(actionName))
+                       || !previousFragments.ContainsKey(packetId)))
+            {
+                yield return null;
+            }
+            Assert.That(Network.NetworkActionList.Exists(action => action.Contains(actionName)), Is.True,
+                        "The server did not store the test action.");
+            Assert.That(previousFragments.ContainsKey(packetId), Is.True, "The incomplete packet was not stored.");
+            Assert.That(previousFragments[packetId].Count, Is.EqualTo(1), "Expected one incomplete packet fragment.");
+
+            // Complete the first session before the automatic teardown of this test.
+            yield return TearDown();
+
+            Assert.That(previousManager == null, Is.True, "The previous NetworkManager survived scene unloading.");
+            Assert.That(previousPlayer == null, Is.True, "The previous player survived scene unloading.");
+            Assert.That(previousActionNetwork == null, Is.True, "The previous ActionNetwork survived scene unloading.");
+            Assert.That(ReferenceEquals(Network.ActionNetworkInst, null), Is.True,
+                        "The static ActionNetwork reference was not cleared.");
+            Assert.That(Network.NetworkActionList, Is.Empty, "The previous action history was not cleared.");
+            Assert.That(previousFragments, Is.Empty, "The previous message fragments were not cleared.");
+            Assert.That(GetPlayerNames().ContainsKey(previousPlayerId), Is.False,
+                        "The old player name remains stored.");
+            Assert.That(previousDispatcher == null, Is.True, "The FACSvatar dispatcher survived scene unloading.");
+            Assert.That(previousVoice == null, Is.True, "RTVoice survived scene unloading.");
+
+            yield return SetUp();
+            yield return AssertHostReady();
+
+            Assert.That(ReferenceEquals(NetworkManager.Singleton, previousManager), Is.False,
+                        "The restarted host reused the previous NetworkManager.");
+            Assert.That(ReferenceEquals(Network.ActionNetworkInst, previousActionNetwork), Is.False,
+                        "The restarted host reused the previous ActionNetwork.");
+            Assert.That(Network.NetworkActionList.Exists(action => action.Contains(actionName)), Is.False,
+                        "An action from the previous session remains stored.");
+            Assert.That(Network.ActionNetworkInst.fragmentsGatherer.ContainsKey(packetId), Is.False,
+                        "A fragment from the previous session remains stored.");
+            Debug.Log("[TestRestart] Finished.\n");
+        }
+
+        /// <summary>
+        /// Waits for the local player and action network to be spawned and verifies the host state.
+        /// </summary>
+        /// <returns>An enumerator that completes when the host state has been verified.</returns>
+        private static IEnumerator AssertHostReady()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null, Is.True, "There is no NetworkManager.");
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (manager.LocalClient.PlayerObject == null || Network.ActionNetworkInst == null
+                       || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+
+            Assert.That(manager.IsHost && manager.IsListening && !manager.ShutdownInProgress, Is.True,
+                        "The host is not ready.");
+            Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1), "The test requires an isolated host.");
+            NetworkObject player = manager.LocalClient.PlayerObject;
+            Assert.That(player != null, Is.True, "The local player was not spawned.");
+            Assert.That(player.IsSpawned && player.IsLocalPlayer, Is.True, "The local player is not spawned or local.");
+            Assert.That(player.OwnerClientId, Is.EqualTo(manager.LocalClientId), "The player has an incorrect owner.");
+            Assert.That(PlayerNameMap.GetPlayerName(player.NetworkObjectId),
+                        Is.EqualTo(UserSetting.Instance.Player.PlayerName), "The player name is not registered.");
+
+            ActionNetwork actionNetwork = Network.ActionNetworkInst;
+            Assert.That(actionNetwork != null && actionNetwork.IsSpawned, Is.True,
+                        "The action network is not spawned.");
+            Assert.That(actionNetwork.NetworkManager, Is.SameAs(manager),
+                        "The action network belongs to another host.");
+            Scene gameScene = SceneManager.GetActiveScene();
+            Assert.That(actionNetwork.gameObject.scene, Is.EqualTo(gameScene),
+                        "The action network is in another scene.");
+            AssertSceneObject("UnityMainThreadDispatcher", gameScene);
+            AssertSceneObject("RTVoice", gameScene);
+        }
+
+        /// <summary>
+        /// Verifies that a required game object belongs to the active game scene.
+        /// </summary>
+        /// <param name="objectName">The name of the required game object.</param>
+        /// <param name="scene">The expected scene.</param>
+        private static void AssertSceneObject(string objectName, Scene scene)
+        {
+            GameObject sceneObject = GameObject.Find(objectName);
+            Assert.That(sceneObject != null, Is.True, $"The game object {objectName} is missing.");
+            Assert.That(sceneObject.scene, Is.EqualTo(scene), $"The game object {objectName} is in another scene.");
+        }
+
+        /// <summary>
+        /// Retrieves the server's player name map for read-only inspection without changing production code.
+        /// </summary>
+        /// <returns>The dictionary containing the registered player names.</returns>
+        private static Dictionary<ulong, string> GetPlayerNames()
+        {
+            FieldInfo field =
+                typeof(PlayerNameMap).GetField("playerNames", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(field, Is.Not.Null, "The player name map field was not found.");
+            Dictionary<ulong, string> names = (Dictionary<ulong, string>)field.GetValue(null);
+            Assert.That(names, Is.Not.Null, "The player name map is missing.");
+            return names;
         }
     }
 }

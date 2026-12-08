@@ -8,8 +8,10 @@ using SEE.Net.Actions.City;
 using SEE.Net.Actions.Table;
 using SEE.Net.Util;
 using SEE.UserSettings;
+using SEE.Utils;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
@@ -31,10 +33,14 @@ namespace SEE.Net
         public Dictionary<string, List<Fragment>> fragmentsGatherer = new();
 
         /// <summary>
-        /// Indicator of whether synchronization was blocked to wait for a response from the client.
-        /// Only needed for late joining.
+        /// Cancels asynchronous synchronization tasks when this network session ends.
         /// </summary>
-        private bool blockedForSynchronization = false;
+        private CancellationTokenSource sessionCancellation;
+
+        /// <summary>
+        /// Tracks clients being synchronized and whether a creation response is pending for each client.
+        /// </summary>
+        private readonly Dictionary<ulong, bool> synchronizingClients = new();
 
         /// <summary>
         /// Whether the a client has fetched the code cities from the server
@@ -50,39 +56,52 @@ namespace SEE.Net
         /// <summary>
         /// Registers this instance for network communication and fetches the multiplayer city files
         /// from the backend on the server or host.
+        /// Creates a cancellation source for the new network session.
         /// </summary>
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
+            sessionCancellation = new CancellationTokenSource();
             Network.ActionNetworkInst = this;
             FetchCities();
         }
 
         /// <summary>
-        /// Unregisters this instance when the network object is despawned.
+        /// Cancels synchronization tasks, unregisters this instance and clears its session state.
+        /// Clears the action history and stops file monitoring only if this is the registered action network.
         /// </summary>
         public override void OnNetworkDespawn()
         {
+            CancellationTokenSource cancellation = sessionCancellation;
+            sessionCancellation = null;
+            cancellation?.Cancel();
+            cancellation?.Dispose();
+
             if (ReferenceEquals(Network.ActionNetworkInst, this))
             {
                 Network.ActionNetworkInst = null;
+                FileWatcher.StopWatching();
+                Network.NetworkActionList.Clear();
             }
+            fragmentsGatherer.Clear();
+            synchronizingClients.Clear();
             networkIsSetUp = false;
             base.OnNetworkDespawn();
         }
 
         /// <summary>
         /// Fetches the multiplayer city files from the backend on the server or host.
+        /// Requests synchronization on clients and binds initialization to the current network session.
         /// </summary>
         private void FetchCities()
         {
-            if (!networkIsSetUp)
+            if (!networkIsSetUp && IsSpawned && sessionCancellation != null)
             {
                 if (IsServer || IsHost)
                 {
                     // We are a server.
                     Debug.Log("Starting server action network!\n");
-                    BackendSyncUtil.InitializeCitiesAsync().Forget();
+                    BackendSyncUtil.InitializeCitiesAsync(sessionCancellation.Token).Forget();
                     networkIsSetUp = true;
                 }
                 if (IsClient)
@@ -94,7 +113,6 @@ namespace SEE.Net
                 }
             }
         }
-
 
         /// <summary>
         /// Sends an action to all clients in the recipients list, or to all connected clients
@@ -231,47 +249,123 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Syncs the current state of the server with the connecting client.
+        /// Determines whether the original network session is still active and not shutting down.
+        /// </summary>
+        /// <param name="cancellationToken">The token of the original network session.</param>
+        /// <returns>True if the session can still send network messages; otherwise, false.</returns>
+        private bool IsSessionActive(CancellationToken cancellationToken)
+        {
+            return !cancellationToken.IsCancellationRequested && this != null && IsSpawned
+                && ReferenceEquals(Network.ActionNetworkInst, this) && NetworkManager != null
+                && NetworkManager.IsListening && !NetworkManager.ShutdownInProgress;
+        }
+
+        /// <summary>
+        /// Determines whether the server can continue synchronizing the specified client.
         /// </summary>
         /// <param name="clientId">The ID of the receiving client.</param>
-        [Rpc(SendTo.Server)]
-        internal void SyncClientServerRpc(ulong clientId)
+        /// <param name="cancellationToken">The token of the original network session.</param>
+        /// <returns>True if the session is active and the client is still connected; otherwise, false.</returns>
+        private bool CanSynchronizeClient(ulong clientId, CancellationToken cancellationToken)
         {
-            SyncActionsAsync(clientId).Forget();
+            return IsSessionActive(cancellationToken) && IsServer
+                && NetworkManager.ConnectedClients.ContainsKey(clientId);
+        }
 
-            async UniTask SyncActionsAsync(ulong clientId)
+        /// <summary>
+        /// Syncs the current state of the server with the connecting client.
+        /// Ignores repeated requests while synchronization of the same client is in progress.
+        /// </summary>
+        /// <param name="clientId">The ID of the receiving client.</param>
+        /// <param name="rpcParams">The additional RPC parameters identifying the requesting client.</param>
+        [Rpc(SendTo.Server)]
+        internal void SyncClientServerRpc(ulong clientId, RpcParams rpcParams = default)
+        {
+            if (sessionCancellation == null || clientId != rpcParams.Receive.SenderClientId)
+            {
+                return;
+            }
+
+            CancellationToken cancellationToken = sessionCancellation.Token;
+            if (!CanSynchronizeClient(clientId, cancellationToken) || synchronizingClients.ContainsKey(clientId))
+            {
+                return;
+            }
+
+            synchronizingClients.Add(clientId, false);
+            SyncActionsAsync(clientId, cancellationToken).Forget();
+        }
+
+        /// <summary>
+        /// Replays the stored actions and synchronizes the drawables for the specified client.
+        /// Stops when the client disconnects or the network session ends.
+        /// </summary>
+        /// <param name="clientId">The ID of the receiving client.</param>
+        /// <param name="cancellationToken">The token of the original network session.</param>
+        /// <returns>A task that completes when synchronization finishes or is abandoned.</returns>
+        private async UniTask SyncActionsAsync(ulong clientId, CancellationToken cancellationToken)
+        {
+            try
             {
                 foreach (string serializedAction in Network.NetworkActionList.ToList())
                 {
+                    if (!CanSynchronizeClient(clientId, cancellationToken))
+                    {
+                        return;
+                    }
+
                     AbstractNetAction action = ActionSerializer.Deserialize(serializedAction);
                     if (action is AddCityNetAction || action is SpawnTableNetAction)
                     {
-                        blockedForSynchronization = true;
-                        ExecuteCityOrTableCreationUnsafeWithResponseClientRpc
-                            (serializedAction, RpcTarget.Single(clientId, RpcTargetUse.Temp));
-                        await UniTask.WaitUntil(() => !blockedForSynchronization);
+                        synchronizingClients[clientId] = true;
+                        ExecuteCityOrTableCreationUnsafeWithResponseClientRpc(
+                            serializedAction, RpcTarget.Single(clientId, RpcTargetUse.Temp));
+                        await UniTask.WaitUntil(
+                            () => !CanSynchronizeClient(clientId, cancellationToken) || !synchronizingClients[clientId],
+                            cancellationToken: cancellationToken);
                     }
                     else
                     {
                         ExecuteActionUnsafeClientRpc(serializedAction, RpcTarget.Single(clientId, RpcTargetUse.Temp));
                     }
                 }
-                DrawableSynchronizer.Synchronize(clientId);
+
+                if (CanSynchronizeClient(clientId, cancellationToken))
+                {
+                    DrawableSynchronizer.Synchronize(clientId);
+                }
+            }
+            catch (System.OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // The network session ended before synchronization completed.
+            }
+            finally
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    synchronizingClients.Remove(clientId);
+                }
             }
         }
 
         /// <summary>
-        /// Releases the synchronization lock on the server side.
+        /// Releases the synchronization lock for the client that completed a creation action.
+        /// Ignores responses from clients that are not waiting for synchronization.
         /// </summary>
-        /// <param name="rpcParams">The additional RPC parameters (not actually used).</param>
+        /// <param name="rpcParams">The additional RPC parameters identifying the responding client.</param>
         [Rpc(SendTo.Server)]
         private void ClientResponseActionExecutionToServerRpc(RpcParams rpcParams = default)
         {
-            if (!IsServer && !IsHost)
+            if (!IsServer)
             {
                 return;
             }
-            blockedForSynchronization = false;
+
+            ulong clientId = rpcParams.Receive.SenderClientId;
+            if (synchronizingClients.TryGetValue(clientId, out bool waitingForResponse) && waitingForResponse)
+            {
+                synchronizingClients[clientId] = false;
+            }
         }
 
         /// <summary>
@@ -300,65 +394,87 @@ namespace SEE.Net
         /// <summary>
         /// Performs an unsafe creation of either a code city or table
         /// on the client side and then sends a response to the server.
-        /// If <paramref name="cityCreation"/> is true, a city is assumed
-        /// to be created; otherwise, a table is assumed to be created.
-        ///
-        /// Precondition: The action must be an <see cref="AddCityNetAction"/>
-        /// or a <see cref="SpawnTableNetAction"/>.
+        /// The response is only sent while the original network session is still active.
         /// </summary>
         /// <param name="serializedAction">The serialized action to be broadcasted.</param>
         /// <param name="rpcParams">The additional RPC parameters.</param>
+        /// <exception cref="System.Exception">Thrown if the action is neither an <see cref="AddCityNetAction"/>
+        /// nor a <see cref="SpawnTableNetAction"/>.</exception>
         [Rpc(SendTo.NotServer, AllowTargetOverride = true)]
-        private void ExecuteCityOrTableCreationUnsafeWithResponseClientRpc
-            (string serializedAction,
+        private void ExecuteCityOrTableCreationUnsafeWithResponseClientRpc(
+            string serializedAction,
             RpcParams rpcParams = default)
         {
-            if (ShouldSkipUnsafeRpcExecution(rpcParams))
+            if (ShouldSkipUnsafeRpcExecution(rpcParams) || sessionCancellation == null)
+            {
+                return;
+            }
+
+            CancellationToken cancellationToken = sessionCancellation.Token;
+            if (!IsSessionActive(cancellationToken))
             {
                 return;
             }
 
             AbstractNetAction action = ActionSerializer.Deserialize(serializedAction);
-
-            if (action is AddCityNetAction)
+            if (action is not AddCityNetAction && action is not SpawnTableNetAction)
             {
-                ExecuteAndWaitForCityCreation().Forget();
-            }
-            else if (action is SpawnTableNetAction)
-            {
-                ExecuteAndWaitForTableCreation().Forget();
-            }
-            else
-            {
-                throw new System.Exception($"The action must be an {nameof(AddCityNetAction)} or a {nameof(SpawnTableNetAction)}.");
+                throw new System.Exception(
+                    $"The action must be an {nameof(AddCityNetAction)} or a {nameof(SpawnTableNetAction)}.");
             }
 
-            return;
+            ExecuteCreationAndRespondAsync(action, cancellationToken).Forget();
+        }
 
-            async UniTask ExecuteAndWaitForCityCreation()
+        /// <summary>
+        /// Executes a city or table creation action and waits for its completion before responding to the server.
+        /// Stops waiting when the original network session ends.
+        /// </summary>
+        /// <param name="action">The city or table creation action to execute.</param>
+        /// <param name="cancellationToken">The token of the original network session.</param>
+        /// <returns>A task that completes after sending the response or abandoning the wait.</returns>
+        private async UniTask ExecuteCreationAndRespondAsync(
+            AbstractNetAction action,
+            CancellationToken cancellationToken)
+        {
+            try
             {
-                AddCityNetAction cityAction = (AddCityNetAction)action;
-                cityAction.ExecuteOnClient();
-                if (LocalPlayer.TryGetCitiesHolder(out CitiesHolder citiesHolder))
+                action.ExecuteOnClient();
+                if (action is AddCityNetAction cityAction)
                 {
-                    GameObject city = citiesHolder.Find(cityAction.TableID);
-                    await UniTask.WaitUntil(() => city.GetComponent<AbstractSEECity>() != null && city.IsCodeCityDrawnAndActive());
-                    ClientResponseActionExecutionToServerRpc();
+                    if (LocalPlayer.TryGetCitiesHolder(out CitiesHolder citiesHolder))
+                    {
+                        await UniTask.WaitUntil(() =>
+                        {
+                            if (!IsSessionActive(cancellationToken))
+                            {
+                                return true;
+                            }
+
+                            GameObject city = citiesHolder != null ? citiesHolder.Find(cityAction.TableID) : null;
+                            return city != null && city.GetComponent<AbstractSEECity>() != null
+                                && city.IsCodeCityDrawnAndActive();
+                        }, cancellationToken: cancellationToken);
+                    }
+                    else
+                    {
+                        // This case should not actually occur, but it serves as a backup.
+                        await UniTask.Delay(2000, cancellationToken: cancellationToken);
+                    }
                 }
                 else
                 {
-                    // This case should not actually occur, but it serves as a backup.
-                    await UniTask.Delay(2000);
+                    await UniTask.Yield(PlayerLoopTiming.Update, cancellationToken);
+                }
+
+                if (IsSessionActive(cancellationToken))
+                {
                     ClientResponseActionExecutionToServerRpc();
                 }
             }
-
-            async UniTask ExecuteAndWaitForTableCreation()
+            catch (System.OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                SpawnTableNetAction spawnAction = (SpawnTableNetAction)action;
-                spawnAction.ExecuteOnClient();
-                await UniTask.Yield();
-                ClientResponseActionExecutionToServerRpc();
+                // The network session ended before creation could be acknowledged.
             }
         }
 
@@ -460,12 +576,17 @@ namespace SEE.Net
         /// This RPC is called by the game server after the client has registered itself.
         /// </summary>
         /// <param name="backendServerId">The network id of the backend server.</param>
-        /// <param name="backendDomain">The domain of the backend .</param>
+        /// <param name="backendDomain">The domain of the backend.</param>
         /// <param name="livekitUrl">The URL of the LiveKit server.</param>
         /// <param name="livekitRoom">The room name of the LiveKit room.</param>
         /// <param name="rpcParams">The additional RPC parameters.</param>
         [Rpc(SendTo.SpecifiedInParams)]
-        private void SyncFilesClientRpc(string backendServerId, string backendDomain, string livekitUrl, string livekitRoom, RpcParams rpcParams = default)
+        private void SyncFilesClientRpc(
+            string backendServerId,
+            string backendDomain,
+            string livekitUrl,
+            string livekitRoom,
+            RpcParams rpcParams = default)
         {
             if (IsHost || IsServer)
             {
@@ -478,12 +599,17 @@ namespace SEE.Net
                 return;
             }
 
+            if (sessionCancellation == null || !IsSessionActive(sessionCancellation.Token))
+            {
+                return;
+            }
+
             Network.ServerId = backendServerId;
             UserSetting.Instance.Network.BackendServerAPI = backendDomain;
             UserSetting.Instance.Video.LiveKitUrl = livekitUrl;
             UserSetting.Instance.Video.RoomName = livekitRoom;
 
-            BackendSyncUtil.InitializeClientAsync().Forget();
+            BackendSyncUtil.InitializeClientAsync(sessionCancellation.Token).Forget();
         }
     }
 }
