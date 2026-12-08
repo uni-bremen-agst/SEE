@@ -666,7 +666,7 @@ namespace SEE.Game.Avatars
                 && (detectedHandSide == HandSide.Right || detectedHandSide == HandSide.Both))
             {
                 // Animate the hand if it has been detected for a sufficient duration or if a gesture was recognized.
-                if (rightHandDetectedTime > minDetectedTime || wasRightHandGestureRecognized)
+                if (rightHandDetectedTime >= minDetectedTime || wasRightHandGestureRecognized)
                 {
                     if (ik.solver.rightHandEffector.positionWeight <= 0.95f || ik.solver.rightArmChain.bendConstraint.weight <= 0.37f)
                     {
