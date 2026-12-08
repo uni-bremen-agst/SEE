@@ -499,7 +499,7 @@ namespace SEE.Game.Avatars
             RightHandTransformState.NewMediapipeCoordinates.y = mediapipeRightHandPosition.y;
             RightHandTransformState.NewMediapipeCoordinates.z = mediapipeRightHandPosition.z;
 
-            string detectedHandSide = DetermineDetectedHandSide(mediapipeLeftHandPosition, mediapipeRightHandPosition);
+            HandSide detectedHandSide = DetermineDetectedHandSide(mediapipeLeftHandPosition, mediapipeRightHandPosition);
 
             // Increase the detection duration and reduce the lost duration when hand presence and visibility are reliable.
             if (mediapipeLeftHandPosition.presence > acceptableHandPresenceProbability && mediapipeLeftHandPosition.visibility > acceptableHandPresenceProbability)
@@ -529,7 +529,7 @@ namespace SEE.Game.Avatars
             // Continue animating the hand as long as its presence and visibility remain above the minimum acceptable threshold.
             if (mediapipeLeftHandPosition.presence >= minimumAcceptableHandPresenceProbability
                 && mediapipeLeftHandPosition.visibility >= minimumAcceptableHandPresenceProbability
-                && (detectedHandSide == "Left" || detectedHandSide == "Both"))
+                && (detectedHandSide == HandSide.Left || detectedHandSide == HandSide.Both))
             {
                 // Animate the hand if it has been detected for a sufficient duration or if a gesture was recognized.
                 if (leftHandDetectedTime >= minDetectedTime || wasLeftHandGestureRecognized)
@@ -663,7 +663,7 @@ namespace SEE.Game.Avatars
             // Continue animating the hand as long as its presence and visibility remain above the minimum acceptable threshold.
             if (mediapipeRightHandPosition.presence >= minimumAcceptableHandPresenceProbability
                 && mediapipeRightHandPosition.visibility >= minimumAcceptableHandPresenceProbability
-                && (detectedHandSide == "Right" || detectedHandSide == "Both"))
+                && (detectedHandSide == HandSide.Right || detectedHandSide == HandSide.Both))
             {
                 // Animate the hand if it has been detected for a sufficient duration or if a gesture was recognized.
                 if (rightHandDetectedTime > minDetectedTime || wasRightHandGestureRecognized)
@@ -790,6 +790,27 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
+        /// Which hand was detected.
+        /// </summary>
+        private enum HandSide
+        {
+            /// <summary>
+            /// Only left hand.
+            /// </summary>
+            Left,
+
+            /// <summary>
+            /// Only right hand.
+            /// </summary>
+            Right,
+
+            /// <summary>
+            /// Both hands.
+            /// </summary>
+            Both
+        }
+
+        /// <summary>
         /// Determines which hand was most likely detected by MediaPipe when neither hand meets the
         /// acceptable visibility threshold.
         /// </summary>
@@ -798,11 +819,11 @@ namespace SEE.Game.Avatars
         /// <returns><c>"Left"</c> if the left hand has a higher visibility probability,
         /// <c>"Right"</c> if the right hand has a higher visibility probability,
         /// or <c>"Both"</c> if at least one hand meets the acceptable visibility threshold.</returns>
-        private string DetermineDetectedHandSide(Landmark leftHand, Landmark rightHand)
+        private HandSide DetermineDetectedHandSide(Landmark leftHand, Landmark rightHand)
         {
             return leftHand.visibility < acceptableHandPresenceProbability
                 && rightHand.visibility < acceptableHandPresenceProbability
-                ? (leftHand.visibility > rightHand.visibility ? "Left" : "Right") : "Both";
+                ? (leftHand.visibility > rightHand.visibility ? HandSide.Left : HandSide.Right) : HandSide.Both;
         }
 
         /// <summary>
