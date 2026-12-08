@@ -244,7 +244,10 @@ class DisposableCopy:
         git(self.top, "worktree", "prune", check=False)  # left over from runs that crashed
         self.worktree = os.path.join(self.temp, "worktree")
         git(self.top, "worktree", "add", "--detach", self.worktree, "HEAD")
-        self.root = os.path.join(self.worktree, os.path.relpath(self.project_root, self.top))
+        # git gives top with links resolved (e.g. /private/var instead of /var on macOS), so
+        # project_root must be resolved as well, or the relative path leads out of the worktree.
+        self.root = os.path.join(self.worktree,
+                                 os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top)))
 
         changes = git(self.top, "diff", "HEAD", "--binary").stdout
         if changes.strip():
