@@ -641,7 +641,7 @@ namespace SEE.Game.Avatars
                 rightHandDetectedTime += Time.deltaTime;
                 rightHandLostTime = Math.Max(0.0001f, rightHandLostTime / 2);
             }
-            // If the probability with which the left hand is in the picture is NOT acceptable for animation
+            // If the probability with which the right hand is in the picture is NOT acceptable for animation
             // and no gesture was recognized, reduce the detection duration and increase the lost duration.
             else if (!wasRightHandGestureRecognized)
             {
