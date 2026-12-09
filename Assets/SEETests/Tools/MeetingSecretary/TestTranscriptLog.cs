@@ -100,6 +100,34 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// The transcript is cleared when the network session ends, so that it is not
+        /// kept after the meeting. The end is reported once, although a host stops both
+        /// as a server and as a client.
+        /// </summary>
+        [Test]
+        public void TestClearedWhenSessionEnds()
+        {
+            int ends = 0;
+            void CountEnd() => ends++;
+            SEE.Net.Network.OnSessionEnded += CountEnd;
+            try
+            {
+                SEE.Net.Network.NotifySessionStarting();
+                TranscriptLog.Add(NewEntry("Steve", "One."));
+
+                SEE.Net.Network.OnLocalNetworkStopped(true); // the host stops as a server
+                SEE.Net.Network.OnLocalNetworkStopped(true); // and as a client
+
+                Assert.That(TranscriptLog.Entries, Is.Empty);
+                Assert.That(ends, Is.EqualTo(1));
+            }
+            finally
+            {
+                SEE.Net.Network.OnSessionEnded -= CountEnd;
+            }
+        }
+
+        /// <summary>
         /// <see cref="TranscriptLog.Reset"/> removes all entries and all those registered
         /// for <see cref="TranscriptLog.OnEntryAdded"/>; new entries can be added afterwards.
         /// </summary>

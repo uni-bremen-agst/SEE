@@ -8,7 +8,8 @@ namespace SEE.Tools.MeetingSecretary
     /// (pieces of speech separated by silence).
     ///
     /// The samples are analyzed in short frames. A frame counts as speech if it is
-    /// clearly louder than the background noise, which is measured while nobody speaks.
+    /// clearly louder than the background noise, which is the level of the quietest
+    /// frame of the last few seconds (see <see cref="NoiseWindowSeconds"/>).
     /// </summary>
     /// <remarks>This class does not depend on any voice chat system and is not thread safe.</remarks>
     public class UtteranceSegmenter
@@ -57,29 +58,33 @@ namespace SEE.Tools.MeetingSecretary
 
         /// <summary>
         /// The length of the initial phase (in seconds) in which only the background
-        /// noise is measured and no speech is detected. The quietest moment of this
-        /// phase is taken as the background noise.
+        /// noise is measured and no speech is detected, because there is no estimate
+        /// of the background noise yet. Audio of this phase is kept in the pre-roll,
+        /// so that speech beginning right away is not lost.
         /// </summary>
         public const float CalibrationSeconds = 0.3f;
 
         /// <summary>
-        /// How quickly the background noise level follows a louder background
-        /// (share of the difference taken over per frame). Slow, so that the soft
-        /// beginning of speech does not raise the noise level much.
+        /// The background noise is the level of the quietest frame within this many
+        /// seconds before the current frame. The longer, the less long fluent speech
+        /// raises the estimated noise; the shorter, the sooner a background that got
+        /// louder is recognized as background.
         /// </summary>
-        public const float NoiseRiseRate = 0.02f;
+        public const float NoiseWindowSeconds = 2f;
 
         /// <summary>
-        /// How quickly the background noise level follows a quieter background
-        /// (share of the difference taken over per frame).
+        /// The number of blocks into which <see cref="NoiseWindowSeconds"/> is divided.
+        /// Only the quietest level of each block is kept, so that just a few values
+        /// must be compared per frame. The window moves on block by block; hence, it
+        /// covers up to one block more than <see cref="NoiseWindowSeconds"/>.
         /// </summary>
-        public const float NoiseFallRate = 0.2f;
+        public const int NoiseWindowBlocks = 10;
         #endregion
 
         /// <summary>
         /// Returned by <see cref="Feed(float[], int)"/> if no utterance was finished.
         /// </summary>
-        private static readonly float[][] noUtterances = Array.Empty<float[]>();
+        private static readonly Utterance[] noUtterances = Array.Empty<Utterance>();
 
         /// <summary>
         /// Number of samples of one frame.
@@ -148,6 +153,12 @@ namespace SEE.Tools.MeetingSecretary
         private int speechEnd;
 
         /// <summary>
+        /// The position in the stream (see <see cref="SamplesFed"/>) of the first
+        /// sample of <see cref="utterance"/>.
+        /// </summary>
+        private long utterancePosition;
+
+        /// <summary>
         /// Number of samples received since the last speech frame.
         /// </summary>
         private int silentSamples;
@@ -158,9 +169,50 @@ namespace SEE.Tools.MeetingSecretary
         private int calibratedFrames;
 
         /// <summary>
-        /// The estimated level of the background noise.
+        /// Number of frames of one block of the noise window (see <see cref="NoiseWindowBlocks"/>).
+        /// </summary>
+        private readonly int framesPerNoiseBlock;
+
+        /// <summary>
+        /// The level of the quietest frame of each completed block of the noise window.
+        /// It is used as a ring: <see cref="nextNoiseBlock"/> is overwritten next.
+        /// </summary>
+        private readonly float[] noiseBlockMinima;
+
+        /// <summary>
+        /// Number of valid entries of <see cref="noiseBlockMinima"/>; they are
+        /// filled from index 0 onward.
+        /// </summary>
+        private int completedNoiseBlocks;
+
+        /// <summary>
+        /// Index in <see cref="noiseBlockMinima"/> where the next completed block is stored.
+        /// </summary>
+        private int nextNoiseBlock;
+
+        /// <summary>
+        /// The level of the quietest frame of the block currently being measured;
+        /// <see cref="float.MaxValue"/> if it has no frame yet.
+        /// </summary>
+        private float currentNoiseBlockMinimum = float.MaxValue;
+
+        /// <summary>
+        /// Number of frames of the block currently being measured.
+        /// </summary>
+        private int framesInCurrentNoiseBlock;
+
+        /// <summary>
+        /// The estimated level of the background noise: the level of the quietest
+        /// frame of the last <see cref="NoiseWindowSeconds"/> (see <see cref="TrackNoise(float)"/>).
         /// </summary>
         public float NoiseLevel { get; private set; }
+
+        /// <summary>
+        /// The number of samples fed so far, including those discarded by <see cref="Reset"/>.
+        /// The position of a sample in the stream is the value of this property just
+        /// before the sample was fed (see <see cref="Utterance.SpeechStart"/>).
+        /// </summary>
+        public long SamplesFed { get; private set; }
 
         /// <summary>
         /// The sample rate (in Hz) of the samples passed to <see cref="Feed(float[], int)"/>.
@@ -186,6 +238,8 @@ namespace SEE.Tools.MeetingSecretary
             minSpeechSamples = ToSamples(MinSpeechSeconds);
             maxUtteranceSamples = ToSamples(MaxUtteranceSeconds);
             calibrationFrames = (int)Math.Round(CalibrationSeconds / FrameSeconds);
+            framesPerNoiseBlock = Math.Max(1, (int)Math.Round(NoiseWindowSeconds / NoiseWindowBlocks / FrameSeconds));
+            noiseBlockMinima = new float[NoiseWindowBlocks];
             frame = new float[frameSize];
         }
 
@@ -205,7 +259,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="samples">The next mono samples of the stream.</param>
         /// <returns>The utterances finished by these samples, in the order in which
         /// they were spoken; empty if there is none.</returns>
-        public IReadOnlyList<float[]> Feed(float[] samples)
+        public IReadOnlyList<Utterance> Feed(float[] samples)
         {
             return Feed(samples, samples.Length);
         }
@@ -218,20 +272,21 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="count">The number of elements of <paramref name="samples"/> to be processed.</param>
         /// <returns>The utterances finished by these samples, in the order in which
         /// they were spoken; empty if there is none.</returns>
-        public IReadOnlyList<float[]> Feed(float[] samples, int count)
+        public IReadOnlyList<Utterance> Feed(float[] samples, int count)
         {
-            List<float[]> finished = null;
+            List<Utterance> finished = null;
             for (int i = 0; i < count; i++)
             {
                 frame[frameFill] = samples[i];
                 frameFill++;
+                SamplesFed++;
                 if (frameFill == frameSize)
                 {
                     frameFill = 0;
-                    float[] result = ProcessFrame();
+                    Utterance result = ProcessFrame();
                     if (result != null)
                     {
-                        finished ??= new List<float[]>();
+                        finished ??= new List<Utterance>();
                         finished.Add(result);
                     }
                 }
@@ -248,7 +303,7 @@ namespace SEE.Tools.MeetingSecretary
         /// currently being recorded. To be called when the stream is interrupted,
         /// e.g., when the player is muted.
         /// </summary>
-        /// <remarks>The measured background noise level is kept, because the
+        /// <remarks>The measurement of the background noise is kept, because the
         /// surroundings of the player are still the same afterwards.</remarks>
         public void Reset()
         {
@@ -265,27 +320,24 @@ namespace SEE.Tools.MeetingSecretary
         /// Processes the complete <see cref="frame"/>.
         /// </summary>
         /// <returns>The utterance finished by this frame or null if there is none.</returns>
-        private float[] ProcessFrame()
+        private Utterance ProcessFrame()
         {
             float level = Level(frame);
 
             if (calibratedFrames < calibrationFrames)
             {
-                // The quietest frame is taken, not the average: if the player already
-                // speaks, the average would take the voice for background noise, and
-                // the first utterance would be lost. Even then, there are short
-                // breaks between words in which only the background is heard.
-                if (calibratedFrames == 0 || level < NoiseLevel)
-                {
-                    NoiseLevel = level;
-                }
                 calibratedFrames++;
+                TrackNoise(level);
                 AddToPreRoll();
                 return null;
             }
 
             float threshold = Math.Max(MinSpeechLevel, NoiseLevel * SpeechToNoiseRatio);
             bool isSpeech = level > threshold;
+            // The noise is measured in every frame, including those of speech. Otherwise,
+            // a background that got louder than the threshold would be taken for speech
+            // forever, because no frame would count as background anymore.
+            TrackNoise(level);
 
             if (!speaking)
             {
@@ -295,7 +347,6 @@ namespace SEE.Tools.MeetingSecretary
                 }
                 else
                 {
-                    UpdateNoiseLevel(level);
                     AddToPreRoll();
                 }
                 return null;
@@ -332,6 +383,9 @@ namespace SEE.Tools.MeetingSecretary
         private void StartUtterance()
         {
             utterance.Clear();
+            // The pre-roll immediately precedes the current frame, which consists of
+            // the last samples fed.
+            utterancePosition = SamplesFed - frameSize - preRoll.Count;
             utterance.AddRange(preRoll);
             preRoll.Clear();
             speechStart = utterance.Count;
@@ -346,13 +400,16 @@ namespace SEE.Tools.MeetingSecretary
         /// if they contain enough speech.
         /// </summary>
         /// <returns>The recorded utterance or null if its speech is too short.</returns>
-        private float[] TakeUtterance()
+        private Utterance TakeUtterance()
         {
-            float[] result = null;
+            Utterance result = null;
             if (speechEnd - speechStart >= minSpeechSamples)
             {
-                result = utterance.ToArray();
+                result = new Utterance(utterance.ToArray(), SampleRate, utterancePosition + speechStart);
             }
+            // If the utterance was cut because it got too long, the next part
+            // continues right behind it.
+            utterancePosition += utterance.Count;
             utterance.Clear();
             speechStart = 0;
             speechEnd = 0;
@@ -373,22 +430,38 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
-        /// Moves <see cref="NoiseLevel"/> towards the <paramref name="level"/> of a frame
-        /// without speech.
+        /// Adds the <paramref name="level"/> of the current frame to the measurement of
+        /// the background noise and updates <see cref="NoiseLevel"/> to the level of the
+        /// quietest frame of the last <see cref="NoiseWindowSeconds"/>.
+        ///
+        /// The quietest frame is taken, not the average: even fluent speech has short
+        /// breaks between words and before consonants such as p, t, and k, in which only
+        /// the background is heard. Thus, speech hardly raises the noise level, and the
+        /// first utterance is not lost if the player speaks right from the start. A
+        /// background that got louder has no such breaks; its level is taken over after
+        /// one window. A background that got quieter is taken over immediately.
         /// </summary>
-        /// <param name="level">The level of a frame without speech.</param>
-        private void UpdateNoiseLevel(float level)
+        /// <param name="level">The level of the current frame.</param>
+        private void TrackNoise(float level)
         {
-            float rate;
-            if (level > NoiseLevel)
+            currentNoiseBlockMinimum = Math.Min(currentNoiseBlockMinimum, level);
+            framesInCurrentNoiseBlock++;
+            if (framesInCurrentNoiseBlock == framesPerNoiseBlock)
             {
-                rate = NoiseRiseRate;
+                noiseBlockMinima[nextNoiseBlock] = currentNoiseBlockMinimum;
+                nextNoiseBlock = (nextNoiseBlock + 1) % noiseBlockMinima.Length;
+                completedNoiseBlocks = Math.Min(completedNoiseBlocks + 1, noiseBlockMinima.Length);
+                currentNoiseBlockMinimum = float.MaxValue;
+                framesInCurrentNoiseBlock = 0;
             }
-            else
+
+            // At least one frame has been measured, so the minimum is a real level.
+            float minimum = currentNoiseBlockMinimum;
+            for (int i = 0; i < completedNoiseBlocks; i++)
             {
-                rate = NoiseFallRate;
+                minimum = Math.Min(minimum, noiseBlockMinima[i]);
             }
-            NoiseLevel += (level - NoiseLevel) * rate;
+            NoiseLevel = minimum;
         }
 
         /// <summary>

@@ -66,38 +66,6 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// The entry carried by a deserialized action equals the entry that was sent.
-        /// </summary>
-        [Test]
-        public void TestToEntry()
-        {
-            TranscriptNetAction original = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech));
-            TranscriptNetAction deserialized = (TranscriptNetAction)ActionSerializer.Deserialize(ActionSerializer.Serialize(original));
-
-            TranscriptEntry entry = deserialized.ToEntry();
-
-            Assert.That(entry.Speaker, Is.EqualTo("Steve"));
-            Assert.That(entry.Text, Is.EqualTo("Hello."));
-            Assert.That(entry.Kind, Is.EqualTo(TranscriptEntryKind.Speech));
-            Assert.That(entry.Time, Is.EqualTo(time));
-            Assert.That(entry.Time.Kind, Is.EqualTo(DateTimeKind.Utc));
-        }
-
-        /// <summary>
-        /// A time that is not valid (it comes from the network) does not raise an exception.
-        /// </summary>
-        [Test]
-        public void TestToEntryWithInvalidTime()
-        {
-            TranscriptNetAction action = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech))
-            {
-                TimeUtcTicks = -1
-            };
-
-            Assert.DoesNotThrow(() => action.ToEntry());
-        }
-
-        /// <summary>
         /// The transcript must not be replayed to players who join later.
         /// </summary>
         [Test]
@@ -105,6 +73,59 @@ namespace SEE.Net
         {
             TranscriptNetAction action = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech));
             Assert.That(action.ShouldBeSentToNewClient, Is.False);
+        }
+
+        /// <summary>
+        /// The server replaces the speaker and the requester claimed by the sender by
+        /// the name and the ID of the client that actually sent the action, and the
+        /// changed action survives the serialization with which it is relayed.
+        /// </summary>
+        [Test]
+        public void TestServerReplacesSpeaker()
+        {
+            TranscriptNetAction action = new(new TranscriptEntry("Mallory", "", time, TranscriptEntryKind.Started));
+
+            Assert.That(action.CompleteWith(7, "Alice"), Is.EqualTo(ServerCompletion.Changed));
+            Assert.That(action.Speaker, Is.EqualTo("Alice"));
+            Assert.That(action.Requester, Is.EqualTo(7));
+
+            TranscriptNetAction relayed = (TranscriptNetAction)ActionSerializer.Deserialize(ActionSerializer.Serialize(action));
+            Assert.That(relayed.Speaker, Is.EqualTo("Alice"));
+            Assert.That(relayed.Requester, Is.EqualTo(7));
+            Assert.That(relayed.Kind, Is.EqualTo(TranscriptEntryKind.Started));
+        }
+
+        /// <summary>
+        /// An entry of a client without a player is rejected and not changed.
+        /// </summary>
+        [Test]
+        public void TestServerRejectsClientWithoutPlayer()
+        {
+            TranscriptNetAction action = new(new TranscriptEntry("Mallory", "Hello.", time, TranscriptEntryKind.Speech));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("client 7.*dropped"));
+
+            Assert.That(action.CompleteWith(7, null), Is.EqualTo(ServerCompletion.Rejected));
+            Assert.That(action.Speaker, Is.EqualTo("Mallory"));
+        }
+
+        /// <summary>
+        /// Other actions are relayed unchanged by default.
+        /// </summary>
+        [Test]
+        public void TestOtherActionsAreUnchanged()
+        {
+            Assert.That(new DummyNetAction().CompleteOnServer(7), Is.EqualTo(ServerCompletion.Unchanged));
+        }
+
+        /// <summary>
+        /// An action that does not override <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.
+        /// </summary>
+        private class DummyNetAction : AbstractNetAction
+        {
+            public override void ExecuteOnClient()
+            {
+                // Nothing to be done.
+            }
         }
     }
 }

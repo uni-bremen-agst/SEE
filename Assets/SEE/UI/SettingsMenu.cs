@@ -21,7 +21,6 @@ using SEE.UserSettings;
 using SEE.Utils;
 using SEE.UI.Extensions;
 
-
 namespace SEE.UI
 {
     /// <summary>
@@ -133,7 +132,7 @@ namespace SEE.UI
         /// <summary>
         /// The component transcribing the voice of the local player; null if there is none.
         /// </summary>
-        private MeetingSecretaryController meetingSecretary;
+        private VoiceChatTranscriber meetingSecretary;
         #endregion
 
         #region LiveKit components
@@ -589,7 +588,7 @@ namespace SEE.UI
             transcriptionLanguageDropdown = settingsMenuGameObject.FindDescendant("TranscriptionLanguageDropdown").MustGetComponent<Dropdown>();
 
             // This menu is part of the desktop player, which is a child of the local player.
-            meetingSecretary = GetComponentInParent<MeetingSecretaryController>();
+            meetingSecretary = GetComponentInParent<VoiceChatTranscriber>();
             if (meetingSecretary == null)
             {
                 transcriptionToggle.SetIsOnWithoutNotify(false);

@@ -41,7 +41,7 @@ namespace SEE.Tools.MeetingSecretary
             public readonly float[] Samples;
 
             /// <summary>
-            /// When the utterance was spoken (UTC).
+            /// When the speech of the utterance began (UTC).
             /// </summary>
             public readonly DateTime SpokenAt;
 
@@ -49,7 +49,7 @@ namespace SEE.Tools.MeetingSecretary
             /// Constructor.
             /// </summary>
             /// <param name="samples">The mono samples at <see cref="AudioResampler.TargetSampleRate"/>.</param>
-            /// <param name="spokenAt">When the utterance was spoken (UTC).</param>
+            /// <param name="spokenAt">When the speech of the utterance began (UTC).</param>
             public PendingUtterance(float[] samples, DateTime spokenAt)
             {
                 Samples = samples;
@@ -90,7 +90,7 @@ namespace SEE.Tools.MeetingSecretary
 
         /// <summary>
         /// Called on Unity's main thread for each transcribed utterance with its text
-        /// and the time (UTC) at which it was spoken.
+        /// and the time (UTC) at which its speech began.
         /// </summary>
         public event Action<string, DateTime> OnTranscribed;
 
@@ -208,7 +208,8 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         /// <param name="samples">The mono samples of the utterance.</param>
         /// <param name="sampleRate">The sample rate of <paramref name="samples"/> in Hz.</param>
-        public void Enqueue(float[] samples, int sampleRate)
+        /// <param name="spokenAt">When the speech of the utterance began (UTC).</param>
+        public void Enqueue(float[] samples, int sampleRate, DateTime spokenAt)
         {
             if (!IsRunning)
             {
@@ -216,7 +217,7 @@ namespace SEE.Tools.MeetingSecretary
             }
 
             float[] resampled = AudioResampler.ToTargetSampleRate(samples, sampleRate);
-            if (queue.Enqueue(new PendingUtterance(resampled, DateTime.UtcNow)))
+            if (queue.Enqueue(new PendingUtterance(resampled, spokenAt)))
             {
                 Debug.LogWarning("The speech recognition is too slow for the amount of speech. "
                                  + $"An utterance was skipped ({queue.Dropped} so far).\n");

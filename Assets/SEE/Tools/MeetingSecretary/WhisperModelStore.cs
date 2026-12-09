@@ -41,8 +41,24 @@ namespace SEE.Tools.MeetingSecretary
         public static string Folder => Path.Combine(Application.persistentDataPath, folderName);
 
         /// <summary>
-        /// Returns the path of the model file <paramref name="fileName"/>. If the model is
-        /// not yet on the local disk, it is downloaded and verified first. If that fails,
+        /// True if <see cref="GetModelPathAsync"/> will download the model file
+        /// <paramref name="fileName"/>: it is supported, but not yet on the local disk.
+        /// </summary>
+        /// <param name="fileName">The file name of the model, e.g., "ggml-small-q5_1.bin".</param>
+        /// <returns>True if the model must be downloaded; false if it is on the disk already
+        /// or will be refused as not supported.</returns>
+        public static bool NeedsDownload(string fileName)
+        {
+            return WhisperModels.IsValidFileName(fileName)
+                && WhisperModels.TryGetChecksum(fileName, out string _)
+                && !File.Exists(Path.Combine(Folder, fileName));
+        }
+
+        /// <summary>
+        /// Returns the path of the model file <paramref name="fileName"/>. Only the models in
+        /// <see cref="WhisperModels.KnownModels"/> are accepted, because only they can be
+        /// verified. If the model is not yet on the local disk, it is downloaded and
+        /// verified first. If that fails,
         /// the user is notified and nothing is left on the disk. If the download is
         /// canceled, nothing is left on the disk either, and the user is not notified.
         /// </summary>
@@ -55,6 +71,15 @@ namespace SEE.Tools.MeetingSecretary
             {
                 ShowNotification.Error(notificationTitle,
                                        $"'{fileName}' is not a valid file name for a speech model.");
+                return null;
+            }
+            if (!WhisperModels.TryGetChecksum(fileName, out string checksum))
+            {
+                // A model of unknown origin is neither downloaded nor loaded: its file
+                // is read by native code, and it could not be verified.
+                ShowNotification.Error(notificationTitle,
+                                       $"The speech model {fileName} is not supported. Supported models: "
+                                       + string.Join(", ", WhisperModels.KnownModels) + ".");
                 return null;
             }
 
@@ -89,28 +114,20 @@ namespace SEE.Tools.MeetingSecretary
                     return null;
                 }
 
-                if (WhisperModels.TryGetChecksum(fileName, out string checksum))
+                // Computing the checksum of a large file takes a while.
+                bool verified = await UniTask.RunOnThreadPool(() => WhisperModels.HasChecksum(partialPath, checksum));
+                if (cancellationToken.IsCancellationRequested)
                 {
-                    // Computing the checksum of a large file takes a while.
-                    bool verified = await UniTask.RunOnThreadPool(() => WhisperModels.HasChecksum(partialPath, checksum));
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        FileIO.DeleteIfExists(partialPath);
-                        return null;
-                    }
-                    if (!verified)
-                    {
-                        FileIO.DeleteIfExists(partialPath);
-                        ShowNotification.Error(notificationTitle,
-                                               $"The downloaded speech model {fileName} is damaged (wrong checksum). "
-                                               + "It was deleted. Please try again.");
-                        return null;
-                    }
+                    FileIO.DeleteIfExists(partialPath);
+                    return null;
                 }
-                else
+                if (!verified)
                 {
-                    Debug.LogWarning($"No checksum is known for the speech model {fileName}. "
-                                     + "The downloaded file was not verified.\n");
+                    FileIO.DeleteIfExists(partialPath);
+                    ShowNotification.Error(notificationTitle,
+                                           $"The downloaded speech model {fileName} is damaged (wrong checksum). "
+                                           + "It was deleted. Please try again.");
+                    return null;
                 }
 
                 File.Move(partialPath, path);

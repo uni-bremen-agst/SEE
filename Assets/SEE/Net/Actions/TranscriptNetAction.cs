@@ -1,6 +1,8 @@
 using System;
+using SEE.Game.Avatars;
 using SEE.Tools.MeetingSecretary;
 using Unity.Netcode;
+using UnityEngine;
 
 namespace SEE.Net.Actions
 {
@@ -12,7 +14,8 @@ namespace SEE.Net.Actions
     public class TranscriptNetAction : AbstractNetAction
     {
         /// <summary>
-        /// The name of the player who spoke.
+        /// The name of the player who spoke. The server replaces it by the name of the
+        /// player who actually sent this action (see <see cref="CompleteOnServer(ulong)"/>).
         /// </summary>
         public string Speaker;
 
@@ -27,7 +30,8 @@ namespace SEE.Net.Actions
         public TranscriptEntryKind Kind;
 
         /// <summary>
-        /// When the entry was created on the computer of the speaker, as the ticks
+        /// When the player began to speak or turned the transcription on or off
+        /// (see <see cref="TranscriptEntry.Time"/>), as the ticks
         /// of a <see cref="DateTime"/> in UTC. A <see cref="DateTime"/> itself
         /// cannot be serialized.
         /// </summary>
@@ -53,10 +57,64 @@ namespace SEE.Net.Actions
         }
 
         /// <summary>
+        /// Replaces <see cref="Speaker"/> and <see cref="AbstractNetAction.Requester"/> by
+        /// the name and the ID of the client that actually sent this action. Otherwise, a
+        /// modified client could make the others believe that another player said something,
+        /// or started or stopped the transcription. An action from a client without a
+        /// player is rejected.
+        /// </summary>
+        /// <param name="senderClientId">The ID of the client that sent this action.</param>
+        /// <returns><see cref="ServerCompletion.Changed"/>, or <see cref="ServerCompletion.Rejected"/>
+        /// if the client has no player.</returns>
+        public override ServerCompletion CompleteOnServer(ulong senderClientId)
+        {
+            return CompleteWith(senderClientId, PlayerNameOf(senderClientId));
+        }
+
+        /// <summary>
+        /// Like <see cref="CompleteOnServer(ulong)"/>, but with the name of the sender's
+        /// player given, so that it can be tested without connected clients.
+        /// </summary>
+        /// <param name="senderClientId">The ID of the client that sent this action.</param>
+        /// <param name="playerName">The name of the player of that client; null if it has none.</param>
+        /// <returns><see cref="ServerCompletion.Changed"/>, or <see cref="ServerCompletion.Rejected"/>
+        /// if <paramref name="playerName"/> is null.</returns>
+        internal ServerCompletion CompleteWith(ulong senderClientId, string playerName)
+        {
+            if (playerName == null)
+            {
+                Debug.LogWarning($"A transcript entry of client {senderClientId}, who has no player, was dropped.\n");
+                return ServerCompletion.Rejected;
+            }
+            Speaker = playerName;
+            Requester = senderClientId;
+            return ServerCompletion.Changed;
+        }
+
+        /// <summary>
+        /// Returns the name of the player of the client with <paramref name="clientId"/>.
+        /// Can be called only on the server.
+        /// </summary>
+        /// <param name="clientId">The ID of a connected client.</param>
+        /// <returns>The name of the player, or null if the client has no player (yet).</returns>
+        private static string PlayerNameOf(ulong clientId)
+        {
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null
+                && networkManager.ConnectedClients.TryGetValue(clientId, out NetworkClient client)
+                && client.PlayerObject != null
+                && PlayerNameMap.TryGetPlayerName(client.PlayerObject.NetworkObjectId, out string playerName))
+            {
+                return playerName;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Returns the transcript entry carried by this action.
         /// </summary>
         /// <returns>The entry made of the fields of this action.</returns>
-        public TranscriptEntry ToEntry()
+        private TranscriptEntry ToEntry()
         {
             // The value comes from the network; a wrong value must not raise an exception.
             bool validTicks = TimeUtcTicks >= DateTime.MinValue.Ticks && TimeUtcTicks <= DateTime.MaxValue.Ticks;

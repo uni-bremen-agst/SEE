@@ -8,6 +8,25 @@ namespace SEE.Tools.MeetingSecretary
     /// or noise instead of speech. They stem from the subtitles of the videos
     /// Whisper was trained on.
     /// </summary>
+    /// <remarks>
+    /// The filter cannot tell an invented text from the same words really spoken.
+    /// It therefore also drops real speech, on purpose:
+    /// <list type="bullet">
+    /// <item><description>an utterance consisting of nothing but "Thank you",
+    /// "Thanks for watching", "Vielen Dank", "Music", or "Musik" (punctuation and
+    /// capitalization do not matter);</description></item>
+    /// <item><description>an utterance beginning with "Untertitel von", "Untertitel
+    /// im Auftrag des ZDF", "Untertitel der Amara.org", or "Untertitelung des ZDF",
+    /// however it continues.</description></item>
+    /// </list>
+    /// Such an utterance does not appear in the transcript. The same words within a
+    /// longer utterance are kept, e.g., "Vielen Dank, das schaue ich mir an."
+    /// We accept this loss because Whisper produces these texts often for silence
+    /// and noise, which would clutter the transcript of every meeting, whereas a
+    /// lone "Vielen Dank" carries little information. Whoever changes the lists
+    /// must weigh both again; <c>TestHallucinationFilter.TestRealSpeechDroppedOnPurpose</c>
+    /// pins the current choice.
+    /// </remarks>
     public static class HallucinationFilter
     {
         /// <summary>
@@ -15,9 +34,8 @@ namespace SEE.Tools.MeetingSecretary
         /// the form returned by <see cref="Normalize(string)"/>: lower case, without
         /// punctuation at the beginning and the end.
         /// </summary>
-        /// <remarks>"thank you" and "vielen dank" may also be said for real. They are
-        /// dropped nevertheless, because Whisper is known to produce them for silence;
-        /// they are still kept when they are part of a longer utterance.</remarks>
+        /// <remarks>Each of them may also be said for real; see the remarks on
+        /// <see cref="HallucinationFilter"/> for why they are dropped nevertheless.</remarks>
         private static readonly string[] wholeTexts =
         {
             "thank you",
@@ -31,6 +49,8 @@ namespace SEE.Tools.MeetingSecretary
         /// <summary>
         /// A result starting with one of these texts is dropped. Same form as <see cref="wholeTexts"/>.
         /// </summary>
+        /// <remarks>A real utterance beginning like this is dropped, too; see the
+        /// remarks on <see cref="HallucinationFilter"/>.</remarks>
         private static readonly string[] textBeginnings =
         {
             "untertitel im auftrag des zdf",
@@ -81,6 +101,8 @@ namespace SEE.Tools.MeetingSecretary
         /// True if <paramref name="text"/> should not be shown: it is null, empty,
         /// consists of punctuation only, or is a known invention of Whisper.
         /// </summary>
+        /// <remarks>Real speech that happens to equal a known invention is dropped,
+        /// too; see the remarks on <see cref="HallucinationFilter"/>.</remarks>
         /// <param name="text">The text returned by Whisper for one utterance.</param>
         /// <returns>True if <paramref name="text"/> must be dropped.</returns>
         public static bool IsHallucination(string text)

@@ -22,9 +22,10 @@ namespace SEE.Tools.MeetingSecretary
     /// is transcribed, and only while the player is not muted. The audio is
     /// processed on this computer and kept in memory only.
     /// </summary>
-    /// <remarks>This component is attached to the local desktop player by
-    /// <see cref="SEE.Game.Avatars.AvatarAdapter"/>.</remarks>
-    public class MeetingSecretaryController : MonoBehaviour
+    /// <remarks>This component is attached to the local player, whatever the input type,
+    /// by <see cref="SEE.Game.Avatars.AvatarAdapter"/>. So far, the transcription can be
+    /// turned on and off only with the keyboard, also in VR.</remarks>
+    public class VoiceChatTranscriber : MonoBehaviour
     {
         /// <summary>
         /// The title of the notifications shown to the user.
@@ -43,14 +44,29 @@ namespace SEE.Tools.MeetingSecretary
         private const float warningIntervalSeconds = 10f;
 
         /// <summary>
+        /// The maximal number of samples read from <see cref="audioSource"/> in one go.
+        /// The value is not critical: <see cref="ProcessAudio"/> reads repeatedly until
+        /// no samples are left, and the <see cref="segmenter"/> keeps incomplete frames
+        /// between calls. 16384 = 2^14 is just a common "round" buffer size. At 48 kHz,
+        /// it covers about a third of a second, which is more than arrives during one
+        /// regular frame.
+        /// </summary>
+        private const int readBufferSize = 16384;
+
+        /// <summary>
         /// The samples read from <see cref="audioSource"/> in one go.
         /// </summary>
-        private readonly float[] readBuffer = new float[16384];
+        private readonly float[] readBuffer = new float[readBufferSize];
 
         /// <summary>
         /// Turns utterances into text.
         /// </summary>
         private readonly SpeechTranscriber transcriber = new();
+
+        /// <summary>
+        /// Determines when the speech of the utterances began.
+        /// </summary>
+        private readonly SpeechStartClock speechStartClock = new();
 
         /// <summary>
         /// Provides the audio of the local microphone; null while the transcription is off.
@@ -63,12 +79,6 @@ namespace SEE.Tools.MeetingSecretary
         private UtteranceSegmenter segmenter;
 
         /// <summary>
-        /// True if the user asked to turn the transcription off while it was
-        /// starting. Then it must not be turned on once the speech model is loaded.
-        /// </summary>
-        private bool stopRequested;
-
-        /// <summary>
         /// Whether the transcription is off, starting, or on. Starting may take
         /// a while if the speech model must be downloaded.
         /// </summary>
@@ -78,6 +88,12 @@ namespace SEE.Tools.MeetingSecretary
         /// Called with the new state whenever <see cref="State"/> has changed.
         /// </summary>
         public event Action<TranscriptionState> OnStateChanged;
+
+        /// <summary>
+        /// Cancels the turning on, either because the user requests it or because
+        /// this component is destroyed; null unless <see cref="State"/> is <see cref="TranscriptionState.Starting"/>.
+        /// </summary>
+        private CancellationTokenSource turnOnCancellation;
 
         /// <summary>
         /// True if the local player was muted when the audio was processed the last
@@ -134,10 +150,7 @@ namespace SEE.Tools.MeetingSecretary
         {
             if (SEEInput.ToggleTranscription())
             {
-                // The shortcut reverses what the user asked for last.
-                bool wantsOn = State == TranscriptionState.Off
-                               || (State == TranscriptionState.Starting && stopRequested);
-                SetActive(wantsOn);
+                SetActive(State == TranscriptionState.Off);
             }
 
             if (State == TranscriptionState.On)
@@ -162,13 +175,12 @@ namespace SEE.Tools.MeetingSecretary
                     }
                     break;
                 case TranscriptionState.Starting:
-                    // The start cannot be interrupted. If the user does not want the
-                    // transcription anymore, it is given up as soon as the start is over.
-                    if (!active && !stopRequested)
+                    // A download of the speech model is aborted at once; a model that is
+                    // already being loaded is discarded when it has been loaded.
+                    if (!active)
                     {
-                        ShowNotification.Info(notificationTitle, "The transcription will stay off.");
+                        CancelTurningOn();
                     }
-                    stopRequested = !active;
                     break;
                 case TranscriptionState.On:
                     if (!active)
@@ -202,7 +214,6 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private async UniTaskVoid TurnOnAsync()
         {
-            stopRequested = false;
             // The first audio is handled like the audio after an unmuting.
             wasMuted = true;
             ChangeState(TranscriptionState.Starting);
@@ -219,14 +230,20 @@ namespace SEE.Tools.MeetingSecretary
                     return;
                 }
 
-                // If this component is destroyed while the model is downloaded or
-                // loaded, nobody waits for the model anymore.
-                CancellationToken cancellationToken = this.GetCancellationTokenOnDestroy();
-                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription, cancellationToken);
-                // While the model was loading, this component may have been destroyed,
-                // or the user may have asked to turn the transcription off again. In the
-                // latter case, the other players are not told anything.
-                if (this == null || !started || cancellationToken.IsCancellationRequested || stopRequested)
+                Transcription settings = UserSetting.Instance.Audio.Transcription;
+                if (WhisperModelStore.NeedsDownload(settings.ModelFileName))
+                {
+                    // Downloading may take minutes; the user should know why and how to stop it.
+                    ShowNotification.Info(notificationTitle,
+                                          $"The speech model {settings.ModelFileName} is downloaded first. "
+                                          + $"This is needed only once. {HowToToggle()} again to cancel.");
+                }
+
+                // The start is canceled if the user requests it (see CancelTurningOn) or if
+                // this component is destroyed, because nobody waits for the model anymore then.
+                turnOnCancellation = CancellationTokenSource.CreateLinkedTokenSource(this.GetCancellationTokenOnDestroy());
+                bool started = await transcriber.StartAsync(settings, turnOnCancellation.Token);
+                if (this == null || !started)
                 {
                     transcriber.Stop();
                     return;
@@ -252,15 +269,55 @@ namespace SEE.Tools.MeetingSecretary
                 Publish(TranscriptEntryKind.Started, "", DateTime.UtcNow);
                 ShowNotification.Info(notificationTitle,
                                       "The transcription is on. What you say in the voice chat is shown to all players as text.");
+                if (source.IsMuted)
+                {
+                    // Otherwise the user would wait for a transcript that never comes.
+                    WarnAboutMuting();
+                }
             }
             finally
             {
-                stopRequested = false;
+                turnOnCancellation?.Dispose();
+                turnOnCancellation = null;
                 if (this != null && State != TranscriptionState.On)
                 {
                     ChangeState(TranscriptionState.Off);
                 }
             }
+        }
+
+        /// <summary>
+        /// Cancels the turning on of the transcription, which is in progress. A download
+        /// of the speech model is aborted at once. A model that is already being loaded
+        /// cannot be interrupted; it is discarded when it has been loaded.
+        /// </summary>
+        private void CancelTurningOn()
+        {
+            if (turnOnCancellation == null)
+            {
+                // The start has not yet reached the point where it can be canceled;
+                // it happens within the same frame, so this is merely defensive.
+                return;
+            }
+            if (turnOnCancellation.IsCancellationRequested)
+            {
+                ShowNotification.Info(notificationTitle,
+                                      "The start of the transcription is being canceled. Please wait a moment.");
+                return;
+            }
+            turnOnCancellation.Cancel();
+            ShowNotification.Info(notificationTitle, "Canceled. The transcription stays off.");
+        }
+
+        /// <summary>
+        /// Tells the user how to turn the transcription on or off, e.g., "Press End".
+        /// </summary>
+        /// <returns>The instruction, starting with a capital letter.</returns>
+        private static string HowToToggle()
+        {
+            return KeyBindings.TryGetBindingDisplayName(KeyAction.ToggleTranscription, out string key)
+                ? $"Press {key}"
+                : "Toggle the transcription";
         }
 
         /// <summary>
@@ -309,6 +366,7 @@ namespace SEE.Tools.MeetingSecretary
                 case VoiceChatSystems.Dissonance:
                     return new DissonanceAudioSource();
                 case VoiceChatSystems.LiveKit:
+                    // TODO(#1093): Provide an ITranscriptAudioSource for LiveKit.
                     ShowNotification.Warn(notificationTitle, "The transcription is not available with LiveKit yet.");
                     return null;
                 default:
@@ -326,6 +384,12 @@ namespace SEE.Tools.MeetingSecretary
         {
             if (audioSource.IsMuted)
             {
+                if (!wasMuted)
+                {
+                    // The player has just muted. Muting at the start of the transcription
+                    // was reported by TurnOnAsync already (wasMuted is true then).
+                    WarnAboutMuting();
+                }
                 // The other players cannot hear the local player, so nothing must be
                 // transcribed either, including an utterance that was just begun.
                 wasMuted = true;
@@ -347,15 +411,33 @@ namespace SEE.Tools.MeetingSecretary
             int count = ReadSamples();
             while (count > 0)
             {
-                IReadOnlyList<float[]> utterances = segmenter.Feed(readBuffer, count);
-                for (int i = 0; i < utterances.Count; i++)
-                {
-                    transcriber.Enqueue(utterances[i], segmenter.SampleRate);
-                }
+                IReadOnlyList<Utterance> utterances = segmenter.Feed(readBuffer, count);
+                speechStartClock.Fed(segmenter, count, utterances);
+                // Note: this may reset or replace the segmenter if the audio was interrupted.
                 count = ReadSamples();
             }
 
+            // The audio source has just been read until it was empty, so its last
+            // sample was recorded right now.
+            foreach ((Utterance utterance, DateTime spokenAt) in speechStartClock.EndReading(DateTime.UtcNow))
+            {
+                transcriber.Enqueue(utterance.Samples, utterance.SampleRate, spokenAt);
+            }
+
             WarnAboutLostAudio();
+        }
+
+        /// <summary>
+        /// Tells the user that nothing is transcribed while he or she is muted in the
+        /// voice chat, and how to unmute.
+        /// </summary>
+        private static void WarnAboutMuting()
+        {
+            string howToUnmute = KeyBindings.TryGetBindingDisplayName(KeyAction.ToggleVoiceChat, out string key)
+                ? $"Press {key} to unmute."
+                : "Unmute yourself in the voice chat.";
+            ShowNotification.Warn(notificationTitle,
+                                  $"You are muted in the voice chat. Nothing is transcribed until you unmute. {howToUnmute}");
         }
 
         /// <summary>
@@ -414,7 +496,7 @@ namespace SEE.Tools.MeetingSecretary
         /// Called by the <see cref="transcriber"/> for each recognized utterance.
         /// </summary>
         /// <param name="text">The recognized text.</param>
-        /// <param name="spokenAt">When the utterance was spoken (UTC).</param>
+        /// <param name="spokenAt">When the speech of the utterance began (UTC).</param>
         private void OnTranscribed(string text, DateTime spokenAt)
         {
             if (State == TranscriptionState.On)

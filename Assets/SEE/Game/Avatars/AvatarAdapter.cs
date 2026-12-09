@@ -85,6 +85,9 @@ namespace SEE.Game.Avatars
                         throw new NotImplementedException($"Unhandled case {UserSetting.Instance.InputType}");
                 }
 
+                // Every local player can have the voice chat transcribed, whatever the input type.
+                gameObject.AddOrGetComponent<VoiceChatTranscriber>();
+
                 gameObject.name = "Local " + gameObject.name;
             }
             else
@@ -340,7 +343,6 @@ namespace SEE.Game.Avatars
             }
 
             gameObject.AddComponent<DesktopPlayerMovement>();
-            gameObject.AddOrGetComponent<MeetingSecretaryController>();
         }
 
         #region ENABLE_VR

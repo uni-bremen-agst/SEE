@@ -29,7 +29,8 @@ namespace SEE.Tools.MeetingSecretary
         public string Text { get; }
 
         /// <summary>
-        /// When the entry was created on the computer of the speaker (UTC).
+        /// When the player began to say <see cref="Text"/>, or for the notices, when the
+        /// transcription was turned on or off. Taken from the clock of the speaker's computer (UTC).
         /// </summary>
         public DateTime Time { get; }
 
@@ -43,7 +44,7 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         /// <param name="speaker">The name of the player; null is treated as empty.</param>
         /// <param name="text">What the player said; null is treated as empty.</param>
-        /// <param name="time">When the entry was created (UTC).</param>
+        /// <param name="time">When the player began to speak or turned the transcription on or off (UTC).</param>
         /// <param name="kind">The kind of the entry.</param>
         public TranscriptEntry(string speaker, string text, DateTime time, TranscriptEntryKind kind)
         {
