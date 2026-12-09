@@ -61,6 +61,20 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
+        /// Real speech that cannot be told apart from a known invention of Whisper is
+        /// dropped on purpose (see the remarks on <see cref="HallucinationFilter"/>).
+        /// If this test fails, the trade-off was changed: make sure that was intended.
+        /// </summary>
+        [TestCase("Vielen Dank!")]
+        [TestCase("Thank you.")]
+        [TestCase("Musik.")]
+        [TestCase("Untertitel von Hand wären besser.")]
+        public void TestRealSpeechDroppedOnPurpose(string text)
+        {
+            Assert.That(HallucinationFilter.IsHallucination(text), Is.True);
+        }
+
+        /// <summary>
         /// Normalizing removes the surrounding punctuation and the capitalization only.
         /// </summary>
         [Test]
