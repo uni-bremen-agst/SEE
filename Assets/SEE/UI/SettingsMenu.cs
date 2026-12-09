@@ -132,7 +132,7 @@ namespace SEE.UI
         /// <summary>
         /// The component transcribing the voice of the local player; null if there is none.
         /// </summary>
-        private VoiceChatTranscriber meetingSecretary;
+        private VoiceChatTranscriber voiceChatTranscriber;
         #endregion
 
         #region LiveKit components
@@ -588,20 +588,20 @@ namespace SEE.UI
             transcriptionLanguageDropdown = settingsMenuGameObject.FindDescendant("TranscriptionLanguageDropdown").MustGetComponent<Dropdown>();
 
             // This menu is part of the desktop player, which is a child of the local player.
-            meetingSecretary = GetComponentInParent<VoiceChatTranscriber>();
-            if (meetingSecretary == null)
+            voiceChatTranscriber = GetComponentInParent<VoiceChatTranscriber>();
+            if (voiceChatTranscriber == null)
             {
                 transcriptionToggle.SetIsOnWithoutNotify(false);
                 transcriptionToggle.interactable = false;
             }
             else
             {
-                ShowTranscriptionState(meetingSecretary.State);
+                ShowTranscriptionState(voiceChatTranscriber.State);
                 // The transcription can also be toggled by a keyboard shortcut, and turning it on may fail.
-                meetingSecretary.OnStateChanged += ShowTranscriptionState;
+                voiceChatTranscriber.OnStateChanged += ShowTranscriptionState;
                 transcriptionToggle.onValueChanged.AddListener((value) =>
                 {
-                    meetingSecretary.SetActive(value);
+                    voiceChatTranscriber.SetActive(value);
                 });
             }
 
@@ -633,14 +633,14 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Stops listening to the <see cref="meetingSecretary"/>.
+        /// Stops listening to the <see cref="voiceChatTranscriber"/>.
         /// </summary>
         protected override void OnDestroy()
         {
             // The check for null is Unity's: it is also true if the component was destroyed.
-            if (meetingSecretary != null)
+            if (voiceChatTranscriber != null)
             {
-                meetingSecretary.OnStateChanged -= ShowTranscriptionState;
+                voiceChatTranscriber.OnStateChanged -= ShowTranscriptionState;
             }
             base.OnDestroy();
         }
