@@ -79,7 +79,7 @@ namespace SEE.Tools.MeetingSecretary
         private UtteranceSegmenter segmenter;
 
         /// <summary>
-        /// Whether the transcription is off, starting, or on. Starting may take
+        /// Whether the transcription is off, starting, stopping, or on. Starting may take
         /// a while if the speech model must be downloaded.
         /// </summary>
         public TranscriptionState State { get; private set; } = TranscriptionState.Off;
