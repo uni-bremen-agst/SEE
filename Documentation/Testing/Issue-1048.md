@@ -10,7 +10,7 @@ and audio settings).
 
 Each player transcribes only their own microphone, locally, with Whisper.
 Each recognized sentence is shown to all players with the name of the
-speaker. This snapshot documents 60 test cases in seven groups.
+speaker. This snapshot documents 59 test cases in seven groups.
 
 Out of scope: the transcription with LiveKit as the voice chat (not
 available yet) and VR. The transcription itself is also available in VR,
@@ -371,8 +371,7 @@ attached to the client.
   cleared (case G-7).
 - The microphone icon of the UI overlay shows the state of LiveKit only; it
   does not change with Dissonance.
-- The transcription is not available with LiveKit as the voice chat yet, and
-  not in VR.
+- The transcription is not available with LiveKit as the voice chat yet.
 - A host does not execute most network actions sent by a client. This is an
   existing issue of SEE, independent of this feature
   ([#1050](https://github.com/uni-bremen-agst/SEE/issues/1050)); the
