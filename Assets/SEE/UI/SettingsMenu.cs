@@ -591,6 +591,8 @@ namespace SEE.UI
             voiceChatTranscriber = GetComponentInParent<VoiceChatTranscriber>();
             if (voiceChatTranscriber == null)
             {
+                Debug.LogWarning($"No {nameof(VoiceChatTranscriber)} found in the parents of {name}. "
+                                 + "The transcription cannot be turned on in the settings.\n");
                 transcriptionToggle.SetIsOnWithoutNotify(false);
                 transcriptionToggle.interactable = false;
             }
