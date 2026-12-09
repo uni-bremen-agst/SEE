@@ -14,11 +14,12 @@ namespace SEE.Net
 {
     /// <summary>
     /// Base class for all play-mode tests that need to start the game from
-    /// the StartScene and then then the WorldScene. It will also test the network
+    /// the StartScene and then the WorldScene. It will also test the network
     /// set up.
     ///
     /// The <see cref="SetUp"/> method will load <see cref="StartScene"/> and then
-    /// simulate the user pressing the host configuration in the opening dialog.
+    /// simulate the user pressing the host configuration in the opening dialog by default.
+    /// If <see cref="StartAsDedicatedServer"/> is true, it will start a dedicated server instead.
     /// Accordingly, the world scene will be loaded.
     ///
     /// The <see cref="TearDown"/> method will unload the world scene, so that the
@@ -47,6 +48,11 @@ namespace SEE.Net
         /// The name of the currently loaded scene.
         /// </summary>
         private string currentlyLoadedScene = string.Empty;
+
+        /// <summary>
+        /// Whether the fixture starts a dedicated server instead of a host.
+        /// </summary>
+        protected virtual bool StartAsDedicatedServer => false;
 
         /// <summary>
         /// A callback called when the <paramref name="scene"/> has been loaded.
@@ -93,7 +99,9 @@ namespace SEE.Net
         /// has been unloaded. Then it will load <see cref="StartScene"/> (and wait until its
         /// loading has been completed) in order to simulate pressing the Host button
         /// (identified by <see cref="HostButtonPath"/>) in the dialog to select the network
-        /// configuration and start the game. After that, play-mode tests can be run.
+        /// configuration and start the game by default.
+        /// If <see cref="StartAsDedicatedServer"/> is true, it will call the dedicated server startup method instead.
+        /// After that, play-mode tests can be run.
         /// </summary>
         /// <returns>An enumerator that waits for the scene transition and network startup.</returns>
         [UnitySetUp]
@@ -131,20 +139,39 @@ namespace SEE.Net
                 yield return null;
             }
 
-            Debug.Log($"[SetUp] Pressing button {HostButtonPath}...\n");
-            PressButton(HostButtonPath);
+            bool dedicatedServer = StartAsDedicatedServer;
+            bool? serverStarted = null;
+            string serverMessage = null;
+            if (dedicatedServer)
+            {
+                Assert.That(GameObject.Find(HostButtonPath), Is.Not.Null, "The opening dialog is not ready.");
+                Assert.That(UserSetting.Instance, Is.Not.Null, "The user settings are missing.");
+                Assert.That(string.IsNullOrWhiteSpace(Network.ServerId), Is.True, "A backend server ID is configured.");
+                UserSetting.Instance.InputType = PlayerInputType.DesktopPlayer;
+                UserSetting.Instance.Network.StartServer((success, message) =>
+                {
+                    serverStarted = success;
+                    serverMessage = message;
+                });
+            }
+            else
+            {
+                Debug.Log($"[SetUp] Pressing button {HostButtonPath}...\n");
+                PressButton(HostButtonPath);
+            }
             yield return new WaitForEndOfFrame();
 
-            Assert.That(UserSetting.Instance, Is.Not.Null,
-                        $"There is no {nameof(UserSetting.Instance)} instance after pressing {HostButtonPath}.");
+            Assert.That(UserSetting.Instance, Is.Not.Null, "The user settings are missing after network startup.");
             Assert.That(UserSetting.Instance.Network, Is.Not.Null, "The network configuration is missing.");
             string gameScene = UserSetting.Instance.Network.GameScene;
 
-            Debug.Log($"[SetUp] Waiting for game scene {gameScene} and host startup...\n");
+            Debug.Log($"[SetUp] Waiting for game scene {gameScene} and network startup...\n");
             float gameDeadline = Time.realtimeSinceStartup + 30f;
-            while (Time.realtimeSinceStartup < gameDeadline
+            while (Time.realtimeSinceStartup < gameDeadline && serverStarted != false
                    && (SceneManager.GetActiveScene().name != gameScene || networkManager == null
-                       || !networkManager.IsHost || !networkManager.IsListening || networkManager.ShutdownInProgress))
+                       || !networkManager.IsServer || networkManager.IsClient == dedicatedServer
+                       || !networkManager.IsListening || networkManager.ShutdownInProgress
+                       || (dedicatedServer && serverStarted != true)))
             {
                 yield return null;
             }
@@ -152,13 +179,19 @@ namespace SEE.Net
             // Allow scene objects to execute their initial lifecycle methods.
             yield return null;
 
+            if (dedicatedServer)
+            {
+                Assert.That(serverStarted, Is.True, serverMessage);
+            }
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(gameScene), "The game scene did not load.");
             Assert.That(networkManager != null, Is.True, "The NetworkManager was destroyed during startup.");
-            Assert.That(networkManager.IsHost, Is.True, "The network did not start as a host.");
-            Assert.That(networkManager.IsListening, Is.True, "The host is not listening.");
+            Assert.That(networkManager.IsServer, Is.True, "The server did not start.");
+            Assert.That(networkManager.IsClient, Is.EqualTo(!dedicatedServer), "Unexpected local client state.");
+            Assert.That(networkManager.IsHost, Is.EqualTo(!dedicatedServer), "Unexpected network role.");
+            Assert.That(networkManager.IsListening, Is.True, "The network is not listening.");
             Assert.That(networkManager.ShutdownInProgress, Is.False, "The network is shutting down.");
 
-            Debug.Log($"[SetUp] Finished. Game scene {gameScene} and host are ready.\n");
+            Debug.Log($"[SetUp] Finished. Game scene {gameScene} and network are ready.\n");
         }
 
         /// <summary>

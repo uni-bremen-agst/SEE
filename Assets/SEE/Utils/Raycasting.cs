@@ -357,24 +357,24 @@ namespace SEE.Utils
         /// <summary>
         /// Whether the mouse currently hovers over a GUI element.
         /// <para>
-        /// Note: If no <see cref="EventSystem"/> exists in the scene, internal calls will fail
-        /// and false will be returned.
+        /// If no <see cref="EventSystem"/> exists in the scene, false is returned.
         /// </para><para>
-        /// Note: If <see cref="SceneSettings.InputType"/> is not <see cref="PlayerInputType.DesktopPlayer"/>, this method will always return false.
+        /// If the input type is not <see cref="PlayerInputType.DesktopPlayer"/>, false is returned.
         /// </para>
         /// </summary>
         /// <returns>Whether the mouse currently hovers over a GUI element.</returns>
         public static bool IsMouseOverGUI()
         {
-            if (UserSetting.Instance.InputType != PlayerInputType.DesktopPlayer)
+            EventSystem eventSystem = EventSystem.current;
+            if (eventSystem == null || UserSetting.Instance.InputType != PlayerInputType.DesktopPlayer)
             {
                 return false;
             }
-            InputSystemUIInputModule inputModule = EventSystem.current.currentInputModule as InputSystemUIInputModule;
+            InputSystemUIInputModule inputModule = eventSystem.currentInputModule as InputSystemUIInputModule;
             if (inputModule == null)
             {
                 Debug.LogError("Could not find input system UI module! Falling back to old detection for now.\n");
-                return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+                return eventSystem.IsPointerOverGameObject();
             }
             else
             {

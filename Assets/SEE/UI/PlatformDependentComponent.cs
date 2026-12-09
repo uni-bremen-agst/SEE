@@ -140,6 +140,8 @@ namespace SEE.UI
 
         /// <summary>
         /// Initializes the component for the current platform.
+        /// If the platform is <see cref="PlayerInputType.None"/>, no UI is initialized and initialization callbacks
+        /// are not invoked.
         /// </summary>
         /// <remarks>
         /// Only override this if you need to execute platform-independent code on startup.
@@ -147,6 +149,14 @@ namespace SEE.UI
         /// </remarks>
         protected virtual void Start()
         {
+            Platform = UserSetting.Instance.InputType;
+            if (Platform == PlayerInputType.None)
+            {
+                // No UI has to be rendered. Keep the cache empty for subsequent updates.
+                integralUIObjects = Array.Empty<Object>();
+                return;
+            }
+
             // initializes the Canvas if necessary
             if (Canvas == null)
             {
@@ -157,7 +167,6 @@ namespace SEE.UI
             }
 
             // calls the start method for the current platform
-            Platform = UserSetting.Instance.InputType;
             switch (Platform)
             {
                 case PlayerInputType.DesktopPlayer:
@@ -169,8 +178,6 @@ namespace SEE.UI
                 case PlayerInputType.VRPlayer:
                     StartVR();
                     //TODO: Apply CurvedUI to canvas
-                    break;
-                case PlayerInputType.None: // no UI has to be rendered
                     break;
                 default:
                     PlatformUnsupported();
@@ -184,11 +191,13 @@ namespace SEE.UI
 
             // We assume that integral properties and fields do not get re-assigned, otherwise the performance
             // penalty may be too high. For that reason, we cache the integral UI objects here.
-            IEnumerable<PropertyInfo> integralUiProperties = managedUIProperties.Where(x => ManagedUIAttribute.FromMember(x).Integral);
-            IEnumerable<FieldInfo> integralUiFields = managedUIFields.Where(x => ManagedUIAttribute.FromMember(x).Integral);
+            IEnumerable<PropertyInfo> integralUiProperties =
+                managedUIProperties.Where(x => ManagedUIAttribute.FromMember(x).Integral);
+            IEnumerable<FieldInfo> integralUiFields =
+                managedUIFields.Where(x => ManagedUIAttribute.FromMember(x).Integral);
             integralUIObjects = integralUiFields.Select(x => x.GetValue(this))
-                                                .Concat(integralUiProperties.Select(x => x.GetValue(this)))
-                                                .SelectMany(GetUnityObjects).ToList();
+                .Concat(integralUiProperties.Select(x => x.GetValue(this)))
+                .SelectMany(GetUnityObjects).ToList();
         }
 
         /// <summary>
@@ -310,7 +319,8 @@ namespace SEE.UI
         protected virtual void OnStartFinished() { }
 
         /// <summary>
-        /// Triggers when the component has been initialized, i.e., when the Start() method has been called.
+        /// Triggers when the component has been initialized, i.e., when the Start() method has completed
+        /// UI initialization. Does not trigger for <see cref="PlayerInputType.None"/>.
         /// </summary>
         public event UnityAction OnComponentInitialized;
 

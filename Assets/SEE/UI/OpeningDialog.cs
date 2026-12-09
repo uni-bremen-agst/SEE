@@ -8,6 +8,7 @@ using SEE.Utils;
 using SEE.Extensions;
 using Sirenix.Utilities;
 using UnityEngine;
+using Unity.Netcode;
 
 namespace SEE.UI
 {
@@ -234,10 +235,17 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Creates and shows the <see cref="menu"/>.
+        /// Creates and shows the <see cref="menu"/> unless a dedicated server has already started.
+        /// Preserves the server configuration when startup occurs before this component is initialized.
         /// </summary>
         private void Start()
         {
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null && networkManager.IsServer && !networkManager.IsClient)
+            {
+                return;
+            }
+
             menu = CreateMenu();
             UserSetting.Instance.Load();
             inputType = UserSetting.Instance.InputType;

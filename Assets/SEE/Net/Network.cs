@@ -4,6 +4,7 @@ using SEE.Extensions;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
 using SEE.Utils;
+using SEE.UserSettings;
 using Sirenix.OdinInspector;
 using System;
 using System.Collections.Generic;
@@ -632,7 +633,7 @@ namespace SEE.Net
         public delegate void CallBack(bool success, string message);
 
         /// <summary>
-        /// Starts a server process.
+        /// Starts a dedicated server process without local player input.
         ///
         /// Note: This method starts a co-routine and then returns to the caller immediately.
         /// The <paramref name="callBack"/> tells the caller that the co-routine has come to
@@ -644,6 +645,9 @@ namespace SEE.Net
         {
             ShutdownNetworkAsync(InternalStartServer).Forget();
 
+            /// <summary>
+            /// Configures and starts the dedicated server after the previous session has ended.
+            /// </summary>
             void InternalStartServer()
             {
                 // Using an IP address of 0.0.0.0 for the server listen address will make a
@@ -658,8 +662,11 @@ namespace SEE.Net
                 transport.ConnectionData.ServerListenAddress = "0.0.0.0";
                 string listenAddress = transport.ConnectionData.ServerListenAddress;
                 Debug.Log($"Server is starting to listen at {listenAddress}...\n");
+                UserSetting settings = UserSetting.Instance;
+                PlayerInputType previousInputType = settings.InputType;
                 try
                 {
+                    settings.InputType = PlayerInputType.None;
                     NetworkManager.Singleton.ConnectionApprovalCallback = ApprovalCheck;
                     if (NetworkManager.Singleton.StartServer())
                     {
@@ -675,6 +682,10 @@ namespace SEE.Net
                 }
                 catch (Exception exception)
                 {
+                    if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer)
+                    {
+                        settings.InputType = previousInputType;
+                    }
                     callBack(false, exception.Message);
                     throw;
                 }
@@ -684,22 +695,36 @@ namespace SEE.Net
 
         /// <summary>
         /// Callback called when a client has connected to the server.
-        /// Emits a user message.
+        /// Displays a notification on the host and logs the connection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
         private void OnClientConnectedCallbackForServer(ulong client)
         {
-            ShowNotification.Info("Connection", $"Client {client} has connected.");
+            if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
+            {
+                ShowNotification.Info("Connection", $"Client {client} has connected.");
+            }
+            else
+            {
+                Debug.Log($"Connection: Client {client} has connected.\n");
+            }
         }
 
         /// <summary>
         /// Callback called when a client has disconnected from the server.
-        /// Emits a user message.
+        /// Displays a notification on the host and logs the disconnection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
         private void OnClientDisconnectCallbackForServer(ulong client)
         {
-            ShowNotification.Info("Connection", $"Client {client} has disconnected.");
+            if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
+            {
+                ShowNotification.Info("Connection", $"Client {client} has disconnected.");
+            }
+            else
+            {
+                Debug.Log($"Connection: Client {client} has disconnected.\n");
+            }
         }
 
         /// The IP4 address, port, and protocol.

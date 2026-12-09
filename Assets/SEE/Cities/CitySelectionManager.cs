@@ -8,6 +8,7 @@ using SEE.UI.Notification;
 using SEE.UI.PropertyDialog.CitySelection;
 using SEE.Utils;
 using UnityEngine;
+using Unity.Netcode;
 using SEE.Controls.KeyActions;
 
 namespace SEE.Cities
@@ -44,16 +45,26 @@ namespace SEE.Cities
         /// Adds the game object to which the <see cref="AbstractSEECity"/> component
         /// will be attached and this table to the tuple list <see cref="CitiesHolder.Cities"/>.
         /// Is required to create the component across the network.
+        /// Skips registration on a dedicated server and cancels the wait when this component is destroyed.
         /// </summary>
         private void Awake()
         {
             WaitForLocalPlayerInstantiation().Forget();
             return;
 
+            /// <summary>
+            /// Waits for the local player or a dedicated server session and registers the city only on a client.
+            /// </summary>
+            /// <returns>A task that completes after registration or detection of a dedicated server.</returns>
+            /// <exception cref="System.OperationCanceledException">Thrown when this component is destroyed.</exception>
             async UniTask WaitForLocalPlayerInstantiation()
             {
-                await UniTask.WaitUntil(() => LocalPlayer.Instance != null);
-                if (LocalPlayer.TryGetCitiesHolder(out CitiesHolder citiesHolder)
+                await UniTask.WaitUntil(() =>
+                {
+                    NetworkManager manager = NetworkManager.Singleton;
+                    return LocalPlayer.Instance != null || (manager != null && manager.IsServer && !manager.IsClient);
+                }, cancellationToken: destroyCancellationToken);
+                if (LocalPlayer.Instance != null && LocalPlayer.TryGetCitiesHolder(out CitiesHolder citiesHolder)
                     && !citiesHolder.Cities.ContainsKey(transform.parent.name))
                 {
                     citiesHolder.Cities.Add(transform.parent.name, gameObject);
@@ -62,13 +73,18 @@ namespace SEE.Cities
         }
 
         /// <summary>
-        /// Provides the selection and addition of a city.
+        /// Provides the selection and addition of a city when a local player is available.
+        /// Updates the city components independently of local player input.
         /// </summary>
         private void Update()
         {
             if (gameObject.IsCodeCityDrawn())
             {
                 CityComponentsSettings();
+            }
+            if (LocalPlayer.Instance == null)
+            {
+                return;
             }
             switch (progressState)
             {
@@ -112,7 +128,8 @@ namespace SEE.Cities
                     break;
 
                 default:
-                    ShowNotification.Warn("Unexpected progress state", "An unexpected progress state occurred during execution.");
+                    ShowNotification.Warn("Unexpected progress state",
+                        "An unexpected progress state occurred during execution.");
                     progressState = ProgressState.Start;
                     break;
             }
