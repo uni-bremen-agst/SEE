@@ -27,7 +27,8 @@ namespace SEE.Net.Actions
         public TranscriptEntryKind Kind;
 
         /// <summary>
-        /// When the entry was created on the computer of the speaker, as the ticks
+        /// When the player began to speak or turned the transcription on or off
+        /// (see <see cref="TranscriptEntry.Time"/>), as the ticks
         /// of a <see cref="DateTime"/> in UTC. A <see cref="DateTime"/> itself
         /// cannot be serialized.
         /// </summary>

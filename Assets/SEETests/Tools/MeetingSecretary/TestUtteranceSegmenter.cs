@@ -293,16 +293,98 @@ namespace SEE.Tools.MeetingSecretary
             Assert.That(utterances[1].Length, Is.GreaterThanOrEqualTo(speech.Length));
         }
 
+        /// <summary>
+        /// The start of the speech is the position of its first speech frame,
+        /// behind the pre-roll. Every fed sample is counted.
+        /// </summary>
+        [Test]
+        public void TestSpeechStart()
+        {
+            float[] samples = Concat(Silence(0.5f), Tone(1f), Silence(2f));
+            List<Utterance> utterances = FeedUtterancesInChunks(samples);
+
+            Assert.That(utterances.Count, Is.EqualTo(1));
+            Assert.That(utterances[0].SpeechStart, Is.EqualTo(Samples(0.5f)));
+            Assert.That(utterances[0].SampleRate, Is.EqualTo(sampleRate));
+            Assert.That(segmenter.SamplesFed, Is.EqualTo(samples.Length));
+        }
+
+        /// <summary>
+        /// If an utterance is cut because it got too long, the following part
+        /// starts right behind the cut.
+        /// </summary>
+        [Test]
+        public void TestSpeechStartAfterCut()
+        {
+            List<Utterance> utterances = FeedUtterancesInChunks(Concat(Silence(0.5f), GatedTone(25f), Silence(2f)));
+
+            Assert.That(utterances.Count, Is.EqualTo(2));
+            Assert.That(utterances[0].SpeechStart, Is.EqualTo(Samples(0.5f)));
+            // The first part begins with the pre-roll and is as long as allowed.
+            int cut = Samples(0.5f) - Samples(UtteranceSegmenter.PreRollSeconds)
+                + Samples(UtteranceSegmenter.MaxUtteranceSeconds);
+            Assert.That(utterances[1].SpeechStart, Is.EqualTo(cut));
+        }
+
+        /// <summary>
+        /// The start of the speech does not depend on how the samples are delivered,
+        /// in particular not when samples piled up and are fed all at once.
+        /// </summary>
+        [Test]
+        public void TestSpeechStartDoesNotDependOnChunks()
+        {
+            float[] samples = Concat(Silence(0.5f), Tone(1f), Silence(1.5f), Tone(1f), Silence(2f));
+            List<Utterance> inChunks = FeedUtterancesInChunks(samples);
+
+            segmenter = new UtteranceSegmenter(sampleRate);
+            IReadOnlyList<Utterance> atOnce = segmenter.Feed(samples);
+
+            Assert.That(inChunks.Count, Is.EqualTo(2));
+            Assert.That(atOnce.Count, Is.EqualTo(2));
+            Assert.That(inChunks[1].SpeechStart, Is.EqualTo(Samples(3f)));
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(atOnce[i].SpeechStart, Is.EqualTo(inChunks[i].SpeechStart), $"Utterance {i}.");
+            }
+        }
+
+        /// <summary>
+        /// <see cref="UtteranceSegmenter.Reset"/> discards the audio, but the discarded
+        /// samples still count for the positions in the stream.
+        /// </summary>
+        [Test]
+        public void TestSpeechStartAfterReset()
+        {
+            float[] beforeReset = Concat(Silence(0.5f), Tone(0.7f));
+            Assert.That(FeedInChunks(beforeReset), Is.Empty);
+            segmenter.Reset();
+
+            List<Utterance> utterances = FeedUtterancesInChunks(Concat(Silence(0.5f), Tone(1f), Silence(2f)));
+
+            Assert.That(utterances.Count, Is.EqualTo(1));
+            Assert.That(utterances[0].SpeechStart, Is.EqualTo(beforeReset.Length + Samples(0.5f)));
+        }
+
         #region Helpers
         /// <summary>
         /// Feeds <paramref name="samples"/> to the <see cref="segmenter"/> in chunks
         /// of <see cref="chunkSize"/>, as a microphone would deliver them.
         /// </summary>
         /// <param name="samples">The samples to be fed.</param>
-        /// <returns>All utterances finished while feeding.</returns>
+        /// <returns>The samples of all utterances finished while feeding.</returns>
         private List<float[]> FeedInChunks(float[] samples)
         {
-            List<float[]> utterances = new();
+            return FeedUtterancesInChunks(samples).ConvertAll(utterance => utterance.Samples);
+        }
+
+        /// <summary>
+        /// Like <see cref="FeedInChunks(float[])"/>, but returns the complete utterances.
+        /// </summary>
+        /// <param name="samples">The samples to be fed.</param>
+        /// <returns>All utterances finished while feeding.</returns>
+        private List<Utterance> FeedUtterancesInChunks(float[] samples)
+        {
+            List<Utterance> utterances = new();
             float[] chunk = new float[chunkSize];
             int position = 0;
             while (position < samples.Length)

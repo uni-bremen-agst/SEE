@@ -84,7 +84,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <summary>
         /// Returned by <see cref="Feed(float[], int)"/> if no utterance was finished.
         /// </summary>
-        private static readonly float[][] noUtterances = Array.Empty<float[]>();
+        private static readonly Utterance[] noUtterances = Array.Empty<Utterance>();
 
         /// <summary>
         /// Number of samples of one frame.
@@ -153,6 +153,12 @@ namespace SEE.Tools.MeetingSecretary
         private int speechEnd;
 
         /// <summary>
+        /// The position in the stream (see <see cref="SamplesFed"/>) of the first
+        /// sample of <see cref="utterance"/>.
+        /// </summary>
+        private long utterancePosition;
+
+        /// <summary>
         /// Number of samples received since the last speech frame.
         /// </summary>
         private int silentSamples;
@@ -202,6 +208,13 @@ namespace SEE.Tools.MeetingSecretary
         public float NoiseLevel { get; private set; }
 
         /// <summary>
+        /// The number of samples fed so far, including those discarded by <see cref="Reset"/>.
+        /// The position of a sample in the stream is the value of this property just
+        /// before the sample was fed (see <see cref="Utterance.SpeechStart"/>).
+        /// </summary>
+        public long SamplesFed { get; private set; }
+
+        /// <summary>
         /// The sample rate (in Hz) of the samples passed to <see cref="Feed(float[], int)"/>.
         /// </summary>
         public int SampleRate { get; }
@@ -246,7 +259,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="samples">The next mono samples of the stream.</param>
         /// <returns>The utterances finished by these samples, in the order in which
         /// they were spoken; empty if there is none.</returns>
-        public IReadOnlyList<float[]> Feed(float[] samples)
+        public IReadOnlyList<Utterance> Feed(float[] samples)
         {
             return Feed(samples, samples.Length);
         }
@@ -259,20 +272,21 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="count">The number of elements of <paramref name="samples"/> to be processed.</param>
         /// <returns>The utterances finished by these samples, in the order in which
         /// they were spoken; empty if there is none.</returns>
-        public IReadOnlyList<float[]> Feed(float[] samples, int count)
+        public IReadOnlyList<Utterance> Feed(float[] samples, int count)
         {
-            List<float[]> finished = null;
+            List<Utterance> finished = null;
             for (int i = 0; i < count; i++)
             {
                 frame[frameFill] = samples[i];
                 frameFill++;
+                SamplesFed++;
                 if (frameFill == frameSize)
                 {
                     frameFill = 0;
-                    float[] result = ProcessFrame();
+                    Utterance result = ProcessFrame();
                     if (result != null)
                     {
-                        finished ??= new List<float[]>();
+                        finished ??= new List<Utterance>();
                         finished.Add(result);
                     }
                 }
@@ -306,7 +320,7 @@ namespace SEE.Tools.MeetingSecretary
         /// Processes the complete <see cref="frame"/>.
         /// </summary>
         /// <returns>The utterance finished by this frame or null if there is none.</returns>
-        private float[] ProcessFrame()
+        private Utterance ProcessFrame()
         {
             float level = Level(frame);
 
@@ -369,6 +383,9 @@ namespace SEE.Tools.MeetingSecretary
         private void StartUtterance()
         {
             utterance.Clear();
+            // The pre-roll immediately precedes the current frame, which consists of
+            // the last samples fed.
+            utterancePosition = SamplesFed - frameSize - preRoll.Count;
             utterance.AddRange(preRoll);
             preRoll.Clear();
             speechStart = utterance.Count;
@@ -383,13 +400,16 @@ namespace SEE.Tools.MeetingSecretary
         /// if they contain enough speech.
         /// </summary>
         /// <returns>The recorded utterance or null if its speech is too short.</returns>
-        private float[] TakeUtterance()
+        private Utterance TakeUtterance()
         {
-            float[] result = null;
+            Utterance result = null;
             if (speechEnd - speechStart >= minSpeechSamples)
             {
-                result = utterance.ToArray();
+                result = new Utterance(utterance.ToArray(), SampleRate, utterancePosition + speechStart);
             }
+            // If the utterance was cut because it got too long, the next part
+            // continues right behind it.
+            utterancePosition += utterance.Count;
             utterance.Clear();
             speechStart = 0;
             speechEnd = 0;

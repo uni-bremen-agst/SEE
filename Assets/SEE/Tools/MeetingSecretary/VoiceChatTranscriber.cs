@@ -305,15 +305,38 @@ namespace SEE.Tools.MeetingSecretary
                 wasMuted = false;
             }
 
+            // The utterances finished while reading, each with the time (in seconds) at
+            // which its speech began, counted from the first sample read in this frame.
+            List<(Utterance utterance, double start)> finished = null;
+            // The duration of all samples read in this frame.
+            double secondsRead = 0;
             int count = ReadSamples();
             while (count > 0)
             {
-                IReadOnlyList<float[]> utterances = segmenter.Feed(readBuffer, count);
+                IReadOnlyList<Utterance> utterances = segmenter.Feed(readBuffer, count);
+                secondsRead += count / (double)segmenter.SampleRate;
                 for (int i = 0; i < utterances.Count; i++)
                 {
-                    transcriber.Enqueue(utterances[i], segmenter.SampleRate);
+                    // The last sample fed is the one at the end of secondsRead.
+                    long samplesSinceStart = segmenter.SamplesFed - utterances[i].SpeechStart;
+                    finished ??= new List<(Utterance, double)>();
+                    finished.Add((utterances[i], secondsRead - samplesSinceStart / (double)segmenter.SampleRate));
                 }
+                // Note: this may reset or replace the segmenter if the audio was interrupted.
                 count = ReadSamples();
+            }
+
+            if (finished != null)
+            {
+                // The audio source has just been read until it was empty. Hence, its last
+                // sample was recorded right now (apart from the latency of the voice chat),
+                // even if the samples piled up because the application was busy.
+                DateTime endOfReading = DateTime.UtcNow;
+                foreach ((Utterance utterance, double start) in finished)
+                {
+                    DateTime spokenAt = endOfReading - TimeSpan.FromSeconds(secondsRead - start);
+                    transcriber.Enqueue(utterance.Samples, utterance.SampleRate, spokenAt);
+                }
             }
 
             WarnAboutLostAudio();
@@ -388,7 +411,7 @@ namespace SEE.Tools.MeetingSecretary
         /// Called by the <see cref="transcriber"/> for each recognized utterance.
         /// </summary>
         /// <param name="text">The recognized text.</param>
-        /// <param name="spokenAt">When the utterance was spoken (UTC).</param>
+        /// <param name="spokenAt">When the speech of the utterance began (UTC).</param>
         private void OnTranscribed(string text, DateTime spokenAt)
         {
             if (isOn)
