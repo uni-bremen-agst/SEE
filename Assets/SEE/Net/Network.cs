@@ -1,7 +1,6 @@
 ﻿using Cysharp.Threading.Tasks;
 using SEE.Game.City;
 using SEE.Extensions;
-using SEE.Tools.MeetingSecretary;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
 using SEE.Utils;
@@ -32,6 +31,18 @@ namespace SEE.Net
         /// The <see cref="ActionNetwork"/> instance for communication between the clients and the server.
         /// </summary>
         public static readonly Lazy<ActionNetwork> ActionNetworkInst = new(InitActionNetworkInst);
+
+        /// <summary>
+        /// Called on Unity's main thread whenever a new network session is about to start,
+        /// that is, after a previous session (if any) has been shut down and before this
+        /// instance is started as a client, server, or host.
+        /// </summary>
+        /// <remarks>This allows other parts of SEE to reset their per-session state without
+        /// this class having to know them. An exception thrown by a subscriber is logged and
+        /// otherwise ignored; it keeps neither the other subscribers from being notified nor
+        /// the session from being started. Subscribers that are Unity objects must unsubscribe
+        /// when they are destroyed.</remarks>
+        public static event Action OnSessionStarting;
 
         /// <summary>
         /// The maximal port number.
@@ -263,12 +274,6 @@ namespace SEE.Net
         public void SetUp()
         {
             NetworkManager.Singleton.OnServerStarted += OnServerStarted;
-            // Unregistered first, so that the callback is registered only once
-            // even if this method is called again.
-            NetworkManager.Singleton.OnClientStopped -= OnSessionStopped;
-            NetworkManager.Singleton.OnClientStopped += OnSessionStopped;
-            NetworkManager.Singleton.OnServerStopped -= OnSessionStopped;
-            NetworkManager.Singleton.OnServerStopped += OnSessionStopped;
             NetworkManager.Singleton.NetworkConfig.ConnectionApproval = true;
             CollectEnvironmentVariables();
 #if UNITY_EDITOR
@@ -557,18 +562,6 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Removes the transcript of the voice chat. Will be called when the client or
-        /// the server was stopped, that is, at the end of a session. What was said in
-        /// one session must not be shown in the next one.
-        /// The <paramref name="wasHost"/> is not used.
-        /// </summary>
-        /// <param name="wasHost">Whether this instance was a host (ignored).</param>
-        private static void OnSessionStopped(bool wasHost)
-        {
-            TranscriptLog.Clear();
-        }
-
-        /// <summary>
         /// Loads the <see cref="GameScene"/>. Will be called when the server was started.
         /// Registers <see cref="OnSceneLoaded(Scene, LoadSceneMode)"/> to be called when
         /// the scene is fully loaded.
@@ -845,9 +838,35 @@ namespace SEE.Net
             }
 
             DeleteNetworkLoggingFiles();
+            NotifySessionStarting();
 
             onShutdownFinished();
             Debug.Log("Network is shut down.\n");
+        }
+
+        /// <summary>
+        /// Notifies every subscriber of <see cref="OnSessionStarting"/>. A subscriber that
+        /// throws an exception keeps neither the others from being notified nor the session
+        /// from being started; its exception is logged.
+        /// </summary>
+        private static void NotifySessionStarting()
+        {
+            if (OnSessionStarting == null)
+            {
+                return;
+            }
+            foreach (Delegate subscriber in OnSessionStarting.GetInvocationList())
+            {
+                try
+                {
+                    ((Action)subscriber).Invoke();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"A subscriber of {nameof(OnSessionStarting)} failed: {e.Message}\n");
+                    Debug.LogException(e);
+                }
+            }
         }
 
         /// <summary>

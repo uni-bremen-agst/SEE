@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using SEE.Dissonance;
+using SEE.Net;
 using UnityEngine;
 
 namespace SEE.Tools.MeetingSecretary
@@ -49,6 +50,21 @@ namespace SEE.Tools.MeetingSecretary
         /// Called whenever an entry was added, with that entry.
         /// </summary>
         public static event Action<TranscriptEntry> OnEntryAdded;
+
+        /// <summary>
+        /// Registers <see cref="Clear"/> for <see cref="Network.OnSessionStarting"/>, so that
+        /// what was said in one meeting does not show up in the next one.
+        /// </summary>
+        /// <remarks>A static constructor runs only once per domain, so <see cref="Clear"/>
+        /// is registered exactly once. It may run in the middle of the first session, when
+        /// this class is first used; that is fine because there is nothing to clear before.
+        /// The registration survives from one play to the next if the domain is not reloaded,
+        /// because <see cref="Network.OnSessionStarting"/> is never reset; hence,
+        /// <see cref="Reset"/> must not and does not touch it.</remarks>
+        static TranscriptLog()
+        {
+            Network.OnSessionStarting += Clear;
+        }
 
         /// <summary>
         /// Appends <paramref name="entry"/> to the transcript and shows it to the local player.
