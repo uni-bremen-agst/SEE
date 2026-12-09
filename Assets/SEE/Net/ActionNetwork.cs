@@ -1,19 +1,19 @@
 ﻿using Cysharp.Threading.Tasks;
-using SEE.Game;
-using SEE.Game.City;
-using SEE.Game.Drawable;
-using SEE.Extensions;
-using SEE.Net.Actions;
-using SEE.Net.Actions.City;
-using SEE.Net.Actions.Table;
-using SEE.Net.Util;
-using SEE.UserSettings;
 using System.Collections.Generic;
 using System.Linq;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 using SEE.Cities;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Game.Drawable;
+using SEE.Game;
+using SEE.Net.Actions.City;
+using SEE.Net.Actions.Table;
+using SEE.Net.Actions;
+using SEE.Net.Util;
+using SEE.UserSettings;
 
 namespace SEE.Net
 {
