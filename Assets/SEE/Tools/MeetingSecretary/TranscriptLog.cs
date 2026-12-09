@@ -11,7 +11,8 @@ namespace SEE.Tools.MeetingSecretary
     /// the entries of the local player and those sent by the other players.
     /// </summary>
     /// <remarks>The transcript is kept in memory only. It is neither written to disk
-    /// nor to the log. All members must be called on Unity's main thread.</remarks>
+    /// nor to the log, and it is cleared when a network session ends or a new one
+    /// starts. All members must be called on Unity's main thread.</remarks>
     public static class TranscriptLog
     {
         /// <summary>
@@ -52,18 +53,21 @@ namespace SEE.Tools.MeetingSecretary
         public static event Action<TranscriptEntry> OnEntryAdded;
 
         /// <summary>
-        /// Registers <see cref="Clear"/> for <see cref="Network.OnSessionStarting"/>, so that
-        /// what was said in one meeting does not show up in the next one.
+        /// Registers <see cref="Clear"/> for <see cref="Network.OnSessionEnded"/>, so that
+        /// what was said in a meeting is not kept after it, and for
+        /// <see cref="Network.OnSessionStarting"/>, so that it never shows up in the next
+        /// one, even if the end of a session was not noticed.
         /// </summary>
         /// <remarks>A static constructor runs only once per domain, so <see cref="Clear"/>
         /// is registered exactly once. It may run in the middle of the first session, when
         /// this class is first used; that is fine because there is nothing to clear before.
         /// The registration survives from one play to the next if the domain is not reloaded,
-        /// because <see cref="Network.OnSessionStarting"/> is never reset; hence,
+        /// because the events of <see cref="Network"/> are never reset; hence,
         /// <see cref="Reset"/> must not and does not touch it.</remarks>
         static TranscriptLog()
         {
             Network.OnSessionStarting += Clear;
+            Network.OnSessionEnded += Clear;
         }
 
         /// <summary>

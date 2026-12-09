@@ -45,6 +45,24 @@ namespace SEE.Net
         public static event Action OnSessionStarting;
 
         /// <summary>
+        /// Called on Unity's main thread once a network session has ended locally, whatever
+        /// the reason: this instance was shut down, the connection to the server was lost,
+        /// the server stopped, or the application quits. It is called once per session,
+        /// also for a host, which stops both as a server and as a client.
+        /// </summary>
+        /// <remarks>Like <see cref="OnSessionStarting"/>, this allows other parts of SEE to
+        /// drop their per-session state, and exceptions of subscribers are handled the same way.
+        /// It is called from within the shutdown of the <see cref="NetworkManager"/>, so
+        /// subscribers must not use the network anymore.</remarks>
+        public static event Action OnSessionEnded;
+
+        /// <summary>
+        /// True from the start of a session (see <see cref="OnSessionStarting"/>) until its
+        /// end has been reported (see <see cref="OnSessionEnded"/>).
+        /// </summary>
+        private static bool sessionRunning;
+
+        /// <summary>
         /// The maximal port number.
         /// </summary>
         private const int maxServerPort = 65535;
@@ -849,17 +867,56 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Notifies every subscriber of <see cref="OnSessionStarting"/>. A subscriber that
-        /// throws an exception keeps neither the others from being notified nor the session
-        /// from being started; its exception is logged.
+        /// Notifies every subscriber of <see cref="OnSessionStarting"/> and starts watching
+        /// for the end of the session (see <see cref="OnSessionEnded"/>).
         /// </summary>
-        private static void NotifySessionStarting()
+        internal static void NotifySessionStarting()
         {
-            if (OnSessionStarting == null)
+            Notify(OnSessionStarting, nameof(OnSessionStarting));
+
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null)
+            {
+                // Removing first makes sure the handlers are registered only once,
+                // however many sessions are started.
+                networkManager.OnClientStopped -= OnLocalNetworkStopped;
+                networkManager.OnClientStopped += OnLocalNetworkStopped;
+                networkManager.OnServerStopped -= OnLocalNetworkStopped;
+                networkManager.OnServerStopped += OnLocalNetworkStopped;
+            }
+            sessionRunning = true;
+        }
+
+        /// <summary>
+        /// Called by the <see cref="NetworkManager"/> when the local client or server has
+        /// stopped. Notifies every subscriber of <see cref="OnSessionEnded"/> once per session.
+        /// </summary>
+        /// <param name="_">Whether the stopped client was also a server, or vice versa; not used.</param>
+        internal static void OnLocalNetworkStopped(bool _)
+        {
+            if (!sessionRunning)
+            {
+                // A host stops as a server and as a client; the end was reported already.
+                return;
+            }
+            sessionRunning = false;
+            Notify(OnSessionEnded, nameof(OnSessionEnded));
+        }
+
+        /// <summary>
+        /// Calls every subscriber of <paramref name="handlers"/>. A subscriber that throws
+        /// an exception keeps neither the others from being notified nor the network from
+        /// being started or stopped; its exception is logged.
+        /// </summary>
+        /// <param name="handlers">The subscribers to be called; may be null.</param>
+        /// <param name="eventName">The name of the event, for the log.</param>
+        private static void Notify(Action handlers, string eventName)
+        {
+            if (handlers == null)
             {
                 return;
             }
-            foreach (Delegate subscriber in OnSessionStarting.GetInvocationList())
+            foreach (Delegate subscriber in handlers.GetInvocationList())
             {
                 try
                 {
@@ -867,7 +924,7 @@ namespace SEE.Net
                 }
                 catch (Exception e)
                 {
-                    Debug.LogError($"A subscriber of {nameof(OnSessionStarting)} failed: {e.Message}\n");
+                    Debug.LogError($"A subscriber of {eventName} failed: {e.Message}\n");
                     Debug.LogException(e);
                 }
             }
