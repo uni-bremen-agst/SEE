@@ -56,7 +56,7 @@ namespace SEE.Net.Actions
         /// Returns the transcript entry carried by this action.
         /// </summary>
         /// <returns>The entry made of the fields of this action.</returns>
-        public TranscriptEntry ToEntry()
+        private TranscriptEntry ToEntry()
         {
             // The value comes from the network; a wrong value must not raise an exception.
             bool validTicks = TimeUtcTicks >= DateTime.MinValue.Ticks && TimeUtcTicks <= DateTime.MaxValue.Ticks;

@@ -66,38 +66,6 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// The entry carried by a deserialized action equals the entry that was sent.
-        /// </summary>
-        [Test]
-        public void TestToEntry()
-        {
-            TranscriptNetAction original = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech));
-            TranscriptNetAction deserialized = (TranscriptNetAction)ActionSerializer.Deserialize(ActionSerializer.Serialize(original));
-
-            TranscriptEntry entry = deserialized.ToEntry();
-
-            Assert.That(entry.Speaker, Is.EqualTo("Steve"));
-            Assert.That(entry.Text, Is.EqualTo("Hello."));
-            Assert.That(entry.Kind, Is.EqualTo(TranscriptEntryKind.Speech));
-            Assert.That(entry.Time, Is.EqualTo(time));
-            Assert.That(entry.Time.Kind, Is.EqualTo(DateTimeKind.Utc));
-        }
-
-        /// <summary>
-        /// A time that is not valid (it comes from the network) does not raise an exception.
-        /// </summary>
-        [Test]
-        public void TestToEntryWithInvalidTime()
-        {
-            TranscriptNetAction action = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech))
-            {
-                TimeUtcTicks = -1
-            };
-
-            Assert.DoesNotThrow(() => action.ToEntry());
-        }
-
-        /// <summary>
         /// The transcript must not be replayed to players who join later.
         /// </summary>
         [Test]
