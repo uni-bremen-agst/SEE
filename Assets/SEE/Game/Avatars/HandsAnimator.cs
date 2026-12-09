@@ -505,7 +505,8 @@ namespace SEE.Game.Avatars
             if (mediapipeLeftHandPosition.presence > acceptableHandPresenceProbability && mediapipeLeftHandPosition.visibility > acceptableHandPresenceProbability)
             {
                 leftHandDetectedTime += Time.deltaTime;
-                leftHandLostTime = Math.Max(0.0001f, leftHandLostTime/2);
+                float decayPercentage = Mathf.Clamp01(leftHandDetectedTime/minDetectedTime);
+                leftHandLostTime = Mathf.Lerp(leftHandLostTime, 0f, decayPercentage);
             }
             // If the probability with which the left hand is in the picture is NOT acceptable for animation
             // and no gesture was recognized, reduce the detection duration and increase the lost duration.
@@ -639,7 +640,8 @@ namespace SEE.Game.Avatars
             if (mediapipeRightHandPosition.presence > acceptableHandPresenceProbability && mediapipeRightHandPosition.visibility > acceptableHandPresenceProbability)
             {
                 rightHandDetectedTime += Time.deltaTime;
-                rightHandLostTime = Math.Max(0.0001f, rightHandLostTime / 2);
+                float decayPercentage = Mathf.Clamp01(rightHandDetectedTime / minDetectedTime);
+                rightHandLostTime = Mathf.Lerp(rightHandLostTime, 0f, decayPercentage);
             }
             // If the probability with which the right hand is in the picture is NOT acceptable for animation
             // and no gesture was recognized, reduce the detection duration and increase the lost duration.
