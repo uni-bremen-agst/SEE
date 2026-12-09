@@ -1,12 +1,13 @@
+using UnityEngine;
+using SEE.Gizmos;
 using SEE.Game;
 using SEE.Utils;
-using UnityEngine;
 using SEE.Game.Operator;
-using SEE.Gizmos;
 using Plane = SEE.Cities.Plane;
 using SEE.Extensions;
 using SEE.Net.Actions.GraphElement;
 using SEE.Controls.KeyActions;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.CodeCityActions
 {
@@ -28,7 +29,7 @@ namespace SEE.Controls.CodeCityActions
             // Whether the user presses a keyboard shortcut to zoom into the city.
             bool zoomInto = SEEInput.ZoomInto();
             // Alternatively, the user can select the mouse wheel for zooming.
-            float zoomStepsDelta = Input.mouseScrollDelta.y;
+            float zoomStepsDelta = SEEInput.MouseScrollDelta;
             // We need to round to the "next" full integer, otherwise not all scrolling will be counted.
             int zoomSteps = zoomStepsDelta < 0 ? Mathf.FloorToInt(zoomStepsDelta) : Mathf.CeilToInt(zoomStepsDelta);
             // Whether zooming per mouse wheel was requested.

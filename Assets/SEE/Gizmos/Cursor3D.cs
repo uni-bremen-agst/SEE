@@ -2,7 +2,7 @@
 using UnityEngine;
 using UnityEngine.Assertions;
 using SEE.Utils;
-using SEE.Controls;
+using SEE.Controls.Interactables;
 
 namespace SEE.Gizmos
 {

@@ -7,6 +7,7 @@ using SEE.UI.Drawable;
 using SEE.UI.Menu.Drawable;
 using SEE.Utils;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.MoveRotate
 {
@@ -31,7 +32,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.MoveRotate
                 SwitchManager speedUp = MoveMenu.Instance.GetSpeedUpManager();
                 SwitchManager moveByMouse = MoveMenu.Instance.GetMoveByMouseManager();
 
-                if (Input.GetKeyDown(KeyCode.LeftControl))
+                if (KeyBindings.IsKeyDown(InputKey.LeftCtrl))
                 {
                     speedUp.isOn = !speedUp.isOn;
                     speedUp.UpdateUI();

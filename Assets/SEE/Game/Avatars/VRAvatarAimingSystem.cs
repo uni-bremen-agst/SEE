@@ -1,8 +1,8 @@
-﻿using SEE.Controls;
+﻿using Sirenix.OdinInspector;
+using UnityEngine;
+using SEE.Controls.Interactables;
 using SEE.Extensions;
 using SEE.Tools.OpenTelemetry;
-using Sirenix.OdinInspector;
-using UnityEngine;
 
 namespace SEE.Game.Avatars
 {

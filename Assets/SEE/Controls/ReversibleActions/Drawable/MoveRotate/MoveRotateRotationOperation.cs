@@ -3,6 +3,7 @@ using SEE.Game.Drawable;
 using SEE.Net.Actions.Drawable;
 using SEE.UI.Menu.Drawable;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.MoveRotate
 {
@@ -68,28 +69,28 @@ namespace SEE.Controls.ReversibleActions.Drawable.MoveRotate
             Vector3 direction = Vector3.zero;
             float degree = 0;
 
-            if (SEEInput.ScrollUp() && !Input.GetKey(KeyCode.LeftControl))
+            if (SEEInput.ScrollUp() && !KeyBindings.IsKeyPressed(InputKey.LeftCtrl))
             {
                 direction = Vector3.forward;
                 degree = ValueHolder.Rotate;
                 rotate = true;
             }
 
-            if (SEEInput.ScrollUp() && Input.GetKey(KeyCode.LeftControl))
+            if (SEEInput.ScrollUp() && KeyBindings.IsKeyPressed(InputKey.LeftCtrl))
             {
                 direction = Vector3.forward;
                 degree = ValueHolder.RotateFast;
                 rotate = true;
             }
 
-            if (SEEInput.ScrollDown() && !Input.GetKey(KeyCode.LeftControl))
+            if (SEEInput.ScrollDown() && !KeyBindings.IsKeyPressed(InputKey.LeftCtrl))
             {
                 direction = Vector3.back;
                 degree = ValueHolder.Rotate;
                 rotate = true;
             }
 
-            if (SEEInput.ScrollDown() && Input.GetKey(KeyCode.LeftControl))
+            if (SEEInput.ScrollDown() && KeyBindings.IsKeyPressed(InputKey.LeftCtrl))
             {
                 direction = Vector3.back;
                 degree = ValueHolder.RotateFast;

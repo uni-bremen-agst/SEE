@@ -1,11 +1,14 @@
 using System.Linq;
-using SEE.IDE;
-using SEE.Utils;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
+
 using SEE.Audio;
-using SEE.XR;
-using SEE.UserSettings;
 using SEE.Controls.KeyActions;
+using SEE.IDE;
+using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.Players
 {
@@ -47,7 +50,7 @@ namespace SEE.Controls.Players
                 {
                     obj = interactableObject;
                 }
-                if (Input.GetKey(KeyCode.LeftControl)
+                if (KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                     || UserSetting.IsVR && XRSEEActions.SelectedFlag)
                 {
                     if (obj != null)
