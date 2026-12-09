@@ -439,15 +439,13 @@ namespace SEE.Net
         /// <param name="recipients">List of recipients to broadcast to. Will broadcast to all clients if this is null or omitted.</param>
         public static void BroadcastAction(String serializedAction, ulong[] recipients = null)
         {
-            /// TODO(#754): Replace with the exact value.
-            int maxPacketSize = 32000;
-            if (serializedAction.Length < maxPacketSize)
+            if (serializedAction.Length < MaxPacketSize)
             {
                 ActionNetworkInst.Value?.BroadcastActionServerRpc(serializedAction, recipients);
             }
             else
             {
-                List<string> fragmentData = SplitString(serializedAction, maxPacketSize);
+                List<string> fragmentData = SplitString(serializedAction, MaxPacketSize);
                 string id = Guid.NewGuid().ToString();
                 for (int i = 0; i < fragmentData.Count; i++)
                 {
@@ -457,12 +455,18 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Serialized actions that are not shorter than this are sent in fragments.
+        /// </summary>
+        /// TODO(#754): Replace with the exact value.
+        internal const int MaxPacketSize = 32000;
+
+        /// <summary>
         /// Splits a string after <paramref name="fragmentSize"/> chars.
         /// </summary>
         /// <param name="str">The string to be split.</param>
         /// <param name="fragmentSize">The size for the sub strings.</param>
         /// <returns>A list with the split strings.</returns>
-        private static List<string> SplitString(string str, int fragmentSize)
+        internal static List<string> SplitString(string str, int fragmentSize)
         {
             List<string> fragments = new();
 

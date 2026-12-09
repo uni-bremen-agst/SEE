@@ -74,5 +74,58 @@ namespace SEE.Net
             TranscriptNetAction action = new(new TranscriptEntry("Steve", "Hello.", time, TranscriptEntryKind.Speech));
             Assert.That(action.ShouldBeSentToNewClient, Is.False);
         }
+
+        /// <summary>
+        /// The server replaces the speaker and the requester claimed by the sender by
+        /// the name and the ID of the client that actually sent the action, and the
+        /// changed action survives the serialization with which it is relayed.
+        /// </summary>
+        [Test]
+        public void TestServerReplacesSpeaker()
+        {
+            TranscriptNetAction action = new(new TranscriptEntry("Mallory", "", time, TranscriptEntryKind.Started));
+
+            Assert.That(action.CompleteWith(7, "Alice"), Is.EqualTo(ServerCompletion.Changed));
+            Assert.That(action.Speaker, Is.EqualTo("Alice"));
+            Assert.That(action.Requester, Is.EqualTo(7));
+
+            TranscriptNetAction relayed = (TranscriptNetAction)ActionSerializer.Deserialize(ActionSerializer.Serialize(action));
+            Assert.That(relayed.Speaker, Is.EqualTo("Alice"));
+            Assert.That(relayed.Requester, Is.EqualTo(7));
+            Assert.That(relayed.Kind, Is.EqualTo(TranscriptEntryKind.Started));
+        }
+
+        /// <summary>
+        /// An entry of a client without a player is rejected and not changed.
+        /// </summary>
+        [Test]
+        public void TestServerRejectsClientWithoutPlayer()
+        {
+            TranscriptNetAction action = new(new TranscriptEntry("Mallory", "Hello.", time, TranscriptEntryKind.Speech));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("client 7.*dropped"));
+
+            Assert.That(action.CompleteWith(7, null), Is.EqualTo(ServerCompletion.Rejected));
+            Assert.That(action.Speaker, Is.EqualTo("Mallory"));
+        }
+
+        /// <summary>
+        /// Other actions are relayed unchanged by default.
+        /// </summary>
+        [Test]
+        public void TestOtherActionsAreUnchanged()
+        {
+            Assert.That(new DummyNetAction().CompleteOnServer(7), Is.EqualTo(ServerCompletion.Unchanged));
+        }
+
+        /// <summary>
+        /// An action that does not override <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.
+        /// </summary>
+        private class DummyNetAction : AbstractNetAction
+        {
+            public override void ExecuteOnClient()
+            {
+                // Nothing to be done.
+            }
+        }
     }
 }

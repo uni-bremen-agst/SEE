@@ -5,6 +5,16 @@ using UnityEngine;
 namespace SEE.Net.Actions
 {
     /// <summary>
+    /// The result of <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.
+    /// </summary>
+    public enum ServerCompletion
+    {
+        Unchanged, // the action is relayed as the sender sent it
+        Changed,   // the action was changed by the server and is relayed as changed
+        Rejected,  // the action is neither executed on the server nor relayed
+    }
+
+    /// <summary>
     /// !!! IMPORTANT !!!
     ///
     ///   Rules for every deriving class:
@@ -61,6 +71,24 @@ namespace SEE.Net.Actions
             DebugAssertCanBeSerialized();
 #endif
             Network.BroadcastAction(ActionSerializer.Serialize(this), recipients);
+        }
+
+        /// <summary>
+        /// Called on the server when this action arrives, before <see cref="ExecuteOnServer"/>
+        /// and before the action is relayed to the clients. Unlike the sender, the server
+        /// knows which client really sent the action, so an action can use this to replace
+        /// fields that must not be left to the sender, e.g., who the sender is.
+        ///
+        /// If <see cref="ServerCompletion.Changed"/> is returned, the action is serialized
+        /// anew and relayed with the changes; otherwise, the clients receive it exactly as
+        /// the sender sent it.
+        /// </summary>
+        /// <param name="senderClientId">The ID of the client that sent this action.</param>
+        /// <returns>Whether the action was changed, or whether it must be dropped.</returns>
+        /// <remarks>The default implementation changes nothing.</remarks>
+        public virtual ServerCompletion CompleteOnServer(ulong senderClientId)
+        {
+            return ServerCompletion.Unchanged;
         }
 
         /// <summary>

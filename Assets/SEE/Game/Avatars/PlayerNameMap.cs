@@ -39,6 +39,19 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
+        /// Looks up the player name for the given <paramref name="networkObjectId"/>.
+        /// Unlike <see cref="GetPlayerName(ulong)"/>, a missing entry is not an error.
+        /// </summary>
+        /// <param name="networkObjectId"><see cref="NetworkBehaviour.NetworkObjectId"/> of the
+        /// player whose name is to be retrieved.</param>
+        /// <param name="playerName">The name of the player, or null if there is no entry.</param>
+        /// <returns>True if there is an entry for <paramref name="networkObjectId"/>.</returns>
+        public static bool TryGetPlayerName(ulong networkObjectId, out string playerName)
+        {
+            return playerNames.TryGetValue(networkObjectId, out playerName);
+        }
+
+        /// <summary>
         /// Returns the playerName for the given <paramref name="networkObjectId"/>.
         /// If there is no entry for the given <paramref name="networkObjectId"/>,
         /// "Unknown" is returned.

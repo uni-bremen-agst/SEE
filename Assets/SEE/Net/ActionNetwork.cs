@@ -100,14 +100,25 @@ namespace SEE.Net
                 return;
             }
 
+            ulong sender = rpcParams.Receive.SenderClientId;
             AbstractNetAction deserializedAction = ActionSerializer.Deserialize(serializedAction);
+            ServerCompletion completion = CompleteOnServer(deserializedAction, sender, ref serializedAction);
+            if (completion == ServerCompletion.Rejected)
+            {
+                return;
+            }
             if (deserializedAction.ShouldBeSentToNewClient)
             {
                 Network.NetworkActionList.Add(serializedAction);
             }
             deserializedAction.ExecuteOnServer();
 
-            if (recipientIds == null)
+            if (completion == ServerCompletion.Changed)
+            {
+                // The changed action may need a different number of fragments.
+                ForwardToClients(serializedAction, sender, recipientIds);
+            }
+            else if (recipientIds == null)
             {
                 ulong senderId = rpcParams.Receive.SenderClientId;
                 ExecuteActionClientRpc(serializedAction, RpcTarget.Not(senderId, RpcTargetUse.Temp));
@@ -116,6 +127,76 @@ namespace SEE.Net
             {
                 using NativeArray<ulong> targetClientIds = new(recipientIds, Allocator.Temp);
                 ExecuteActionClientRpc(serializedAction, RpcTarget.Group(targetClientIds, RpcTargetUse.Temp));
+            }
+        }
+
+        /// <summary>
+        /// Lets <paramref name="action"/> complete itself with what only the server knows
+        /// (see <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>). If it was changed,
+        /// <paramref name="serializedAction"/> is replaced by its new serialization.
+        /// </summary>
+        /// <param name="action">The deserialized action.</param>
+        /// <param name="sender">The ID of the client that actually sent the action.</param>
+        /// <param name="serializedAction">The action as it was received; afterwards, as
+        /// it must be stored and relayed.</param>
+        /// <returns>The result of <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.</returns>
+        private static ServerCompletion CompleteOnServer(AbstractNetAction action, ulong sender, ref string serializedAction)
+        {
+            ServerCompletion completion = action.CompleteOnServer(sender);
+            switch (completion)
+            {
+                case ServerCompletion.Changed:
+                    serializedAction = ActionSerializer.Serialize(action);
+                    break;
+                case ServerCompletion.Rejected:
+                    Debug.LogWarning($"An action {action.GetType().Name} of client {sender} was rejected.\n");
+                    break;
+            }
+            return completion;
+        }
+
+        /// <summary>
+        /// Sends <paramref name="serializedAction"/> to the clients in <paramref name="recipientIds"/>,
+        /// or to all clients except <paramref name="sender"/> if <paramref name="recipientIds"/> is null.
+        /// The action is split into fragments if it is too long for one message.
+        /// </summary>
+        /// <param name="serializedAction">The serialized action to be sent.</param>
+        /// <param name="sender">The ID of the client that sent the action.</param>
+        /// <param name="recipientIds">The recipients; null for all clients except <paramref name="sender"/>.</param>
+        private void ForwardToClients(string serializedAction, ulong sender, ulong[] recipientIds)
+        {
+            NativeArray<ulong> targetClientIds = recipientIds == null
+                ? default
+                : new NativeArray<ulong>(recipientIds, Allocator.Temp);
+            try
+            {
+                if (serializedAction.Length < Network.MaxPacketSize)
+                {
+                    ExecuteActionClientRpc(serializedAction, Targets());
+                }
+                else
+                {
+                    List<string> fragments = Network.SplitString(serializedAction, Network.MaxPacketSize);
+                    string id = System.Guid.NewGuid().ToString();
+                    for (int i = 0; i < fragments.Count; i++)
+                    {
+                        ReceiveFragmentActionClientRpc(id, fragments.Count, i, fragments[i], Targets());
+                    }
+                }
+            }
+            finally
+            {
+                if (targetClientIds.IsCreated)
+                {
+                    targetClientIds.Dispose();
+                }
+            }
+
+            BaseRpcTarget Targets()
+            {
+                return recipientIds == null
+                    ? RpcTarget.Not(sender, RpcTargetUse.Temp)
+                    : RpcTarget.Group(targetClientIds, RpcTargetUse.Temp);
             }
         }
 
@@ -144,7 +225,7 @@ namespace SEE.Net
             if (fragmentsGatherer.TryGetValue(fragment.PacketID, out List<Fragment> f)
                 && Fragment.CombineFragments(f) != "")
             {
-                BroadcastFragmentedActionServerRpc(fragment.PacketID, recipients, rpcParams);
+                BroadcastFragmentedAction(fragment.PacketID, recipients, rpcParams.Receive.SenderClientId);
             }
         }
 
@@ -153,9 +234,10 @@ namespace SEE.Net
         /// </summary>
         /// <param name="key">The packet id.</param>
         /// <param name="recipientIds">The recipients of the call.</param>
-        /// <param name="rpcParams">Used to identify the sender.</param>
-        [Rpc(SendTo.Server)]
-        private void BroadcastFragmentedActionServerRpc(string key, ulong[] recipientIds, RpcParams rpcParams = default)
+        /// <param name="sender">The ID of the client that sent the fragments.</param>
+        /// <remarks>This is not an RPC: if the server called an RPC on itself, the
+        /// server, not the client, would appear as the sender.</remarks>
+        private void BroadcastFragmentedAction(string key, ulong[] recipientIds, ulong sender)
         {
             if (!IsServer && !IsHost)
             {
@@ -169,15 +251,26 @@ namespace SEE.Net
             {
                 string serializedAction = Fragment.CombineFragments(fragments);
                 AbstractNetAction deserializedAction = ActionSerializer.Deserialize(serializedAction);
+                ServerCompletion completion = CompleteOnServer(deserializedAction, sender, ref serializedAction);
+                if (completion == ServerCompletion.Rejected)
+                {
+                    fragmentsGatherer.Remove(key);
+                    return;
+                }
                 if (deserializedAction.ShouldBeSentToNewClient)
                 {
                     Network.NetworkActionList.Add(serializedAction);
                 }
                 deserializedAction.ExecuteOnServer();
 
-                if (recipientIds == null)
+                if (completion == ServerCompletion.Changed)
                 {
-                    ulong senderId = rpcParams.Receive.SenderClientId;
+                    // The changed action may need a different number of fragments.
+                    ForwardToClients(serializedAction, sender, recipientIds);
+                }
+                else if (recipientIds == null)
+                {
+                    ulong senderId = sender;
                     foreach (Fragment fragment in fragments)
                     {
                         ReceiveFragmentActionClientRpc(fragment.PacketID, fragment.PacketSize,
