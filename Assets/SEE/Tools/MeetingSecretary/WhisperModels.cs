@@ -35,6 +35,20 @@ namespace SEE.Tools.MeetingSecretary
         };
 
         /// <summary>
+        /// The file names of the models that can be used, in alphabetical order. Only
+        /// these are downloaded and loaded, because only they can be verified.
+        /// </summary>
+        public static IReadOnlyList<string> KnownModels
+        {
+            get
+            {
+                List<string> result = new(checksums.Keys);
+                result.Sort(StringComparer.Ordinal);
+                return result;
+            }
+        }
+
+        /// <summary>
         /// True if <paramref name="fileName"/> is a plain file name. Names that could
         /// point outside of the folder for the models are rejected, because the name
         /// comes from a configuration file the user can edit.

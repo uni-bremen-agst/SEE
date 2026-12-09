@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using SEE.Utils;
@@ -105,6 +107,22 @@ namespace SEE.Tools.MeetingSecretary
         {
             Assert.That(WhisperModels.TryGetChecksum("unknown.bin", out string checksum), Is.False);
             Assert.That(checksum, Is.Null);
+        }
+
+        /// <summary>
+        /// The known models are sorted, include the default model, and all have a checksum.
+        /// </summary>
+        [Test]
+        public void TestKnownModels()
+        {
+            IReadOnlyList<string> models = WhisperModels.KnownModels;
+
+            Assert.That(models, Is.Ordered.Using((IComparer<string>)StringComparer.Ordinal));
+            Assert.That(models, Does.Contain(new SEE.UserSettings.Transcription().ModelFileName));
+            foreach (string model in models)
+            {
+                Assert.That(WhisperModels.TryGetChecksum(model, out string _), Is.True, model);
+            }
         }
 
         /// <summary>
