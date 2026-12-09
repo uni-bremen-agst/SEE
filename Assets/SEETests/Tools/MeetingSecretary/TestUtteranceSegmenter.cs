@@ -26,6 +26,19 @@ namespace SEE.Tools.MeetingSecretary
         private const float toneAmplitude = 0.5f;
 
         /// <summary>
+        /// The amplitude of a quiet background noise. Its level is below
+        /// <see cref="UtteranceSegmenter.MinSpeechLevel"/>.
+        /// </summary>
+        private const float quietNoiseAmplitude = 0.01f;
+
+        /// <summary>
+        /// The amplitude of a loud background noise. Its level is more than
+        /// <see cref="UtteranceSegmenter.SpeechToNoiseRatio"/> times the level of
+        /// the quiet one, but clearly below the level of the tone.
+        /// </summary>
+        private const float loudNoiseAmplitude = 0.1f;
+
+        /// <summary>
         /// The segmenter under test.
         /// </summary>
         private UtteranceSegmenter segmenter;
@@ -79,13 +92,16 @@ namespace SEE.Tools.MeetingSecretary
         }
 
         /// <summary>
-        /// A tone of 25 seconds is cut after the maximal utterance length.
-        /// The rest forms a second utterance.
+        /// Speech of 25 seconds without a pause long enough to end an utterance is cut
+        /// after the maximal utterance length. The rest forms a second utterance.
         /// </summary>
+        /// <remarks>The speech must have short breaks like real speech. A tone without
+        /// any break would be taken for background noise after
+        /// <see cref="UtteranceSegmenter.NoiseWindowSeconds"/>.</remarks>
         [Test]
-        public void TestLongToneIsCut()
+        public void TestLongSpeechIsCut()
         {
-            List<float[]> utterances = FeedInChunks(Concat(Silence(0.5f), Tone(25f), Silence(2f)));
+            List<float[]> utterances = FeedInChunks(Concat(Silence(0.5f), GatedTone(25f), Silence(2f)));
 
             Assert.That(utterances.Count, Is.EqualTo(2));
             int maxLength = Samples(UtteranceSegmenter.MaxUtteranceSeconds);
@@ -215,6 +231,68 @@ namespace SEE.Tools.MeetingSecretary
             Assert.That(segmenter.NoiseLevel, Is.EqualTo(amplitude / (float)Math.Sqrt(3)).Within(0.005f));
         }
 
+        /// <summary>
+        /// If the background gets permanently louder by more than
+        /// <see cref="UtteranceSegmenter.SpeechToNoiseRatio"/>, it is taken for speech
+        /// only until the noise measurement has taken over the new level. It does not
+        /// keep the segmenter in the speaking state for good, which would produce an
+        /// utterance of nothing but noise every <see cref="UtteranceSegmenter.MaxUtteranceSeconds"/>.
+        /// </summary>
+        [Test]
+        public void TestLouderBackgroundIsNotSpeechForever()
+        {
+            List<float[]> utterances = FeedInChunks(Concat(Noise(2f, quietNoiseAmplitude),
+                                                           Noise(30f, loudNoiseAmplitude)));
+
+            Assert.That(utterances.Count, Is.LessThanOrEqualTo(1));
+            if (utterances.Count == 1)
+            {
+                // The utterance ends at the latest one window (plus one block, by which
+                // the window moves on) and the end silence after the background got louder.
+                float longestSeconds = UtteranceSegmenter.PreRollSeconds
+                    + UtteranceSegmenter.NoiseWindowSeconds
+                    + UtteranceSegmenter.NoiseWindowSeconds / UtteranceSegmenter.NoiseWindowBlocks
+                    + UtteranceSegmenter.EndSilenceSeconds;
+                Assert.That(utterances[0].Length, Is.LessThanOrEqualTo(Samples(longestSeconds)));
+            }
+            Assert.That(segmenter.NoiseLevel, Is.EqualTo(loudNoiseAmplitude / (float)Math.Sqrt(3)).Within(0.01f));
+        }
+
+        /// <summary>
+        /// If the background gets quieter, the noise level follows right away.
+        /// </summary>
+        [Test]
+        public void TestQuieterBackgroundIsTakenOver()
+        {
+            List<float[]> utterances = FeedInChunks(Concat(Noise(3f, loudNoiseAmplitude),
+                                                           Noise(1f, quietNoiseAmplitude)));
+
+            Assert.That(utterances, Is.Empty);
+            Assert.That(segmenter.NoiseLevel, Is.EqualTo(quietNoiseAmplitude / (float)Math.Sqrt(3)).Within(0.001f));
+        }
+
+        /// <summary>
+        /// After the background got louder and the noise level has followed, speech
+        /// that is clearly louder than the new background is detected as before.
+        /// </summary>
+        [Test]
+        public void TestSpeechAfterLouderBackground()
+        {
+            float[] samples = Concat(Noise(1f, quietNoiseAmplitude), Noise(8f, loudNoiseAmplitude));
+            float[] speech = GatedTone(2f);
+            int speechStart = Samples(5f);
+            for (int i = 0; i < speech.Length; i++)
+            {
+                samples[speechStart + i] += speech[i];
+            }
+
+            List<float[]> utterances = FeedInChunks(samples);
+
+            // The first utterance is the background getting louder, the second the speech.
+            Assert.That(utterances.Count, Is.EqualTo(2));
+            Assert.That(utterances[1].Length, Is.GreaterThanOrEqualTo(speech.Length));
+        }
+
         #region Helpers
         /// <summary>
         /// Feeds <paramref name="samples"/> to the <see cref="segmenter"/> in chunks
@@ -268,6 +346,32 @@ namespace SEE.Tools.MeetingSecretary
             for (int i = 0; i < samples.Length; i++)
             {
                 samples[i] = toneAmplitude * (float)Math.Sin(2 * Math.PI * 440 * i / sampleRate);
+            }
+            return samples;
+        }
+
+        /// <summary>
+        /// Returns a tone like <see cref="Tone(float)"/> that is interrupted by short
+        /// breaks like real speech: every 0.5 seconds, it is silent for 0.06 seconds.
+        /// The breaks are much shorter than <see cref="UtteranceSegmenter.EndSilenceSeconds"/>,
+        /// but long enough to contain at least one complete silent frame.
+        /// </summary>
+        /// <param name="seconds">The duration in seconds. If it is a multiple of 0.5,
+        /// the result ends with the tone, not with a break.</param>
+        /// <returns>The samples of the interrupted tone.</returns>
+        private static float[] GatedTone(float seconds)
+        {
+            float[] samples = Tone(seconds);
+            int period = Samples(0.5f);
+            int breakStart = Samples(0.4f);
+            int breakEnd = Samples(0.46f);
+            for (int i = 0; i < samples.Length; i++)
+            {
+                int positionInPeriod = i % period;
+                if (positionInPeriod >= breakStart && positionInPeriod < breakEnd)
+                {
+                    samples[i] = 0;
+                }
             }
             return samples;
         }
