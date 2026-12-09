@@ -270,6 +270,7 @@ namespace SEE.Tools.MeetingSecretary
                 case VoiceChatSystems.Dissonance:
                     return new DissonanceAudioSource();
                 case VoiceChatSystems.LiveKit:
+                    // TODO(#1093): Provide an ITranscriptAudioSource for LiveKit.
                     ShowNotification.Warn(notificationTitle, "The transcription is not available with LiveKit yet.");
                     return null;
                 default:

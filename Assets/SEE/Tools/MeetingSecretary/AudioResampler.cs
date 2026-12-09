@@ -118,6 +118,11 @@ namespace SEE.Tools.MeetingSecretary
         /// <returns>The converted samples.</returns>
         private static float[] Interpolate(float[] samples, int sampleRate)
         {
+            // TODO(#1093): Frequencies above 8 kHz are not filtered out before the
+            // interpolation, so they fold back into the range of speech. Not used with
+            // Dissonance, which always delivers 48 kHz, but with LiveKit, which delivers
+            // the output sample rate of the system (often 44.1 kHz) and unprocessed audio.
+            // Add a low-pass filter when the transcription supports LiveKit.
             float[] result = new float[(long)samples.Length * TargetSampleRate / sampleRate];
             double step = (double)sampleRate / TargetSampleRate;
             for (int i = 0; i < result.Length; i++)
