@@ -206,6 +206,11 @@ namespace SEE.Tools.MeetingSecretary
                 Publish(TranscriptEntryKind.Started, "", DateTime.UtcNow);
                 ShowNotification.Info(notificationTitle,
                                       "The transcription is on. What you say in the voice chat is shown to all players as text.");
+                if (source.IsMuted)
+                {
+                    // Otherwise the user would wait for a transcript that never comes.
+                    WarnAboutMuting();
+                }
             }
             finally
             {
@@ -276,6 +281,12 @@ namespace SEE.Tools.MeetingSecretary
         {
             if (audioSource.IsMuted)
             {
+                if (!wasMuted)
+                {
+                    // The player has just muted. Muting at the start of the transcription
+                    // was reported by TurnOnAsync already (wasMuted is true then).
+                    WarnAboutMuting();
+                }
                 // The other players cannot hear the local player, so nothing must be
                 // transcribed either, including an utterance that was just begun.
                 wasMuted = true;
@@ -306,6 +317,19 @@ namespace SEE.Tools.MeetingSecretary
             }
 
             WarnAboutLostAudio();
+        }
+
+        /// <summary>
+        /// Tells the user that nothing is transcribed while he or she is muted in the
+        /// voice chat, and how to unmute.
+        /// </summary>
+        private static void WarnAboutMuting()
+        {
+            string howToUnmute = KeyBindings.TryGetBindingDisplayName(KeyAction.ToggleVoiceChat, out string key)
+                ? $"Press {key} to unmute."
+                : "Unmute yourself in the voice chat.";
+            ShowNotification.Warn(notificationTitle,
+                                  $"You are muted in the voice chat. Nothing is transcribed until you unmute. {howToUnmute}");
         }
 
         /// <summary>
