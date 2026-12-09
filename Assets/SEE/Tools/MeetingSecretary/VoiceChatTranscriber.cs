@@ -62,6 +62,11 @@ namespace SEE.Tools.MeetingSecretary
         private readonly SpeechTranscriber transcriber = new();
 
         /// <summary>
+        /// Determines when the speech of the utterances began.
+        /// </summary>
+        private readonly SpeechStartClock speechStartClock = new();
+
+        /// <summary>
         /// Provides the audio of the local microphone; null while the transcription is off.
         /// </summary>
         private ITranscriptAudioSource audioSource;
@@ -305,38 +310,20 @@ namespace SEE.Tools.MeetingSecretary
                 wasMuted = false;
             }
 
-            // The utterances finished while reading, each with the time (in seconds) at
-            // which its speech began, counted from the first sample read in this frame.
-            List<(Utterance utterance, double start)> finished = null;
-            // The duration of all samples read in this frame.
-            double secondsRead = 0;
             int count = ReadSamples();
             while (count > 0)
             {
                 IReadOnlyList<Utterance> utterances = segmenter.Feed(readBuffer, count);
-                secondsRead += count / (double)segmenter.SampleRate;
-                for (int i = 0; i < utterances.Count; i++)
-                {
-                    // The last sample fed is the one at the end of secondsRead.
-                    long samplesSinceStart = segmenter.SamplesFed - utterances[i].SpeechStart;
-                    finished ??= new List<(Utterance, double)>();
-                    finished.Add((utterances[i], secondsRead - samplesSinceStart / (double)segmenter.SampleRate));
-                }
+                speechStartClock.Fed(segmenter, count, utterances);
                 // Note: this may reset or replace the segmenter if the audio was interrupted.
                 count = ReadSamples();
             }
 
-            if (finished != null)
+            // The audio source has just been read until it was empty, so its last
+            // sample was recorded right now.
+            foreach ((Utterance utterance, DateTime spokenAt) in speechStartClock.EndReading(DateTime.UtcNow))
             {
-                // The audio source has just been read until it was empty. Hence, its last
-                // sample was recorded right now (apart from the latency of the voice chat),
-                // even if the samples piled up because the application was busy.
-                DateTime endOfReading = DateTime.UtcNow;
-                foreach ((Utterance utterance, double start) in finished)
-                {
-                    DateTime spokenAt = endOfReading - TimeSpan.FromSeconds(secondsRead - start);
-                    transcriber.Enqueue(utterance.Samples, utterance.SampleRate, spokenAt);
-                }
+                transcriber.Enqueue(utterance.Samples, utterance.SampleRate, spokenAt);
             }
 
             WarnAboutLostAudio();
