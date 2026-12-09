@@ -142,6 +142,8 @@ namespace SEE.Net
         /// <returns>The result of <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.</returns>
         private static ServerCompletion CompleteOnServer(AbstractNetAction action, ulong sender, ref string serializedAction)
         {
+            // TODO(#1094): Check action.Requester against sender here for every action,
+            // not only for those overriding CompleteOnServer (e.g., TranscriptNetAction).
             ServerCompletion completion = action.CompleteOnServer(sender);
             switch (completion)
             {

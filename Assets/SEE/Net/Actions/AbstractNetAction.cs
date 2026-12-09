@@ -41,6 +41,9 @@ namespace SEE.Net.Actions
         /// <summary>
         /// The Client ID of the requester.
         /// </summary>
+        /// <remarks>Set by the sender and relayed by the server unchecked, so a modified
+        /// client can claim to be another client.</remarks>
+        // TODO(#1094): Let the server set Requester to the client that actually sent the action.
         public ulong Requester;
 
         /// <summary>
