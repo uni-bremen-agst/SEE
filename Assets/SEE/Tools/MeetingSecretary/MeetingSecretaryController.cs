@@ -42,9 +42,19 @@ namespace SEE.Tools.MeetingSecretary
         private const float warningIntervalSeconds = 10f;
 
         /// <summary>
+        /// The maximal number of samples read from <see cref="audioSource"/> in one go.
+        /// The value is not critical: <see cref="ProcessAudio"/> reads repeatedly until
+        /// no samples are left, and the <see cref="segmenter"/> keeps incomplete frames
+        /// between calls. 16384 = 2^14 is just a common "round" buffer size. At 48 kHz,
+        /// it covers about a third of a second, which is more than arrives during one
+        /// regular frame.
+        /// </summary>
+        private const int readBufferSize = 16384;
+
+        /// <summary>
         /// The samples read from <see cref="audioSource"/> in one go.
         /// </summary>
-        private readonly float[] readBuffer = new float[16384];
+        private readonly float[] readBuffer = new float[readBufferSize];
 
         /// <summary>
         /// Turns utterances into text.
