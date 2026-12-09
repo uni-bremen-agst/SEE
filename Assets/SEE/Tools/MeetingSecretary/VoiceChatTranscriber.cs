@@ -141,6 +141,10 @@ namespace SEE.Tools.MeetingSecretary
             {
                 // The model may still be loading.
                 transcriber.Stop();
+                // The start may be in progress. It cannot set the state to Off
+                // anymore once this component is destroyed. Without this, the
+                // indicator would keep showing a start if it outlives this component.
+                ChangeState(TranscriptionState.Off);
             }
         }
 
