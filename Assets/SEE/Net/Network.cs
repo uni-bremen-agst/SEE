@@ -33,6 +33,36 @@ namespace SEE.Net
         public static readonly Lazy<ActionNetwork> ActionNetworkInst = new(InitActionNetworkInst);
 
         /// <summary>
+        /// Called on Unity's main thread whenever a new network session is about to start,
+        /// that is, after a previous session (if any) has been shut down and before this
+        /// instance is started as a client, server, or host.
+        /// </summary>
+        /// <remarks>This allows other parts of SEE to reset their per-session state without
+        /// this class having to know them. An exception thrown by a subscriber is logged and
+        /// otherwise ignored; it keeps neither the other subscribers from being notified nor
+        /// the session from being started. Subscribers that are Unity objects must unsubscribe
+        /// when they are destroyed.</remarks>
+        public static event Action OnSessionStarting;
+
+        /// <summary>
+        /// Called on Unity's main thread once a network session has ended locally, whatever
+        /// the reason: this instance was shut down, the connection to the server was lost,
+        /// the server stopped, or the application quits. It is called once per session,
+        /// also for a host, which stops both as a server and as a client.
+        /// </summary>
+        /// <remarks>Like <see cref="OnSessionStarting"/>, this allows other parts of SEE to
+        /// drop their per-session state, and exceptions of subscribers are handled the same way.
+        /// It is called from within the shutdown of the <see cref="NetworkManager"/>, so
+        /// subscribers must not use the network anymore.</remarks>
+        public static event Action OnSessionEnded;
+
+        /// <summary>
+        /// True from the start of a session (see <see cref="OnSessionStarting"/>) until its
+        /// end has been reported (see <see cref="OnSessionEnded"/>).
+        /// </summary>
+        private static bool sessionRunning;
+
+        /// <summary>
         /// The maximal port number.
         /// </summary>
         private const int maxServerPort = 65535;
@@ -427,15 +457,13 @@ namespace SEE.Net
         /// <param name="recipients">List of recipients to broadcast to. Will broadcast to all clients if this is null or omitted.</param>
         public static void BroadcastAction(String serializedAction, ulong[] recipients = null)
         {
-            /// TODO(#754): Replace with the exact value.
-            int maxPacketSize = 32000;
-            if (serializedAction.Length < maxPacketSize)
+            if (serializedAction.Length < MaxPacketSize)
             {
                 ActionNetworkInst.Value?.BroadcastActionServerRpc(serializedAction, recipients);
             }
             else
             {
-                List<string> fragmentData = SplitString(serializedAction, maxPacketSize);
+                List<string> fragmentData = SplitString(serializedAction, MaxPacketSize);
                 string id = Guid.NewGuid().ToString();
                 for (int i = 0; i < fragmentData.Count; i++)
                 {
@@ -445,12 +473,18 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Serialized actions that are not shorter than this are sent in fragments.
+        /// </summary>
+        /// TODO(#754): Replace with the exact value.
+        internal const int MaxPacketSize = 32000;
+
+        /// <summary>
         /// Splits a string after <paramref name="fragmentSize"/> chars.
         /// </summary>
         /// <param name="str">The string to be split.</param>
         /// <param name="fragmentSize">The size for the sub strings.</param>
         /// <returns>A list with the split strings.</returns>
-        private static List<string> SplitString(string str, int fragmentSize)
+        internal static List<string> SplitString(string str, int fragmentSize)
         {
             List<string> fragments = new();
 
@@ -826,9 +860,74 @@ namespace SEE.Net
             }
 
             DeleteNetworkLoggingFiles();
+            NotifySessionStarting();
 
             onShutdownFinished();
             Debug.Log("Network is shut down.\n");
+        }
+
+        /// <summary>
+        /// Notifies every subscriber of <see cref="OnSessionStarting"/> and starts watching
+        /// for the end of the session (see <see cref="OnSessionEnded"/>).
+        /// </summary>
+        internal static void NotifySessionStarting()
+        {
+            Notify(OnSessionStarting, nameof(OnSessionStarting));
+
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null)
+            {
+                // Removing first makes sure the handlers are registered only once,
+                // however many sessions are started.
+                networkManager.OnClientStopped -= OnLocalNetworkStopped;
+                networkManager.OnClientStopped += OnLocalNetworkStopped;
+                networkManager.OnServerStopped -= OnLocalNetworkStopped;
+                networkManager.OnServerStopped += OnLocalNetworkStopped;
+            }
+            sessionRunning = true;
+        }
+
+        /// <summary>
+        /// Called by the <see cref="NetworkManager"/> when the local client or server has
+        /// stopped. Notifies every subscriber of <see cref="OnSessionEnded"/> once per session.
+        /// </summary>
+        /// <param name="_">Whether the stopped client was also a server, or vice versa; not used.</param>
+        internal static void OnLocalNetworkStopped(bool _)
+        {
+            if (!sessionRunning)
+            {
+                // A host stops as a server and as a client; the end was reported already.
+                return;
+            }
+            sessionRunning = false;
+            Notify(OnSessionEnded, nameof(OnSessionEnded));
+        }
+
+        /// <summary>
+        /// Calls every subscriber of <paramref name="handlers"/>. A subscriber that throws
+        /// an exception keeps neither the others from being notified nor the network from
+        /// being started or stopped; its exception is logged.
+        /// </summary>
+        /// <param name="handlers">The subscribers to be called; may be null.</param>
+        /// <param name="eventName">The name of the event, for the log.</param>
+        private static void Notify(Action handlers, string eventName)
+        {
+            if (handlers == null)
+            {
+                return;
+            }
+            foreach (Delegate subscriber in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action)subscriber).Invoke();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"A subscriber of {eventName} failed: {e.Message}\n");
+                    Debug.LogException(e);
+                }
+            }
         }
 
         /// <summary>

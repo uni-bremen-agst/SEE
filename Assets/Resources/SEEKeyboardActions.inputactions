@@ -439,6 +439,15 @@
                     "initialStateCheck": false
                 },
                 {
+                    "name": "ToggleTranscription",
+                    "type": "Button",
+                    "id": "bea4d7b9-6304-4757-83c0-10a939f36b70",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "PartUndo",
                     "type": "Button",
                     "id": "f2ea0638-3e42-479a-b2ed-d437583ac6d5",
@@ -1208,6 +1217,17 @@
                     "processors": "",
                     "groups": "",
                     "action": "ToggleVoiceChat",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "6a519bbf-7371-47a9-baa3-4482bc9c917b",
+                    "path": "<Keyboard>/end",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "ToggleTranscription",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
