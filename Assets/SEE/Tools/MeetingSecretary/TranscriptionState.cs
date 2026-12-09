@@ -17,6 +17,14 @@ namespace SEE.Tools.MeetingSecretary
         Starting,
 
         /// <summary>
+        /// The user gave up the start while the speech model was being loaded.
+        /// Loading cannot be interrupted; the state becomes <see cref="Off"/>
+        /// when it is over. Nothing is transcribed, and the transcription cannot
+        /// be turned on again before.
+        /// </summary>
+        Stopping,
+
+        /// <summary>
         /// What the local player says in the voice chat is transcribed.
         /// </summary>
         On

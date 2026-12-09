@@ -85,7 +85,9 @@ namespace SEE.Tools.MeetingSecretary
         public TranscriptionState State { get; private set; } = TranscriptionState.Off;
 
         /// <summary>
-        /// Called with the new state whenever <see cref="State"/> has changed.
+        /// Called with the new state whenever <see cref="State"/> has changed. Also called
+        /// with the unchanged state if a request to turn the transcription on was rejected,
+        /// so that a checkbox that made the request shows the actual state again.
         /// </summary>
         public event Action<TranscriptionState> OnStateChanged;
 
@@ -182,6 +184,17 @@ namespace SEE.Tools.MeetingSecretary
                         CancelTurningOn();
                     }
                     break;
+                case TranscriptionState.Stopping:
+                    // The transcription is already being turned off; it cannot be turned
+                    // on again before the loading of the model is over.
+                    ShowNotification.Info(notificationTitle,
+                                          "The start of the transcription is being canceled. Please wait a moment.");
+                    if (active)
+                    {
+                        // A checkbox that requested this must show the actual state again.
+                        OnStateChanged?.Invoke(State);
+                    }
+                    break;
                 case TranscriptionState.On:
                     if (!active)
                     {
@@ -243,7 +256,7 @@ namespace SEE.Tools.MeetingSecretary
                 // this component is destroyed, because nobody waits for the model anymore then.
                 turnOnCancellation = CancellationTokenSource.CreateLinkedTokenSource(this.GetCancellationTokenOnDestroy());
                 bool started = await transcriber.StartAsync(settings, turnOnCancellation.Token);
-                if (this == null || !started)
+                if (this == null || !started || turnOnCancellation.IsCancellationRequested)
                 {
                     transcriber.Stop();
                     return;
@@ -289,7 +302,8 @@ namespace SEE.Tools.MeetingSecretary
         /// <summary>
         /// Cancels the turning on of the transcription, which is in progress. A download
         /// of the speech model is aborted at once. A model that is already being loaded
-        /// cannot be interrupted; it is discarded when it has been loaded.
+        /// cannot be interrupted; it is discarded when it has been loaded. Until then,
+        /// the state is <see cref="TranscriptionState.Stopping"/>.
         /// </summary>
         private void CancelTurningOn()
         {
@@ -299,14 +313,15 @@ namespace SEE.Tools.MeetingSecretary
                 // it happens within the same frame, so this is merely defensive.
                 return;
             }
-            if (turnOnCancellation.IsCancellationRequested)
-            {
-                ShowNotification.Info(notificationTitle,
-                                      "The start of the transcription is being canceled. Please wait a moment.");
-                return;
-            }
             turnOnCancellation.Cancel();
             ShowNotification.Info(notificationTitle, "Canceled. The transcription stays off.");
+            // If the cancellation has already ended the start, the state is Off. Otherwise,
+            // the start goes on until it notices the cancellation, which takes until the
+            // end of the loading if a model is being loaded.
+            if (State == TranscriptionState.Starting)
+            {
+                ChangeState(TranscriptionState.Stopping);
+            }
         }
 
         /// <summary>

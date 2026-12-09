@@ -309,7 +309,7 @@ namespace SEE.UI
 
         /// <summary>
         /// Shows <paramref name="state"/> as the state of the transcription: grey if it is
-        /// off, yellow while it is starting, and green if it is on.
+        /// off or a start was given up, yellow while it is starting, and green if it is on.
         /// </summary>
         /// <param name="state">The state of the transcription of the local player's voice.</param>
         public static void SetTranscriptionState(TranscriptionState state)
@@ -332,6 +332,11 @@ namespace SEE.UI
                 case TranscriptionState.On:
                     color = activeColor;
                     message = "Transcription on";
+                    break;
+                case TranscriptionState.Stopping:
+                    // Nothing is transcribed anymore; only the loading of the model must end.
+                    color = inactiveColor;
+                    message = "Transcription off (canceling the start)";
                     break;
                 default:
                     color = inactiveColor;

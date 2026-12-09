@@ -623,13 +623,14 @@ namespace SEE.UI
 
         /// <summary>
         /// Checks the <see cref="transcriptionToggle"/> if the transcription is starting
-        /// or on, and unchecks it if the transcription is off.
+        /// or on, and unchecks it if the transcription is off or a start was given up.
         /// </summary>
         /// <param name="state">The state of the transcription.</param>
         private void ShowTranscriptionState(TranscriptionState state)
         {
             // The toggle is only updated here; the transcription must not be toggled again.
-            transcriptionToggle.SetIsOnWithoutNotify(state != TranscriptionState.Off);
+            transcriptionToggle.SetIsOnWithoutNotify(state == TranscriptionState.Starting
+                                                     || state == TranscriptionState.On);
         }
 
         /// <summary>

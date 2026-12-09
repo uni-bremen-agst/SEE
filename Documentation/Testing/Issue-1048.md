@@ -10,7 +10,7 @@ and audio settings).
 
 Each player transcribes only their own microphone, locally, with Whisper.
 Each recognized sentence is shown to all players with the name of the
-speaker. This snapshot documents 59 test cases in seven groups.
+speaker. This snapshot documents 60 test cases in seven groups.
 
 Out of scope: the transcription with LiveKit as the voice chat (not
 available yet) and VR. The transcription itself is also available in VR,
@@ -22,8 +22,8 @@ not automatically a defect of this feature; existing issues of SEE are
 recorded as such.
 
 **Execution state:** Results recorded up to 02.12.2026; the expected
-results were updated on 09.12.2026 to the current code. The 59 documented
-cases include 40 Passed, 1 Failed, and 18 Not tested. All results predate
+results were updated on 09.12.2026 to the current code. The 60 documented
+cases include 40 Passed, 1 Failed, and 19 Not tested. All results predate
 the merge of master on 09.12.2026 and must be confirmed on the current
 head before the merge (see Deviations and Test Run Summary).
 
@@ -46,7 +46,9 @@ head before the merge (see Deviations and Test Run Summary).
   cancels the start: no "started" notice is sent. A running download is
   aborted at once and nothing is kept. Loading a model that is already
   downloaded cannot be interrupted; the loaded model is discarded when the
-  loading is over.
+  loading is over. Until then, the icon is grey and the checkbox unchecked,
+  and the transcription cannot be turned on again: a notification asks the
+  user to wait a moment.
 - **Privacy:**
   - The transcription is off at every start. Whether it is on is never saved;
     each player turns it on for the current session.
@@ -77,8 +79,8 @@ head before the merge (see Deviations and Test Run Summary).
 - **Dates:** Groups A to D on 27.11.2026 and 28.11.2026; groups E and F on
   30.11.2026; group G on 01.12.2026; second execution on the merge commit on
   02.12.2026.
-- **Current head, not yet tested:** 1dea76acbd (merge of master into
-  1048-meeting-secretary-ui, 09.12.2026).
+- **Not yet tested:** any commit from 1dea76acbd (merge of master into
+  1048-meeting-secretary-ui, 09.12.2026) on.
 
 **Deviations from this environment:**
 
@@ -103,7 +105,8 @@ head before the merge (see Deviations and Test Run Summary).
   aborts a running download, and the transcription is also available in VR.
   None of the results in this protocol was recorded on this state. The
   expected results were updated; the cases whose expected behavior changed
-  (E-6, E-6b, F-6) were reset to Not tested. Before the merge into master,
+  (E-6, E-6b, F-6) were reset to Not tested, and case F-10 was added for
+  the new state "stopping". Before the merge into master,
   at least groups E, F, and G must be executed again on the current head.
 - The results recorded before 09.12.2026 were obtained with the key J, which
   was bound to the transcription at that time.
@@ -189,7 +192,7 @@ result column for each tester, platform, or run.
 | [C](#group-c) | Single player, speaking | 12–23 | 8 | 0 | 4 |
 | [D](#group-d) | Two players | 24–32 | 4 | 1 | 4 |
 | [E](#group-e) | State and overlay indicator | E-1–E-8, E-6b | 7 | 0 | 2 |
-| [F](#group-f) | Audio settings | F-1–F-9 | 8 | 0 | 1 |
+| [F](#group-f) | Audio settings | F-1–F-10 | 8 | 0 | 2 |
 | [G](#group-g) | Review fixes | G-1–G-9 | 9 | 0 | 0 |
 
 <a id="group-a"></a>
@@ -294,7 +297,7 @@ the key while "Loading speech model..." is shown.
 | E-4 | With Voice Chat = None, press End. | A notification appears. The icon stays grey. | Passed |
 | E-5 | Delete the speech model. Press End. | The icon is yellow during the whole download, then green. | Passed |
 | E-6 | Delete the speech model. Press End, then End again during the download. | Notification "Canceled. The transcription stays off." The download is aborted at once: neither a `.part` nor a `.bin` file is in the folder. The icon turns grey. No "started" notice appears, neither locally nor at the other players. | Not tested |
-| E-6b | Press End, End, and End again while the model is loading. | Second press: "Canceled. The transcription stays off." Third press: "The start of the transcription is being canceled. Please wait a moment." The icon stays yellow until the loading is over, then turns grey. No "started" notice appears. Pressing End afterwards starts the transcription normally. | Not tested |
+| E-6b | Press End, End, and End again while the model is loading. | Second press: "Canceled. The transcription stays off." The icon turns grey at once; its tooltip is "Transcription off (canceling the start)". Third press: "The start of the transcription is being canceled. Please wait a moment." The icon stays grey. No "started" notice appears. When the loading is over, the tooltip is "Transcription off", and pressing End starts the transcription normally. | Not tested |
 | E-7 | Leave Play Mode while the transcription is on. | No error from UIOverlay or VoiceChatTranscriber. | Passed |
 | E-8 | Execute case 12 again. | Same behavior as in case 12. | Passed |
 
@@ -322,6 +325,7 @@ and TranscriptionLanguageDropdown).
 | F-7 | Choose English. Quit SEE and start it again. | The list shows English. | Passed |
 | F-8 | While the transcription is on, change the language. | Nothing changes immediately. The new language is used after the transcription was turned off and on again. | Passed |
 | F-9 | Leave Play Mode, with the menu open or closed. | No error from SettingsMenu. | Passed |
+| F-10 | Check the checkbox. Uncheck it while the model is loading, and check it again before the loading is over. Afterwards, also press End before the loading is over. | After unchecking: "Canceled. The transcription stays off."; the checkbox is unchecked and the icon grey. After checking again: "The start of the transcription is being canceled. Please wait a moment.", and the checkbox returns to unchecked. End gives the same notification; the checkbox stays unchecked. When the loading is over, checking the checkbox starts the transcription normally. | Not tested |
 
 <a id="group-g"></a>
 
@@ -354,11 +358,8 @@ attached to the client.
 - The "stopped" notice is sent on a best-effort basis when a player leaves;
   it may be missing if the network was already shut down (case 30).
 - If the start is given up while the speech model is being loaded (not
-  downloaded), the state stays "starting" until the loading is over: the
-  icon stays yellow, and if End was pressed with the Settings open, the
-  checkbox stays checked until then. If the checkbox is unchecked instead,
-  it shows unchecked while the icon is still yellow, and checking it again
-  in the meantime has no effect.
+  downloaded), the transcription cannot be turned on again until the
+  loading is over (cases E-6b, F-10).
 - A new language is used only the next time the transcription is started.
 - If the user gives up the start during the download, the download is
   aborted and must start from the beginning the next time (cases E-6, F-6).
@@ -381,7 +382,7 @@ attached to the client.
 
 | Total | Passed | Failed | Blocked | Not tested |
 | --- | --- | --- | --- | --- |
-| 59 | 40 | 1 | 0 | 18 |
+| 60 | 40 | 1 | 0 | 19 |
 
 **Tester / platform / date:** Steve Kazock (macOS 27.2.1, Apple Silicon),
 using the Unity Editor 6000.0.67f1 and, for the tests with two players, a
@@ -389,10 +390,11 @@ macOS build (Development Build) as the host. Groups A to D on 27.11.2026 and
 28.11.2026; groups E and F on 30.11.2026; group G on 01.12.2026; second
 execution on the merge commit on 02.12.2026.
 
-**Overall result:** 40 Passed, 1 Failed, 0 Blocked, and 18 Not tested.
-None of the results was recorded on the current head 1dea76acbd (see
+**Overall result:** 40 Passed, 1 Failed, 0 Blocked, and 19 Not tested.
+None of the results was recorded on 1dea76acbd or a later commit (see
 Deviations); the three cases reset to Not tested are E-6, E-6b, and F-6,
-whose expected behavior changed with the merge of 09.12.2026.
+whose expected behavior changed with the merge of 09.12.2026. Case F-10
+is new and covers the state "stopping".
 The failed case 32 records an existing issue of SEE in host mode
 ([#1050](https://github.com/uni-bremen-agst/SEE/issues/1050)), not a defect
 of the transcription.
@@ -403,8 +405,8 @@ filtered out of the transcript. The fixes made after the review, in group G.
 **Executed again on the merge commit:** Groups E, F, and G, and the cases
 12, 13, and 24 to 27, with the same results.
 
-**Not covered by this run:** Windows and Linux; VR; the 18 cases marked as
-Not tested; any case on the current head 1dea76acbd; the other cases of
+**Not covered by this run:** Windows and Linux; VR; the 19 cases marked as
+Not tested; any case on 1dea76acbd or a later commit; the other cases of
 groups A to D on the merge commit of 02.12.2026.
 
 Before concluding a run, keep the results in the tables, the index, and
