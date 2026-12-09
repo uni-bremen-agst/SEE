@@ -89,6 +89,12 @@ namespace SEE.Tools.MeetingSecretary
         private bool isTurningOn;
 
         /// <summary>
+        /// Cancels the turning on, either because the user requests it or because
+        /// this component is destroyed; null unless <see cref="isTurningOn"/>.
+        /// </summary>
+        private CancellationTokenSource turnOnCancellation;
+
+        /// <summary>
         /// True if the local player was muted when the audio was processed the last
         /// time. True at the start, so that the first audio is handled like the
         /// audio after an unmuting.
@@ -147,7 +153,11 @@ namespace SEE.Tools.MeetingSecretary
                 {
                     TurnOff(leaving: false);
                 }
-                else if (!isTurningOn)
+                else if (isTurningOn)
+                {
+                    CancelTurningOn();
+                }
+                else
                 {
                     TurnOnAsync().Forget();
                 }
@@ -182,10 +192,19 @@ namespace SEE.Tools.MeetingSecretary
                     return;
                 }
 
-                // If this component is destroyed while the model is downloaded or
-                // loaded, nobody waits for the model anymore.
-                CancellationToken cancellationToken = this.GetCancellationTokenOnDestroy();
-                bool started = await transcriber.StartAsync(UserSetting.Instance.Audio.Transcription, cancellationToken);
+                Transcription settings = UserSetting.Instance.Audio.Transcription;
+                if (WhisperModelStore.NeedsDownload(settings.ModelFileName))
+                {
+                    // Downloading may take minutes; the user should know why and how to stop it.
+                    ShowNotification.Info(notificationTitle,
+                                          $"The speech model {settings.ModelFileName} is downloaded first. "
+                                          + $"This is needed only once. {HowToToggle()} again to cancel.");
+                }
+
+                // The start is canceled if the user requests it (see CancelTurningOn) or if
+                // this component is destroyed, because nobody waits for the model anymore then.
+                turnOnCancellation = CancellationTokenSource.CreateLinkedTokenSource(this.GetCancellationTokenOnDestroy());
+                bool started = await transcriber.StartAsync(settings, turnOnCancellation.Token);
                 if (this == null || !started)
                 {
                     transcriber.Stop();
@@ -221,7 +240,43 @@ namespace SEE.Tools.MeetingSecretary
             finally
             {
                 isTurningOn = false;
+                turnOnCancellation?.Dispose();
+                turnOnCancellation = null;
             }
+        }
+
+        /// <summary>
+        /// Cancels the turning on of the transcription, which is in progress. A download
+        /// of the speech model is aborted at once. A model that is already being loaded
+        /// cannot be interrupted; it is discarded when it has been loaded.
+        /// </summary>
+        private void CancelTurningOn()
+        {
+            if (turnOnCancellation == null)
+            {
+                // The start has not yet reached the point where it can be canceled;
+                // it happens within the same frame, so this is merely defensive.
+                return;
+            }
+            if (turnOnCancellation.IsCancellationRequested)
+            {
+                ShowNotification.Info(notificationTitle,
+                                      "The start of the transcription is being canceled. Please wait a moment.");
+                return;
+            }
+            turnOnCancellation.Cancel();
+            ShowNotification.Info(notificationTitle, "Canceled. The transcription stays off.");
+        }
+
+        /// <summary>
+        /// Tells the user how to turn the transcription on or off, e.g., "Press End".
+        /// </summary>
+        /// <returns>The instruction, starting with a capital letter.</returns>
+        private static string HowToToggle()
+        {
+            return KeyBindings.TryGetBindingDisplayName(KeyAction.ToggleTranscription, out string key)
+                ? $"Press {key}"
+                : "Toggle the transcription";
         }
 
         /// <summary>

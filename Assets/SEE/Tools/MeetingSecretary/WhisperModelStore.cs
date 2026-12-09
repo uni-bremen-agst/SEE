@@ -41,6 +41,20 @@ namespace SEE.Tools.MeetingSecretary
         public static string Folder => Path.Combine(Application.persistentDataPath, folderName);
 
         /// <summary>
+        /// True if <see cref="GetModelPathAsync"/> will download the model file
+        /// <paramref name="fileName"/>: it is supported, but not yet on the local disk.
+        /// </summary>
+        /// <param name="fileName">The file name of the model, e.g., "ggml-small-q5_1.bin".</param>
+        /// <returns>True if the model must be downloaded; false if it is on the disk already
+        /// or will be refused as not supported.</returns>
+        public static bool NeedsDownload(string fileName)
+        {
+            return WhisperModels.IsValidFileName(fileName)
+                && WhisperModels.TryGetChecksum(fileName, out string _)
+                && !File.Exists(Path.Combine(Folder, fileName));
+        }
+
+        /// <summary>
         /// Returns the path of the model file <paramref name="fileName"/>. Only the models in
         /// <see cref="WhisperModels.KnownModels"/> are accepted, because only they can be
         /// verified. If the model is not yet on the local disk, it is downloaded and
