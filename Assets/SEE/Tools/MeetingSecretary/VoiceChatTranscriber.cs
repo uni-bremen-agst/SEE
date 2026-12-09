@@ -5,6 +5,7 @@ using Cysharp.Threading.Tasks;
 using SEE.Controls.KeyActions;
 using SEE.Net;
 using SEE.Net.Actions;
+using SEE.UI;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using Unity.Netcode;
@@ -17,7 +18,7 @@ namespace SEE.Tools.MeetingSecretary
     /// to all players as text.
     ///
     /// The transcription is off at every start and is turned on and off by the
-    /// local player with a keyboard shortcut. Only the player's own microphone
+    /// local player, e.g., with a keyboard shortcut. Only the player's own microphone
     /// is transcribed, and only while the player is not muted. The audio is
     /// processed on this computer and kept in memory only.
     /// </summary>
@@ -78,19 +79,21 @@ namespace SEE.Tools.MeetingSecretary
         private UtteranceSegmenter segmenter;
 
         /// <summary>
-        /// True while the transcription is on.
+        /// Whether the transcription is off, starting, stopping, or on. Starting may take
+        /// a while if the speech model must be downloaded.
         /// </summary>
-        private bool isOn;
+        public TranscriptionState State { get; private set; } = TranscriptionState.Off;
 
         /// <summary>
-        /// True while the transcription is being turned on, which may take a while
-        /// if the speech model must be downloaded.
+        /// Called with the new state whenever <see cref="State"/> has changed. Also called
+        /// with the unchanged state if a request to turn the transcription on was rejected,
+        /// so that a checkbox that made the request shows the actual state again.
         /// </summary>
-        private bool isTurningOn;
+        public event Action<TranscriptionState> OnStateChanged;
 
         /// <summary>
         /// Cancels the turning on, either because the user requests it or because
-        /// this component is destroyed; null unless <see cref="isTurningOn"/>.
+        /// this component is destroyed; null unless <see cref="State"/> is <see cref="TranscriptionState.Starting"/>.
         /// </summary>
         private CancellationTokenSource turnOnCancellation;
 
@@ -130,7 +133,7 @@ namespace SEE.Tools.MeetingSecretary
         private void OnDestroy()
         {
             transcriber.OnTranscribed -= OnTranscribed;
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 TurnOff(leaving: true);
             }
@@ -138,6 +141,10 @@ namespace SEE.Tools.MeetingSecretary
             {
                 // The model may still be loading.
                 transcriber.Stop();
+                // The start may be in progress. It cannot set the state to Off
+                // anymore once this component is destroyed. Without this, the
+                // indicator would keep showing a start if it outlives this component.
+                ChangeState(TranscriptionState.Off);
             }
         }
 
@@ -149,24 +156,72 @@ namespace SEE.Tools.MeetingSecretary
         {
             if (SEEInput.ToggleTranscription())
             {
-                if (isOn)
-                {
-                    TurnOff(leaving: false);
-                }
-                else if (isTurningOn)
-                {
-                    CancelTurningOn();
-                }
-                else
-                {
-                    TurnOnAsync().Forget();
-                }
+                SetActive(State == TranscriptionState.Off);
             }
 
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 ProcessAudio();
             }
+        }
+
+        /// <summary>
+        /// Turns the transcription on or off. This is the only way to do so,
+        /// no matter whether the user uses the keyboard shortcut or the settings.
+        /// </summary>
+        /// <param name="active">True to turn the transcription on, false to turn it off.</param>
+        public void SetActive(bool active)
+        {
+            switch (State)
+            {
+                case TranscriptionState.Off:
+                    if (active)
+                    {
+                        TurnOnAsync().Forget();
+                    }
+                    break;
+                case TranscriptionState.Starting:
+                    // A download of the speech model is aborted at once; a model that is
+                    // already being loaded is discarded when it has been loaded.
+                    if (!active)
+                    {
+                        CancelTurningOn();
+                    }
+                    break;
+                case TranscriptionState.Stopping:
+                    // The transcription is already being turned off; it cannot be turned
+                    // on again before the loading of the model is over.
+                    ShowNotification.Info(notificationTitle,
+                                          "The start of the transcription is being canceled. Please wait a moment.");
+                    if (active)
+                    {
+                        // A checkbox that requested this must show the actual state again.
+                        OnStateChanged?.Invoke(State);
+                    }
+                    break;
+                case TranscriptionState.On:
+                    if (!active)
+                    {
+                        TurnOff(leaving: false);
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Sets <see cref="State"/> to <paramref name="newState"/> and tells
+        /// the user interface about it.
+        /// </summary>
+        /// <param name="newState">The new state.</param>
+        private void ChangeState(TranscriptionState newState)
+        {
+            if (State == newState)
+            {
+                return;
+            }
+            State = newState;
+            UIOverlay.SetTranscriptionState(newState);
+            OnStateChanged?.Invoke(newState);
         }
 
         /// <summary>
@@ -176,9 +231,9 @@ namespace SEE.Tools.MeetingSecretary
         /// </summary>
         private async UniTaskVoid TurnOnAsync()
         {
-            isTurningOn = true;
             // The first audio is handled like the audio after an unmuting.
             wasMuted = true;
+            ChangeState(TranscriptionState.Starting);
             try
             {
                 ITranscriptAudioSource source = CreateAudioSource();
@@ -205,7 +260,7 @@ namespace SEE.Tools.MeetingSecretary
                 // this component is destroyed, because nobody waits for the model anymore then.
                 turnOnCancellation = CancellationTokenSource.CreateLinkedTokenSource(this.GetCancellationTokenOnDestroy());
                 bool started = await transcriber.StartAsync(settings, turnOnCancellation.Token);
-                if (this == null || !started)
+                if (this == null || !started || turnOnCancellation.IsCancellationRequested)
                 {
                     transcriber.Stop();
                     return;
@@ -226,7 +281,7 @@ namespace SEE.Tools.MeetingSecretary
                 // What was said before the players were told must not be transcribed.
                 DiscardSamples();
                 reportedDroppedSamples = source.DroppedSamples;
-                isOn = true;
+                ChangeState(TranscriptionState.On);
 
                 Publish(TranscriptEntryKind.Started, "", DateTime.UtcNow);
                 ShowNotification.Info(notificationTitle,
@@ -239,16 +294,20 @@ namespace SEE.Tools.MeetingSecretary
             }
             finally
             {
-                isTurningOn = false;
                 turnOnCancellation?.Dispose();
                 turnOnCancellation = null;
+                if (this != null && State != TranscriptionState.On)
+                {
+                    ChangeState(TranscriptionState.Off);
+                }
             }
         }
 
         /// <summary>
         /// Cancels the turning on of the transcription, which is in progress. A download
         /// of the speech model is aborted at once. A model that is already being loaded
-        /// cannot be interrupted; it is discarded when it has been loaded.
+        /// cannot be interrupted; it is discarded when it has been loaded. Until then,
+        /// the state is <see cref="TranscriptionState.Stopping"/>.
         /// </summary>
         private void CancelTurningOn()
         {
@@ -258,14 +317,15 @@ namespace SEE.Tools.MeetingSecretary
                 // it happens within the same frame, so this is merely defensive.
                 return;
             }
-            if (turnOnCancellation.IsCancellationRequested)
-            {
-                ShowNotification.Info(notificationTitle,
-                                      "The start of the transcription is being canceled. Please wait a moment.");
-                return;
-            }
             turnOnCancellation.Cancel();
             ShowNotification.Info(notificationTitle, "Canceled. The transcription stays off.");
+            // If the cancellation has already ended the start, the state is Off. Otherwise,
+            // the start goes on until it notices the cancellation, which takes until the
+            // end of the loading if a model is being loaded.
+            if (State == TranscriptionState.Starting)
+            {
+                ChangeState(TranscriptionState.Stopping);
+            }
         }
 
         /// <summary>
@@ -287,7 +347,7 @@ namespace SEE.Tools.MeetingSecretary
         /// is still available.</param>
         private void TurnOff(bool leaving)
         {
-            isOn = false;
+            ChangeState(TranscriptionState.Off);
             audioSource.Stop();
             audioSource = null;
             segmenter = null;
@@ -458,7 +518,7 @@ namespace SEE.Tools.MeetingSecretary
         /// <param name="spokenAt">When the speech of the utterance began (UTC).</param>
         private void OnTranscribed(string text, DateTime spokenAt)
         {
-            if (isOn)
+            if (State == TranscriptionState.On)
             {
                 Publish(TranscriptEntryKind.Speech, text, spokenAt);
             }

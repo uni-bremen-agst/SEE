@@ -14,12 +14,12 @@ using SEE.Game;
 using SEE.Extensions;
 using SEE.Net.Actions;
 using SEE.Tools.LiveKit;
+using SEE.Tools.MeetingSecretary;
 using SEE.UI.Menu;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.UI.Extensions;
-
 
 namespace SEE.UI
 {
@@ -118,6 +118,21 @@ namespace SEE.UI
         /// The slider that allows to change the music volume.
         /// </summary>
         private Slider musicVolumeSlider;
+
+        /// <summary>
+        /// Checkbox that turns the transcription of the local player's voice on and off.
+        /// </summary>
+        private Toggle transcriptionToggle;
+
+        /// <summary>
+        /// Dropdown for selecting the language of the transcription.
+        /// </summary>
+        private Dropdown transcriptionLanguageDropdown;
+
+        /// <summary>
+        /// The component transcribing the voice of the local player; null if there is none.
+        /// </summary>
+        private VoiceChatTranscriber voiceChatTranscriber;
         #endregion
 
         #region LiveKit components
@@ -552,6 +567,85 @@ namespace SEE.UI
             {
                 audioManager.RemoteSoundEffectsMuted = !value;
             });
+
+            InitializeTranscriptionSettings();
+        }
+
+        /// <summary>
+        /// Initializes the controls for the transcription in the audio settings:
+        /// the checkbox turning the transcription on and off and the dropdown
+        /// for its language.
+        /// </summary>
+        /// <remarks>
+        /// - The method expects child objects named "TranscriptionToggle" and
+        ///   "TranscriptionLanguageDropdown" within <see cref="settingsMenuGameObject"/>.
+        /// - Whether the transcription is on is not saved; it is off at every start.
+        /// - The language is saved; it is used the next time the transcription is started.
+        /// </remarks>
+        private void InitializeTranscriptionSettings()
+        {
+            transcriptionToggle = settingsMenuGameObject.FindDescendant("TranscriptionToggle").MustGetComponent<Toggle>();
+            transcriptionLanguageDropdown = settingsMenuGameObject.FindDescendant("TranscriptionLanguageDropdown").MustGetComponent<Dropdown>();
+
+            // This menu is part of the desktop player, which is a child of the local player.
+            voiceChatTranscriber = GetComponentInParent<VoiceChatTranscriber>();
+            if (voiceChatTranscriber == null)
+            {
+                Debug.LogWarning($"No {nameof(VoiceChatTranscriber)} found in the parents of {name}. "
+                                 + "The transcription cannot be turned on in the settings.\n");
+                transcriptionToggle.SetIsOnWithoutNotify(false);
+                transcriptionToggle.interactable = false;
+            }
+            else
+            {
+                ShowTranscriptionState(voiceChatTranscriber.State);
+                // The transcription can also be toggled by a keyboard shortcut, and turning it on may fail.
+                voiceChatTranscriber.OnStateChanged += ShowTranscriptionState;
+                transcriptionToggle.onValueChanged.AddListener((value) =>
+                {
+                    voiceChatTranscriber.SetActive(value);
+                });
+            }
+
+            TranscriptionLanguage[] languages = (TranscriptionLanguage[])Enum.GetValues(typeof(TranscriptionLanguage));
+            transcriptionLanguageDropdown.options.Clear();
+            foreach (TranscriptionLanguage language in languages)
+            {
+                transcriptionLanguageDropdown.options.Add(new Dropdown.OptionData(language.ToString()));
+            }
+            transcriptionLanguageDropdown.SetValueWithoutNotify(Array.IndexOf(languages, UserSetting.Instance.Audio.Transcription.Language));
+            transcriptionLanguageDropdown.RefreshShownValue();
+
+            transcriptionLanguageDropdown.onValueChanged.AddListener((value) =>
+            {
+                UserSetting.Instance.Audio.Transcription.Language = languages[value];
+                UserSetting.Instance.Save();
+            });
+        }
+
+        /// <summary>
+        /// Checks the <see cref="transcriptionToggle"/> if the transcription is starting
+        /// or on, and unchecks it if the transcription is off or a start was given up.
+        /// </summary>
+        /// <param name="state">The state of the transcription.</param>
+        private void ShowTranscriptionState(TranscriptionState state)
+        {
+            // The toggle is only updated here; the transcription must not be toggled again.
+            transcriptionToggle.SetIsOnWithoutNotify(state == TranscriptionState.Starting
+                                                     || state == TranscriptionState.On);
+        }
+
+        /// <summary>
+        /// Stops listening to the <see cref="voiceChatTranscriber"/>.
+        /// </summary>
+        protected override void OnDestroy()
+        {
+            // The check for null is Unity's: it is also true if the component was destroyed.
+            if (voiceChatTranscriber != null)
+            {
+                voiceChatTranscriber.OnStateChanged -= ShowTranscriptionState;
+            }
+            base.OnDestroy();
         }
 
         /// <summary>
