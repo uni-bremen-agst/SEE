@@ -145,6 +145,127 @@ namespace SEE.UI
             Assert.That(Object.FindObjectsByType<EventSystem>(FindObjectsSortMode.None), Has.Length.EqualTo(1));
         }
 
+#if UNITY_EDITOR
+        /// <summary>Checks actual canvas geometry while resizing the Game view through common desktop formats.</summary>
+        /// <returns>An enumerator waiting for resolution changes and UI layout.</returns>
+        [UnityTest]
+        public IEnumerator LayoutFitsDifferentScreenResolutions()
+        {
+            // Screen.SetResolution does not resize the Editor's Game view, so use its size selector.
+            System.Type viewType = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.GameView");
+            UnityEditor.EditorWindow view = UnityEditor.EditorWindow.GetWindow(viewType);
+            PropertyInfo selected = viewType.GetProperty("selectedSizeIndex");
+            MethodInfo select = viewType.GetMethod("SizeSelectionCallback");
+            int previous = (int)selected.GetValue(view);
+            System.Type sizesType = viewType.Assembly.GetType("UnityEditor.GameViewSizes");
+            object sizes = typeof(UnityEditor.ScriptableSingleton<>).MakeGenericType(sizesType)
+                .GetProperty("instance").GetValue(null);
+            object group = sizesType.GetProperty("currentGroup").GetValue(sizes);
+            System.Type sizeType = viewType.Assembly.GetType("UnityEditor.GameViewSize");
+            object fixedResolution = System.Enum.Parse(viewType.Assembly.GetType("UnityEditor.GameViewSizeType"), "FixedResolution");
+            int temporaryIndex = (int)group.GetType().GetMethod("GetTotalCount").Invoke(group, null);
+            Vector2Int[] resolutions =
+            {
+                new(1280, 720), new(1920, 1080), new(2560, 1440), new(3840, 2160),
+                new(1024, 768), new(1920, 1200), new(3440, 1440), new(5120, 1440)
+            };
+            foreach (Vector2Int resolution in resolutions)
+            {
+                TestContext.WriteLine($"Checking {resolution.x} x {resolution.y}");
+                object size = System.Activator.CreateInstance(sizeType,
+                    fixedResolution, resolution.x, resolution.y, "SEE layout test");
+                group.GetType().GetMethod("AddCustomSize").Invoke(group, new[] { size });
+                try
+                {
+                    select.Invoke(view, new object[] { temporaryIndex, null });
+                    view.Repaint();
+                    for (int frame = 0; frame < 60 && new Vector2Int(Screen.width, Screen.height) != resolution; frame++)
+                    {
+                        yield return null;
+                    }
+                    Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(resolution));
+                    yield return null;
+
+                    AssertVisibleControlsFit();
+                    Click("Home/Sidebar/HostButton");
+                    yield return null;
+                    AssertVisibleControlsFit();
+                    Click("Connection/Panel/JoinButton");
+                    yield return null;
+                    AssertVisibleControlsFit();
+                    Click("Connection/<BackButton");
+                    Click("Home/Sidebar/CharacterButton");
+                    yield return null;
+                    AssertVisibleControlsFit();
+                    Click("Character/<BackButton");
+                    Click("Home/Sidebar/SettingsButton");
+                    foreach (string tab in new[] { "AudioButton", "VideoButton", "KeybindingsButton" })
+                    {
+                        Click("Settings/Panel/" + tab);
+                        yield return null;
+                        AssertVisibleControlsFit();
+                    }
+                    Click("Settings/<BackButton");
+                }
+                finally
+                {
+                    select.Invoke(view, new object[] { previous, null });
+                    group.GetType().GetMethod("RemoveCustomSize").Invoke(group, new object[] { temporaryIndex });
+                    view.Repaint();
+                }
+            }
+        }
+
+        /// <summary>Checks screen containment, horizontal scroll clipping and overlap of visible controls.</summary>
+        private void AssertVisibleControlsFit()
+        {
+            Canvas.ForceUpdateCanvases();
+            Rect screen = new(0, 0, Screen.width, Screen.height);
+            List<(RectTransform Control, Rect Bounds)> visible = new();
+            IEnumerable<RectTransform> controls = MenuRoot.GetComponentsInChildren<Selectable>()
+                .Select(control => (RectTransform)control.transform)
+                .Concat(MenuRoot.GetComponentsInChildren<CustomDropdown>().Select(control => (RectTransform)control.transform))
+                .Distinct();
+            foreach (RectTransform control in controls)
+            {
+                if (control.GetComponentsInParent<CanvasGroup>().Any(group => group.alpha <= 0.01f))
+                {
+                    continue;
+                }
+                Vector3[] corners = new Vector3[4];
+                control.GetWorldCorners(corners);
+                Rect rect = Rect.MinMaxRect(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+                foreach (RectMask2D mask in control.GetComponentsInParent<RectMask2D>())
+                {
+                    mask.rectTransform.GetWorldCorners(corners);
+                    Assert.That(rect.xMin, Is.GreaterThanOrEqualTo(corners[0].x - 1), control.name + " clips on the left");
+                    Assert.That(rect.xMax, Is.LessThanOrEqualTo(corners[2].x + 1), control.name + " clips on the right");
+                    rect.yMin = Mathf.Max(rect.yMin, corners[0].y);
+                    rect.yMax = Mathf.Min(rect.yMax, corners[2].y);
+                }
+                if (rect.height <= 0 || rect.width <= 0)
+                {
+                    continue;
+                }
+                Assert.That(rect.xMin, Is.GreaterThanOrEqualTo(screen.xMin - 1), control.name);
+                Assert.That(rect.xMax, Is.LessThanOrEqualTo(screen.xMax + 1), control.name);
+                Assert.That(rect.yMin, Is.GreaterThanOrEqualTo(screen.yMin - 1), control.name);
+                Assert.That(rect.yMax, Is.LessThanOrEqualTo(screen.yMax + 1), control.name);
+                foreach ((RectTransform other, Rect otherRect) in visible)
+                {
+                    if (!control.IsChildOf(other) && !other.IsChildOf(control))
+                    {
+                        float width = Mathf.Min(rect.xMax, otherRect.xMax) - Mathf.Max(rect.xMin, otherRect.xMin);
+                        float height = Mathf.Min(rect.yMax, otherRect.yMax) - Mathf.Max(rect.yMin, otherRect.yMin);
+                        Assert.That(width <= 1 || height <= 1, Is.True, $"{control.name} overlaps {other.name}");
+                    }
+                }
+                visible.Add((control, rect));
+            }
+            Assert.That(visible, Is.Not.Empty);
+        }
+#endif
+
         /// <summary>Exposes Host and Join before any character has been prepared.</summary>
         [Test]
         public void HomeIsInteractiveBeforeAvatarPreparation()
