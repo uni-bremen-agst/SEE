@@ -21,8 +21,9 @@ namespace SEE.Tools.MeetingSecretary
     /// is transcribed, and only while the player is not muted. The audio is
     /// processed on this computer and kept in memory only.
     /// </summary>
-    /// <remarks>This component is attached to the local desktop player by
-    /// <see cref="SEE.Game.Avatars.AvatarAdapter"/>.</remarks>
+    /// <remarks>This component is attached to the local player, whatever the input type,
+    /// by <see cref="SEE.Game.Avatars.AvatarAdapter"/>. So far, the transcription can be
+    /// turned on and off only with the keyboard, also in VR.</remarks>
     public class VoiceChatTranscriber : MonoBehaviour
     {
         /// <summary>
