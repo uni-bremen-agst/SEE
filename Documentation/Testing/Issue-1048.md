@@ -22,7 +22,7 @@ not automatically a defect of this feature; existing issues of SEE are
 recorded as such.
 
 **Execution state:** Results recorded up to 02.12.2026; the expected
-results were updated on 09.12.2026 to the current code. The 60 documented
+results were updated on 09.12.2026 to the current code. The documented
 cases include 40 Passed, 1 Failed, and 19 Not tested. All results predate
 the merge of master on 09.12.2026 and must be confirmed on the current
 head before the merge (see Deviations and Test Run Summary).
