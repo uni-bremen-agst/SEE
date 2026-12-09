@@ -1,312 +1,268 @@
-﻿using System;
-using System.Collections.Generic;
-using SEE.UI.Menu;
+using System;
+using System.Collections;
+using System.IO;
+using Unity.Netcode;
+using UnityEngine;
+#if ENABLE_VR
+using UnityEngine.XR.Management;
+#endif
+using SEE.Audio;
 using SEE.UI.Notification;
-using SEE.UI.PropertyDialog;
 using SEE.UserSettings;
 using SEE.Utils;
-using SEE.Extensions;
-using Sirenix.Utilities;
-using UnityEngine;
 
+/// <summary>
+/// User interface components for SEE.
+/// </summary>
 namespace SEE.UI
 {
     /// <summary>
-    /// Implements the behaviour of the in-game menu for the selection of the general
-    /// configuration (host, server, client, network and user-settings) that is shown at the start up.
+    /// Connects the start menu to SEE's existing network and user-settings services.
     /// </summary>
+    /// <remarks>
+    /// Attached to the existing SEEStart scene. The menu is constructed at startup and remains
+    /// a desktop interface even when the selected player will use VR after connecting.
+    /// It runs after <see cref="UserSetting"/> so the draft includes environment and command-line overrides.
+    /// </remarks>
+    [DefaultExecutionOrder(1)]
     internal class OpeningDialog : MonoBehaviour
     {
         /// <summary>
-        /// The UI object representing the menu the user chooses the action from.
+        /// The view created for this startup dialog.
         /// </summary>
-        private SimpleListMenu menu;
+        private OpeningMenuView menu;
 
         /// <summary>
-        /// This creates and returns the action menu, with which a user can configure the
-        /// networking.
+        /// Whether a network startup is pending and duplicate requests must be ignored.
         /// </summary>
-        /// <returns>The newly created action menu component.</returns>
-        private SimpleListMenu CreateMenu()
-        {
-            GameObject actionMenuGO = new() { name = "Start Menu" };
-            IList<MenuEntry> entries = SelectionEntries();
-            SimpleListMenu actionMenu = actionMenuGO.AddComponent<SimpleListMenu>();
-            actionMenu.AllowNoSelection = false; // the menu cannot be closed; user must make a decision
-            actionMenu.Title = "Configuration";
-            actionMenu.Description = "Please select the configuration you want to activate.";
-            entries.ForEach(actionMenu.AddEntry);
-            // We will handle the closing of the menu ourselves: we need to wait until a network
-            // connection can be established.
-            actionMenu.HideAfterSelection = false;
-            return actionMenu;
-        }
-
-        /// <summary>
-        /// Returns the menu entries for this dialog.
-        /// </summary>
-        /// <returns>Menu entries for this dialog.</returns>
-        private IList<MenuEntry> SelectionEntries()
-        {
-            Color color = Color.blue;
-
-            return new List<MenuEntry>
-            {
-                new(SelectAction: StartHost,
-                    Title: "Host",
-                    Description: "Starts a server and local client process.",
-                    EntryColor: NextColor(),
-                    Icon: Icons.Broadcast),
-
-                new(SelectAction: StartClient,
-                    Title: "Client",
-                    Description: "Starts a local client connecting to a server.",
-                    EntryColor: NextColor(),
-                    Icon: Icons.Link),
+        private bool starting;
 
 #if ENABLE_VR
-                new(SelectAction: ToggleEnvironment,
-                    Title: "Toggle Desktop/VR",
-                    Description: "Toggles between desktop and VR hardware.",
-                    EntryColor: NextColor(),
-                    Icon: Icons.VR),
+        /// <summary>
+        /// The XR manager initialized by this dialog and awaiting transfer to the player's rig.
+        /// </summary>
+        private XRManagerSettings pendingXRManager;
 #endif
-                new(
-                    SelectAction: TelemetrySettings,
-                    Title: "Telemetry Mode",
-                    Description: $"Currently: {UserSetting.Instance ?.Telemetry.Mode}",
-                    EntryColor: NextColor(),
-                    Icon: Icons.Export),
-
-                new(SelectAction: UserSettings,
-                    Title: "Settings",
-                    Description: "Allows to set additional network and user settings.",
-                    EntryColor: Color.gray,
-                    Icon: Icons.Gear),
-            };
-
-            Color NextColor()
-            {
-                Color result = color;
-                color = color.Lighter();
-                return result;
-            }
-        }
 
         /// <summary>
-        /// Starts a host (= server + local client) on this machine.
-        /// </summary>
-        private void StartHost()
-        {
-            try
-            {
-                // Hide menu while the network is about to be started so that the user
-                // user select any menu entry while this process is running. We do
-                // not want the user to start any other network setting until this
-                // process has come to an end.
-                menu.ShowMenu = false;
-                UserSetting.Instance.InputType = inputType;
-                UserSetting.Instance.Network.StartHost(NetworkCallBack);
-            }
-            catch (Exception exception)
-            {
-                menu.ShowMenu = true;
-                ShowNotification.Error("Host cannot be started", exception.Message, log: false);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// Starts a client on this machine.
-        /// </summary>
-        private void StartClient()
-        {
-            try
-            {
-                // Hide menu while the network is about to be started so that the user
-                // user select any menu entry while this process is running. We do
-                // not want the user to start any other network setting until this
-                // process has come to an end.
-                menu.ShowMenu = false;
-                UserSetting.Instance.InputType = inputType;
-                UserSetting.Instance.Network.StartClient(NetworkCallBack);
-            }
-            catch (Exception exception)
-            {
-                menu.ShowMenu = true;
-                ShowNotification.Error("Server connection failed", exception.Message, log: false);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// Starts a dedicated server on this machine (only server, no client).
-        /// </summary>
-        private void StartServer()
-        {
-            try
-            {
-                // Hide menu while the network is about to be started so that the user
-                // cannot select any menu entry while this process is running. We do
-                // not want the user to start any other network setting until this
-                // process has come to an end.
-                menu.ShowMenu = false;
-                UserSetting.Instance.InputType = PlayerInputType.None;
-                UserSetting.Instance.Network.StartServer(NetworkCallBack);
-            }
-            catch (Exception exception)
-            {
-                menu.ShowMenu = true;
-                ShowNotification.Error("Server cannot be started", exception.Message);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// If <paramref name="success"/>, the <see cref="menu"/> is turned off.
-        ///
-        /// This method is used as a callback in <see cref="StartClient"/>, <see cref="StartServer"/>,
-        /// and <see cref="StartHost"/>.
-        /// </summary>
-        /// <param name="success">True tells us that the network could be started successfully.</param>
-        /// <param name="message">A description of what happened.</param>
-        private void NetworkCallBack(bool success, string message)
-        {
-            menu.ShowMenu = !success;
-            if (!success)
-            {
-                ShowNotification.Error("Network problem", message);
-            }
-        }
-
-        /// <summary>
-        /// Opens the dialog to configure the network settings.
-        /// </summary>
-        private void UserSettings()
-        {
-            /// Note: We arrive here because the user pressed one of the buttons of the
-            /// menu, which - in turn - will call menu.ShowMenuAsync(false). Thus
-            /// at this time, menu is no longer visible. When the following dialog
-            /// is finished, <see cref="Reactivate"/> will be called to turn the menu on again.
-            UserSettingsDialog dialog = new(UserSetting.Instance?.Network, Reactivate);
-            dialog.Open();
-            menu.ShowMenu = false;
-        }
-
-        /// <summary>
-        /// The telemetry settings dialog currently open, or null if no dialog is open.
-        /// </summary>
-        private TelemetryPropertyDialog telemetryDialog;
-
-        /// <summary>
-        /// Opens the telemetry settings dialog and disables the main menu while the dialog is active.
-        /// When the dialog is closed, the <see cref="Reactivate"/> method will be called to show the menu again.
-        /// </summary>
-        private void TelemetrySettings()
-        {
-            telemetryDialog = new TelemetryPropertyDialog(Reactivate);
-            telemetryDialog.Open();
-            menu.ShowMenu = false;
-        }
-
-        /// <summary>
-        /// Turns on the <see cref="menu"/>.
-        /// </summary>
-        private void Reactivate()
-        {
-            menu.ShowMenu = true;
-        }
-
-        /// <summary>
-        /// Sets <see cref="network"/> if it exists as a component attached to
-        /// this game object; otherwise this component is disabled.
+        /// Disables this dialog if the scene has no user settings.
         /// </summary>
         private void Awake()
         {
             if (UserSetting.Instance == null)
             {
-                Debug.LogWarning($"No {typeof(UserSetting)} component exists in the scene! "
-                    + $"{typeof(OpeningDialog)} requires a {typeof(UserSetting)} component to be present. "
-                    + "Disabling this component.\n");
+                Debug.LogWarning($"{nameof(OpeningDialog)} requires a {nameof(UserSetting)} component.\n");
                 enabled = false;
-                return;
             }
         }
 
         /// <summary>
-        /// Creates and shows the <see cref="menu"/>.
+        /// Restores the configuration and constructs the startup menu.
         /// </summary>
         private void Start()
         {
-            menu = CreateMenu();
-            UserSetting.Instance.Load();
-            inputType = UserSetting.Instance.InputType;
-            // While this OpeningDialog is open, we want to run in a desktop environment,
-            // because our GUI implementation is not yet complete for VR. The NetworkPropertyDialog
-            // uses widgets that are not implemented for VR. Neither are ShowNotifications not
-            // implemented for VR yet.
-            // We reset the InputType here to a desktop environment.
-            // The loaded settings for the input type is kept in inputType. This field
-            // will be toggled by request of the user and only when the host or client is
-            // actually started, we assign the value of inputType to UserSettings.Instance.InputType.
-            UserSetting.Instance.InputType = PlayerInputType.DesktopPlayer;
-            menu.ShowMenu = true;
-            ShowEnvironment();
+            if (NetworkManager.Singleton.IsServer)
+            {
+                return;
+            }
+
+            OpeningMenuDisplaySettings.Restore();
+            UserSetting settings = UserSetting.Instance;
+            PlayerInputType inputType = settings.InputType;
+            OpeningMenuConnection connection = OpeningMenuConnection.FromSettings(settings);
+            settings.InputType = PlayerInputType.DesktopPlayer;
+            menu = gameObject.AddComponent<OpeningMenuView>();
+            menu.Initialize(settings, inputType, connection, StartNetwork, AudioManagerImpl.Instance());
         }
 
         /// <summary>
-        /// The currently selected player input type.
+        /// Validates and saves the draft, then starts the selected network mode once.
         /// </summary>
-        private PlayerInputType inputType;
+        /// <param name="host">Whether to start a host rather than connect as a client.</param>
+        private void StartNetwork(bool host)
+        {
+            if (starting || menu == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!menu.TryApplyConnection())
+                {
+                    return;
+                }
+
+                starting = true;
+                menu.ShowLoading(host);
+                StartCoroutine(PrepareNetwork(host));
+            }
+            catch (Exception exception)
+            {
+                NetworkCallBack(false, exception.Message);
+                Debug.LogException(exception);
+            }
+        }
 
         /// <summary>
-        /// Toggles <see cref="inputType"/> between <see cref="PlayerInputType.VRPlayer"/>
-        /// and <see cref="PlayerInputType.DesktopPlayer"/>. The resulting value is saved.
+        /// Prepares the selected XR provider before spawning a VR player.
         /// </summary>
-        private void ToggleEnvironment()
+        /// <param name="host">Whether to start hosting after initialization.</param>
+        /// <returns>An enumerator waiting for XR, if requested.</returns>
+        private IEnumerator PrepareNetwork(bool host)
         {
-            if (inputType == PlayerInputType.DesktopPlayer)
+#if ENABLE_VR
+            if (menu.SelectedInputType == PlayerInputType.VRPlayer)
             {
-                inputType = PlayerInputType.VRPlayer;
+                // Render the loading panel before invoking the XR runtime.
+                yield return null;
+                if (!TryPrepareXR(out string error))
+                {
+                    NetworkCallBack(false, error);
+                    yield break;
+                }
+            }
+#endif
+            BeginNetwork(host);
+            yield break;
+        }
+
+#if ENABLE_VR
+        /// <summary>
+        /// Initializes the XR loader. The player's XR rig starts its subsystems after spawning.
+        /// </summary>
+        /// <param name="error">The failure message, or an empty string on success.</param>
+        /// <returns>Whether an XR loader is ready to use.</returns>
+        private bool TryPrepareXR(out string error)
+        {
+            XRManagerSettings manager = XRGeneralSettings.Instance != null ? XRGeneralSettings.Instance.Manager : null;
+            if (manager == null || manager.activeLoaders.Count == 0)
+            {
+                error = "No XR provider is configured. Enable an XR provider before starting in VR.";
+                return false;
+            }
+
+            if (manager.activeLoader == null)
+            {
+                pendingXRManager = manager;
+                try
+                {
+                    manager.InitializeLoaderSync();
+                }
+                catch (Exception exception)
+                {
+                    error = exception.Message;
+                    Debug.LogException(exception);
+                    return false;
+                }
+            }
+
+            error = manager.activeLoader == null
+                ? "The XR provider could not start. Check the headset connection and XR runtime."
+                : string.Empty;
+            return error.Length == 0;
+        }
+
+        /// <summary>
+        /// Deinitializes an XR loader that this dialog prepared without starting a game.
+        /// </summary>
+        private void ReleasePendingXR()
+        {
+            XRManagerSettings manager = pendingXRManager;
+            pendingXRManager = null;
+            if (manager != null && manager.isInitializationComplete)
+            {
+                manager.DeinitializeLoader();
+            }
+        }
+
+        /// <summary>
+        /// Releases XR if the dialog is destroyed during startup.
+        /// </summary>
+        private void OnDestroy()
+        {
+            ReleasePendingXR();
+        }
+#endif
+
+        /// <summary>
+        /// Applies the selected input type before the network can spawn the local avatar.
+        /// </summary>
+        /// <param name="host">Whether to start a host.</param>
+        private void BeginNetwork(bool host)
+        {
+            try
+            {
+                UserSetting settings = UserSetting.Instance;
+                PlayerInputType inputType = menu.SelectedInputType;
+#if !ENABLE_VR
+                if (inputType == PlayerInputType.VRPlayer)
+                {
+                    inputType = PlayerInputType.DesktopPlayer;
+                }
+#endif
+                settings.InputType = inputType;
+                try
+                {
+                    settings.Save();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Debug.LogWarning($"Could not save the startup settings. This session will use the selected settings. {exception.Message}\n", this);
+                }
+
+                if (host)
+                {
+                    settings.Network.StartHost(NetworkCallBack);
+                }
+                else
+                {
+                    settings.Network.StartClient(NetworkCallBack);
+                }
+            }
+            catch (Exception exception)
+            {
+                NetworkCallBack(false, exception.Message);
+                Debug.LogException(exception);
+            }
+        }
+
+        /// <summary>
+        /// Hides the menu after success or restores the form after a startup failure.
+        /// </summary>
+        /// <param name="success">Whether the network started successfully.</param>
+        /// <param name="message">The network's result message.</param>
+        private void NetworkCallBack(bool success, string message)
+        {
+            starting = false;
+#if ENABLE_VR
+            if (success)
+            {
+                pendingXRManager = null;
             }
             else
             {
-                inputType = PlayerInputType.DesktopPlayer;
+                ReleasePendingXR();
             }
-
-            UserSetting.Instance.Save();
-            ShowEnvironment();
-        }
-
-        /// <summary>
-        /// Notifies the user via <see cref="ShowNotification.Info(string, string, float, bool)"/>
-        /// which player input type was chosen.
-        /// </summary>
-        private void ShowEnvironment()
-        {
-            ShowNotification.Info("Environment", Environment());
-
-            string Environment()
+#endif
+            if (menu == null)
             {
-                return inputType switch
-                {
-                    PlayerInputType.DesktopPlayer => "Desktop environment is selected.",
-                    PlayerInputType.VRPlayer => "VR environment is selected.",
-                    PlayerInputType.TouchGamepadPlayer => "Touch gamepad environment is selected.",
-                    PlayerInputType.None => "No environment is selected.",
-                    _ => throw new NotImplementedException($"Case {inputType} is not handled")
-                };
+                return;
             }
-        }
-        /// <summary>
-        /// Delegates the Unity frame-based update call to the telemetry dialog,
-        /// so that changes in the dropdown selection can be polled and handled.
-        /// This ensures that the telemetry mode is updated dynamically even
-        /// without event-based support from the underlying UI component.
-        /// </summary>
-        private void Update()
-        {
-            telemetryDialog?.Update();
+
+            if (success)
+            {
+                menu.SetVisible(false);
+                Destroyer.Destroy(menu);
+                menu = null;
+            }
+            else
+            {
+                UserSetting.Instance.InputType = PlayerInputType.DesktopPlayer;
+                menu.ShowConnection();
+                menu.ShowError(message);
+                ShowNotification.Error("Network problem", message, log: false);
+            }
         }
     }
 }

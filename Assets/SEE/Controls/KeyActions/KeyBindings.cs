@@ -329,14 +329,14 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>Applies registered descriptor paths as overrides to the action map.</summary>
-        /// <remarks>Actions without a valid descriptor path are left unchanged.</remarks>
+        /// <remarks>Null paths leave actions unchanged; empty paths unbind them.</remarks>
         private static void ApplyRegisteredBindingPaths()
         {
             InputActionMap actionMap = GetInputActionMap();
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
             {
                 InputAction action = actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false);
-                if (action == null || action.bindings.Count == 0 || string.IsNullOrEmpty(binding.Value.BindingPath))
+                if (action == null || action.bindings.Count == 0 || binding.Value.BindingPath == null)
                 {
                     continue;
                 }
@@ -830,13 +830,17 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Applies and persists a new control path for a registered action.</summary>
         /// <param name="descriptor">Registered action descriptor to update.</param>
-        /// <param name="path">New Input System control path.</param>
+        /// <param name="path">New Input System control path, or an empty string to unbind the action.</param>
         /// <exception cref="ArgumentException">The descriptor has no matching Input System action.</exception>
         /// <exception cref="KeyMap.KeyBindingsExistsException">Another action already uses the path.</exception>
         /// <exception cref="System.IO.IOException">The updated overrides cannot be saved.</exception>
         /// <exception cref="UnauthorizedAccessException">The process cannot write the settings file.</exception>
         internal static void SetBindingForPath(KeyActionDescriptor descriptor, string path)
         {
+            if (path == null)
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
             LoadKeyBindings();
             if (!TryGetKeyActionForDescriptor(descriptor, out KeyAction keyAction))
             {
@@ -866,8 +870,8 @@ namespace SEE.Controls.KeyActions
         /// <exception cref="KeyMap.KeyBindingsExistsException">A fixed action uses <paramref name="path"/>.</exception>
         private static void CheckNotReserved(InputAction action, KeyActionDescriptor descriptor, string path)
         {
-            if (action.bindings.Count > 0
-                && string.Equals(action.bindings[0].path, path, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path) || (action.bindings.Count > 0
+                && string.Equals(action.bindings[0].path, path, StringComparison.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -981,7 +985,7 @@ namespace SEE.Controls.KeyActions
                 CopyEffectivePathsToDescriptors(actionMap);
                 List<InputAction> conflicting = keyBindings
                     .GroupBy(binding => binding.Value.BindingPath?.ToLowerInvariant())
-                    .Where(group => group.Key != null && group.Count() > 1)
+                    .Where(group => !string.IsNullOrEmpty(group.Key) && group.Count() > 1)
                     .SelectMany(group => group)
                     .Select(binding => actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false))
                     .Where(action => action != null && action.bindings.Count > 0
@@ -1004,7 +1008,8 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if at least two registered actions use the same path.</returns>
         private static bool HasDuplicateRegisteredPaths()
         {
-            return KeyMap.ContainsDuplicates(keyBindings.Select(binding => binding.Value.BindingPath?.ToLowerInvariant()));
+            return KeyMap.ContainsDuplicates(keyBindings.Select(binding => binding.Value.BindingPath?.ToLowerInvariant())
+                .Where(path => !string.IsNullOrEmpty(path)));
         }
 
         /// <summary>Attempts to import legacy key preferences, preserving asset defaults on failure.</summary>

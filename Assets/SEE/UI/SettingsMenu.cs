@@ -204,14 +204,20 @@ namespace SEE.UI
         /// after confirming the action with the user.
         /// </summary>
         /// <param name="descriptor">The key binding to reassign.</param>
-        /// <param name="bindingPath">The Input System control path to assign.</param>
+        /// <param name="bindingPath">The Input System control path to assign, or an empty string to unbind.</param>
         private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, string bindingPath)
         {
             bindingToRebind = null;
             EnableKeyboardShortcutsNextFrameAsync().Forget();
-            bindingNotification.Close();
+            if (bindingNotification != null)
+            {
+                bindingNotification.Close();
+                bindingNotification = null;
+            }
             string displayName = KeyBindings.BindingDisplayName(bindingPath);
-            string question = $"Do you really want to reassign action \"{descriptor.Name}\" to key {displayName}?";
+            string question = string.IsNullOrEmpty(bindingPath)
+                ? $"Do you really want to remove the key binding for action \"{descriptor.Name}\"?"
+                : $"Do you really want to reassign action \"{descriptor.Name}\" to key {displayName}?";
             if (!await ConfirmDialog.ConfirmAsync(new(question, Title: "Change Key?")))
             {
                 return;
@@ -255,6 +261,7 @@ namespace SEE.UI
                     bindingToRebind = null;
                     EnableKeyboardShortcutsNextFrameAsync().Forget();
                     bindingNotification.Close();
+                    bindingNotification = null;
                 });
         }
 
@@ -495,8 +502,8 @@ namespace SEE.UI
             sfxToggle.isOn = !audioManager.SoundEffectsMuted;
             remoteSfxToggle.isOn = !audioManager.RemoteSoundEffectsMuted;
             remoteSfxToggle.interactable = !audioManager.SoundEffectsMuted;
-            echoCancellationToggle.isOn = UserSetting.Instance.Audio.Microphone.EchoCancellation;
-            noiseSuppressionToggle.isOn = UserSetting.Instance.Audio.Microphone.NoiseSuppression;
+            echoCancellationToggle.isOn = VoiceChat.EchoCancellation;
+            noiseSuppressionToggle.isOn = VoiceChat.NoiseSuppression;
             autoGainControlToggle.isOn = UserSetting.Instance.Audio.Microphone.AutoGainControl;
 
             foreach (string mic in UnityEngine.Microphone.devices)
@@ -512,12 +519,12 @@ namespace SEE.UI
 
             echoCancellationToggle.onValueChanged.AddListener((value) =>
             {
-                UserSetting.Instance.Audio.Microphone.EchoCancellation = value;
+                VoiceChat.EchoCancellation = value;
             });
 
             noiseSuppressionToggle.onValueChanged.AddListener((value) =>
             {
-                UserSetting.Instance.Audio.Microphone.NoiseSuppression = value;
+                VoiceChat.NoiseSuppression = value;
             });
 
             autoGainControlToggle.onValueChanged.AddListener((value) =>
@@ -613,8 +620,23 @@ namespace SEE.UI
                     shortNameOfBindingToLabel[descriptor.Name] = key;
 
                     // add the actionlistener to be able to change the key code of a binding.
-                    keyBindingContentGO.transform.Find("Key").gameObject.MustGetComponent<Button>()
-                        .onClick.AddListener(() => StartRebindFor(descriptor));
+                    Button keyButton = keyBindingContentGO.transform.Find("Key").gameObject.MustGetComponent<Button>();
+                    keyButton.onClick.AddListener(() => StartRebindFor(descriptor));
+
+                    Button clearButton = Instantiate(keyButton, keyButton.transform.parent);
+                    clearButton.name = "ClearBinding";
+                    clearButton.onClick = new Button.ButtonClickedEvent();
+                    clearButton.onClick.AddListener(() =>
+                    {
+                        KeyBindings.CancelInteractiveRebind();
+                        ReassignKeyAsync(descriptor, string.Empty).Forget();
+                    });
+                    clearButton.GetComponentInChildren<TextMeshProUGUI>().text = "×";
+                    RectTransform clearRect = (RectTransform)clearButton.transform;
+                    clearRect.sizeDelta = new(50, 60);
+                    RectTransform keyRect = (RectTransform)keyButton.transform;
+                    keyRect.sizeDelta = new(140, 60);
+                    keyRect.anchoredPosition = new(-60, 0);
                 }
             }
         }

@@ -75,12 +75,12 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Rebinds a descriptor while retaining the Input System path directly.</summary>
         /// <param name="descriptor">Descriptor whose binding is changed.</param>
-        /// <param name="bindingPath">New keyboard control path.</param>
+        /// <param name="bindingPath">New keyboard control path, or an empty string to unbind the action.</param>
         /// <exception cref="KeyBindingsExistsException">Another descriptor already uses the path.</exception>
         internal void ResetBinding(KeyActionDescriptor descriptor, string bindingPath)
         {
             KeyValuePair<KeyAction, KeyActionDescriptor> existingPathBinding = keyBindings.FirstOrDefault(kv =>
-                !ReferenceEquals(kv.Value, descriptor)
+                !string.IsNullOrEmpty(bindingPath) && !ReferenceEquals(kv.Value, descriptor)
                 && string.Equals(kv.Value.BindingPath, bindingPath, StringComparison.OrdinalIgnoreCase));
             if (existingPathBinding.Value != null)
             {
@@ -182,7 +182,7 @@ namespace SEE.Controls.KeyActions
                     }
 
                     string bindingPath = keyData.BindingPath;
-                    if (string.IsNullOrEmpty(bindingPath))
+                    if (bindingPath == null)
                     {
                         if (!KeyBindings.TryKeyboardPathFor(keyData.KeyCode, out bindingPath))
                         {
@@ -190,7 +190,7 @@ namespace SEE.Controls.KeyActions
                             continue;
                         }
                     }
-                    else if (!IsValidKeyboardBindingPath(bindingPath))
+                    else if (bindingPath.Length > 0 && !IsValidKeyboardBindingPath(bindingPath))
                     {
                         Debug.LogWarning($"Ignoring invalid control path '{bindingPath}' for action '{keyData.ActionName}'.\n");
                         continue;
@@ -280,7 +280,8 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if there are duplicate control paths in <paramref name="keyBindings"/>.</returns>
         private static bool HasDuplicateBindingPaths(IDictionary<KeyAction, KeyActionDescriptor> keyBindings)
         {
-            return ContainsDuplicates(keyBindings.Select(kv => kv.Value.BindingPath?.ToLowerInvariant()));
+            return ContainsDuplicates(keyBindings.Select(kv => kv.Value.BindingPath?.ToLowerInvariant())
+                .Where(path => !string.IsNullOrEmpty(path)));
         }
 
         /// <summary>

@@ -176,10 +176,29 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// The configured host listener, including the transport's loopback default.
+        /// </summary>
+        internal string HostListenAddress
+        {
+            get
+            {
+                UnityTransport.ConnectionAddressData data = GetNetworkTransport().ConnectionData;
+                return string.IsNullOrEmpty(data.ServerListenAddress)
+                    ? (data.IsIpv6 ? "::1" : "127.0.0.1")
+                    : data.ServerListenAddress;
+            }
+        }
+
+        /// <summary>
         /// The name of the scene to be loaded when the game starts.
         /// </summary>
         [Tooltip("The name of the game scene.")]
         public string GameScene = "SEENewWorld";
+
+        /// <summary>
+        /// Preserves the scene load error for the caller because Netcode's start methods return only a success flag.
+        /// </summary>
+        private string gameSceneLoadError;
 
 #if UNITY_EDITOR
 
@@ -550,15 +569,21 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Loads the <see cref="GameScene"/>. Will be called when the server was started.
-        /// Registers <see cref="OnSceneLoaded(Scene, LoadSceneMode)"/> to be called when
-        /// the scene is fully loaded.
+        /// Loads the <see cref="GameScene"/> when the server starts.
         /// </summary>
+        /// <exception cref="CannotStartServer">Netcode rejected the scene load.</exception>
         private void OnServerStarted()
         {
+            SceneEventProgressStatus status = NetworkManager.Singleton.SceneManager.LoadScene(GameScene, LoadSceneMode.Single);
+            if (status != SceneEventProgressStatus.Started)
+            {
+                gameSceneLoadError = $"Could not load game scene '{GameScene}' ({status}).";
+                // Throw so Netcode shuts down the transport it has already started.
+                throw new CannotStartServer(gameSceneLoadError);
+            }
+
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             SceneManager.sceneUnloaded += OnSceneUnloaded;
-            NetworkManager.Singleton.SceneManager.LoadScene(GameScene, LoadSceneMode.Single);
         }
 
         /// <summary>
@@ -615,6 +640,7 @@ namespace SEE.Net
                 Debug.Log($"Server is starting to listen at {listenAddress}...\n");
                 try
                 {
+                    gameSceneLoadError = null;
                     NetworkManager.Singleton.ConnectionApprovalCallback = ApprovalCheck;
                     if (NetworkManager.Singleton.StartServer())
                     {
@@ -625,7 +651,7 @@ namespace SEE.Net
                     else
                     {
                         throw new CannotStartServer(
-                            $"Could not start server {listenAddress}:{ServerPort} (UDP).");
+                            gameSceneLoadError ?? $"Could not start server {listenAddress}:{ServerPort} (UDP).");
                     }
                 }
                 catch (Exception exception)
@@ -676,14 +702,13 @@ namespace SEE.Net
 
             void InternalStartHost()
             {
-                UnityTransport transport = GetNetworkTransport();
-
-                string listenAddress = $"{transport.ConnectionData.ServerListenAddress}:{ServerPort} (UDP)";
+                string listenAddress = $"{HostListenAddress}:{ServerPort} (UDP)";
 
                 Debug.Log($"Host is starting to listen at {listenAddress}...\n");
                 Debug.Log($"Local client is trying to connect to server {ServerAddress}...\n");
                 try
                 {
+                    gameSceneLoadError = null;
                     NetworkManager.Singleton.ConnectionApprovalCallback = ApprovalCheck;
                     if (NetworkManager.Singleton.StartHost())
                     {
@@ -693,7 +718,7 @@ namespace SEE.Net
                     }
                     else
                     {
-                        throw new CannotStartServer($"Could not start host {ServerAddress}");
+                        throw new CannotStartServer(gameSceneLoadError ?? $"Could not start host at {listenAddress}.");
                     }
                 }
                 catch (Exception exception)
@@ -701,7 +726,7 @@ namespace SEE.Net
                     callBack(false, exception.Message);
                     throw;
                 }
-                callBack(true, $"Host started at {ServerAddress}.");
+                callBack(true, $"Host started at {listenAddress}.");
             }
         }
 
@@ -733,32 +758,54 @@ namespace SEE.Net
         /// <summary>
         /// Removes the reference to the callback used to send the client back to the main menu
         /// because the connection was successfully established.
-        /// The <paramref name="owner"/> is not used.
         /// </summary>
-        /// <param name="owner">ID of the owner (ignored).</param>
-        private void OnClientConnectedCallback(ulong owner)
+        /// <param name="_">The unused connection ID.</param>
+        private void OnClientConnectedCallback(ulong _)
         {
-            callbackToMenu?.Invoke(true, $"You are connected to {ServerAddress}.");
-            callbackToMenu = null;
+            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnectedCallback;
+            CompleteClientStartup(true, $"You are connected to {ServerAddress}.");
             TracingHelperService.Initialize(SEE.UserSettings.UserSetting.Instance.Player.PlayerName);
         }
 
         /// <summary>
-        /// Sends the client back to the main menu because the connection could not
-        /// be established.
-        /// The <paramref name="owner"/> is not used.
+        /// Releases the client handlers and reports a disconnect during startup.
         /// </summary>
-        /// <param name="owner">ID of the owner (ignored).</param>
-        private void OnClientDisconnectCallback(ulong owner)
+        /// <param name="_">The unused connection ID.</param>
+        private void OnClientDisconnectCallback(ulong _)
         {
-            callbackToMenu?.Invoke(false,
-                $"The server {ServerAddress} has refused the connection due to the following reason: "
-                + NetworkManager.Singleton.DisconnectReason);
-            callbackToMenu = null;
+            NetworkManager manager = NetworkManager.Singleton;
+            RemoveClientCallbacks(manager);
+            if (callbackToMenu != null)
+            {
+                CompleteClientStartup(false, $"Could not connect to {ServerAddress}. {manager.DisconnectReason}");
+            }
+
             if (!HostServer)
             {
                 TracingHelperService.Shutdown(false);
             }
+        }
+
+        /// <summary>
+        /// Detaches the handlers belonging to the current client session.
+        /// </summary>
+        /// <param name="manager">The network manager that owns the connection.</param>
+        private void RemoveClientCallbacks(NetworkManager manager)
+        {
+            manager.OnClientConnectedCallback -= OnClientConnectedCallback;
+            manager.OnClientDisconnectCallback -= OnClientDisconnectCallback;
+        }
+
+        /// <summary>
+        /// Clears and invokes the pending client startup callback.
+        /// </summary>
+        /// <param name="success">Whether the client connected.</param>
+        /// <param name="message">The outcome of the connection attempt.</param>
+        private void CompleteClientStartup(bool success, string message)
+        {
+            CallBack completion = callbackToMenu;
+            callbackToMenu = null;
+            completion?.Invoke(success, message);
         }
 
         /// <summary>
@@ -770,27 +817,53 @@ namespace SEE.Net
         /// </summary>
         /// <param name="callBack">A callback to be called when done; its parameter will be true
         /// in case of success or otherwise false.</param>
-        public void StartClient(CallBack callBack)
+        public void StartClient(CallBack callBack) => StartClientAsync(callBack).Forget();
+
+        /// <summary>
+        /// Starts a client after the previous session has ended and restores the menu on failure.
+        /// </summary>
+        /// <param name="callBack">The callback to receive the connection result.</param>
+        /// <returns>A task that completes after the local client startup attempt.</returns>
+        private async UniTask StartClientAsync(CallBack callBack)
         {
-            callbackToMenu = callBack;
-            // Set the address of the server to connect to.
-            UnityTransport netTransport = GetNetworkTransport();
-            netTransport.ConnectionData.Address = ServerIP4Address;
-            ShutdownNetworkAsync(InternalStartClient).Forget();
-
-            void InternalStartClient()
+            NetworkManager manager = null;
+            string error;
+            try
             {
+                await ShutdownNetworkAsync();
+                manager = NetworkManager.Singleton;
+                callbackToMenu = callBack;
                 Debug.Log($"Client is trying to connect to server {ServerAddress}...\n");
-
-                NetworkManager.Singleton.NetworkConfig.ConnectionData = Encoding.ASCII.GetBytes(RoomPassword);
-                NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnectedCallback;
-                NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnectCallback;
-
-                if (NetworkManager.Singleton.StartClient())
+                manager.NetworkConfig.ConnectionData = Encoding.ASCII.GetBytes(RoomPassword);
+                manager.OnClientConnectedCallback += OnClientConnectedCallback;
+                manager.OnClientDisconnectCallback += OnClientDisconnectCallback;
+                if (manager.StartClient())
                 {
                     InitializeGame();
+                    return;
                 }
+
+                error = $"Could not start a client for {ServerAddress}.";
             }
+            catch (Exception exception)
+            {
+                error = exception.Message;
+                Debug.LogException(exception);
+            }
+
+            if (manager == null)
+            {
+                callBack?.Invoke(false, error);
+                return;
+            }
+
+            RemoveClientCallbacks(manager);
+            if (manager.IsClient && !manager.ShutdownInProgress)
+            {
+                manager.Shutdown();
+            }
+
+            CompleteClientStartup(false, error);
         }
 
         /// <summary>
@@ -806,9 +879,9 @@ namespace SEE.Net
         /// This method is used as a co-routine started in <see cref="StartHost(CallBack)"/>,
         /// <see cref="StartServer(CallBack)"/>, and <see cref="StartClient(CallBack)"/>.
         /// </summary>
-        /// <param name="onShutdownFinished">Function to be called at the end of the shutdown.</param>
-        /// <returns>Whether to continue this co-routine.</returns>
-        private async UniTask ShutdownNetworkAsync(OnShutdownFinished onShutdownFinished)
+        /// <param name="onShutdownFinished">An optional callback to invoke when shutdown completes.</param>
+        /// <returns>A task completing after shutdown and the optional callback.</returns>
+        private async UniTask ShutdownNetworkAsync(OnShutdownFinished onShutdownFinished = null)
         {
             // In case we are connected, we will first disconnect.
             if (NetworkManager.Singleton.IsClient || NetworkManager.Singleton.IsServer)
@@ -827,7 +900,7 @@ namespace SEE.Net
 
             DeleteNetworkLoggingFiles();
 
-            onShutdownFinished();
+            onShutdownFinished?.Invoke();
             Debug.Log("Network is shut down.\n");
         }
 

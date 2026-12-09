@@ -173,9 +173,7 @@ namespace SEE.Game.Worlds
         }
 
         /// <summary>
-        /// This method sets <see cref="dissonanceComms"/>, registers <see cref="ClientConnects(ulong)"/>
-        /// on the <see cref="NetworkManager.Singleton.OnClientConnectedCallback"/> and spawns
-        /// the first local client.
+        /// Configures the local voice-chat identity and subscribes to connection events.
         /// </summary>
         private void SpawnPlayer()
         {
@@ -214,12 +212,17 @@ namespace SEE.Game.Worlds
             // They do not spawn a player.
             networkManager.OnClientConnectedCallback += ClientConnects;
             networkManager.OnClientDisconnectCallback += ClientDisconnects;
-            // Spawn the local player. This code is executed by a host only.
-            // "Pure" servers (i.e., those that are not hosts) must not spawn a player.
-            if (networkManager.IsHost)
+        }
+
+        /// <summary>
+        /// Spawns the host's local avatar after Netcode has processed and spawned the scene objects.
+        /// </summary>
+        protected override void OnInSceneObjectsSpawned()
+        {
+            if (IsHost)
             {
-                // Spawn the local player for this host.
-                Spawn(networkManager.LocalClientId, UserSetting.Instance.Player.PlayerName, UserSetting.Instance.Player.AvatarIndex);
+                UserSetting settings = UserSetting.Instance;
+                Spawn(NetworkManager.LocalClientId, settings.Player.PlayerName, settings.Player.AvatarIndex);
             }
         }
 

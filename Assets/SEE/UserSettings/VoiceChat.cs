@@ -1,7 +1,12 @@
 ﻿using Dissonance;
+using Dissonance.Audio.Capture;
+using Dissonance.Config;
 using System;
 using UnityEngine;
 
+/// <summary>
+/// Persistent user settings for SEE.
+/// </summary>
 namespace SEE.UserSettings
 {
     /// <summary>
@@ -15,11 +20,80 @@ namespace SEE.UserSettings
         LiveKit = 2,    // LiveKit voice chat
     }
 
+    /// <summary>
+    /// Configures the voice chat system selected in user settings.
+    /// </summary>
     [Serializable]
     internal static class VoiceChat
     {
         /// <summary>
-        /// Starts the selected voice chat system according to <see cref="VoiceChatSystem"/>.
+        /// Whether Dissonance applies its noise suppression. Enabling preserves an existing strength.
+        /// </summary>
+        internal static bool DissonanceNoiseSuppression
+        {
+            get => VoiceSettings.Instance.DenoiseAmount != NoiseSuppressionLevels.Disabled;
+            set
+            {
+                if (value != DissonanceNoiseSuppression)
+                {
+                    VoiceSettings.Instance.DenoiseAmount = value ? NoiseSuppressionLevels.High : NoiseSuppressionLevels.Disabled;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether Dissonance applies its echo cancellation. Enabling preserves an existing strength.
+        /// </summary>
+        internal static bool DissonanceEchoCancellation
+        {
+            get => VoiceSettings.Instance.AecSuppressionAmount != AecSuppressionLevels.Disabled;
+            set
+            {
+                if (value != DissonanceEchoCancellation)
+                {
+                    VoiceSettings.Instance.AecSuppressionAmount = value ? AecSuppressionLevels.High : AecSuppressionLevels.Disabled;
+                }
+            }
+        }
+
+        /// <summary>The selected backend's noise suppression preference.</summary>
+        internal static bool NoiseSuppression
+        {
+            get => UserSetting.Instance.VoiceChat == VoiceChatSystems.Dissonance
+                ? DissonanceNoiseSuppression : UserSetting.Instance.Audio.Microphone.NoiseSuppression;
+            set
+            {
+                if (UserSetting.Instance.VoiceChat == VoiceChatSystems.Dissonance)
+                {
+                    DissonanceNoiseSuppression = value;
+                }
+                else
+                {
+                    UserSetting.Instance.Audio.Microphone.NoiseSuppression = value;
+                }
+            }
+        }
+
+        /// <summary>The selected backend's echo cancellation preference.</summary>
+        internal static bool EchoCancellation
+        {
+            get => UserSetting.Instance.VoiceChat == VoiceChatSystems.Dissonance
+                ? DissonanceEchoCancellation : UserSetting.Instance.Audio.Microphone.EchoCancellation;
+            set
+            {
+                if (UserSetting.Instance.VoiceChat == VoiceChatSystems.Dissonance)
+                {
+                    DissonanceEchoCancellation = value;
+                }
+                else
+                {
+                    UserSetting.Instance.Audio.Microphone.EchoCancellation = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Starts the selected <see cref="VoiceChatSystems"/> backend.
         /// </summary>
         /// <param name="voiceChatSystem">The kind of voice chat.</param>
         public static void StartVoiceChat(VoiceChatSystems voiceChatSystem)
@@ -73,6 +147,14 @@ namespace SEE.UserSettings
             DissonanceComms dissonanceComms = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>(FindObjectsInactive.Include);
             if (dissonanceComms != null)
             {
+                if (enable)
+                {
+                    Microphone microphone = UserSetting.Instance.Audio.Microphone;
+                    dissonanceComms.MicrophoneName = string.IsNullOrEmpty(microphone.MicrophoneDevice)
+                        ? null
+                        : microphone.MicrophoneDevice;
+                }
+
                 dissonanceComms.IsMuted = !enable;
                 dissonanceComms.IsDeafened = !enable;
                 dissonanceComms.enabled = enable;
