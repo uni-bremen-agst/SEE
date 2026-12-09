@@ -2,7 +2,6 @@
 using SEE.Game.Drawable.ValueHolders;
 using SEE.Extensions;
 using SEE.Utils;
-using System.Linq;
 using UnityEngine;
 using static SEE.Game.Drawable.ActionHelpers.LineCapPointsCalculator;
 
@@ -295,7 +294,7 @@ namespace SEE.Game.Drawable.Line
         /// Ensures that the mesh collider aligns with the renderer line points.
         /// However, the generated mesh must have at least three different points for this to work
         /// (otherwise, the mesh won't function).
-        ///
+        /// On a dedicated server, the camera-dependent collider mesh is not generated.
         /// Additionally, it can be specified whether the line should form a loop,
         /// meaning that the endpoint is connected to the starting point.
         /// </summary>
@@ -308,12 +307,7 @@ namespace SEE.Game.Drawable.Line
             LineRenderer renderer = GetRenderer(line);
             MeshCollider meshCollider = GetMeshCollider(line);
             renderer.loop = loop;
-            Mesh mesh = new();
-            renderer.BakeMesh(mesh);
-            if (mesh.vertices.Distinct().Count() >= 3)
-            {
-                meshCollider.sharedMesh = mesh;
-            }
+            GameLineGeometry.RefreshCollider(renderer, meshCollider);
             if (fillOutColor != null && GameLineFillOut.FillOut(line, fillOutColor.Value, showInfo))
             {
                 line.FindDescendant(ValueHolder.FillOut).GetComponent<MeshCollider>().enabled = true;

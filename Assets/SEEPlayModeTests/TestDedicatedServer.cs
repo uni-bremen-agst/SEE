@@ -8,11 +8,18 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.TestTools;
+using SEE.Game.Drawable;
+using SEE.Game.Drawable.Configurations;
+using SEE.Game.Drawable.Line;
+using SEE.Game.Drawable.ValueHolders;
+using SEE.Net.Actions.Drawable;
+using System.Linq;
 
 namespace SEE.Net
 {
     /// <summary>
     /// Regression tests for dedicated server startup, shutdown and restart without local player input.
+    /// Also verifies drawable action processing without a local camera.
     /// </summary>
     internal class TestDedicatedServer : TestSEEGame
     {
@@ -44,6 +51,82 @@ namespace SEE.Net
             yield return AssertServerReady();
             Assert.That(ReferenceEquals(NetworkManager.Singleton, previousManager), Is.False);
             Assert.That(ReferenceEquals(Network.ActionNetworkInst, previousActionNetwork), Is.False);
+        }
+
+        /// <summary>
+        /// Verifies that a dedicated server processes line creation, updates and scaling without a camera.
+        /// Checks that the resulting configuration retains the data required for drawable synchronization.
+        /// </summary>
+        /// <returns>An enumerator that waits for the server and exercises the drawable actions.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestDrawableActionsWithoutCamera()
+        {
+            yield return AssertServerReady();
+            Assert.That(Camera.main == null, Is.True, "The test requires no main camera.");
+
+            GameObject surface = GameObject.FindGameObjectsWithTag(Tags.Drawable)
+                .FirstOrDefault(candidate => candidate.GetComponent<DrawableHolder>() != null);
+            Assert.That(surface != null, Is.True, "No initialized drawable surface was found.");
+            DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+            string parentName = GameFinder.GetDrawableSurfaceParentName(surface);
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            Vector3[] positions = { Vector3.zero, new Vector3(0.1f, 0f, 0f), new Vector3(0.1f, 0.1f, 0f) };
+            LineConf configuration = new()
+            {
+                ID = ValueHolder.LinePrefix + System.Guid.NewGuid().ToString("N"),
+                Position = Vector3.zero,
+                EulerAngles = Vector3.zero,
+                Scale = Vector3.one,
+                OrderInLayer = holder.OrderInLayer,
+                AssociatedPage = holder.CurrentPage,
+                RendererPositions = positions,
+                OriginalStartAnchor = positions[0],
+                OriginalEndAnchor = positions[2],
+                Loop = true,
+                ColorKind = ColorKind.Monochrome,
+                PrimaryColor = Color.red,
+                Thickness = 0.005f,
+                LineKind = LineKind.Solid,
+                Tiling = 1f,
+                FillOutStatus = true,
+                FillOutColor = Color.blue,
+                LineCapStart = LineCapConf.CreateNone(),
+                LineCapEnd = LineCapConf.CreateNone()
+            };
+
+            try
+            {
+                // Simulate an action requested by a remote client without starting another network process.
+                DrawNetAction drawAction = new(surface.name, parentName, configuration) { Requester = 1 };
+                drawAction.ExecuteOnServer();
+                GameObject line = GameFinder.FindAttachedOrLocalDescendant(surface, configuration.ID);
+                Assert.That(line != null, Is.True, "The server did not create the line.");
+                Assert.That(line.GetComponent<MeshCollider>().sharedMesh == null, Is.True);
+
+                configuration.RendererPositions[1] = new Vector3(0.2f, 0f, 0f);
+                drawAction.ExecuteOnServer();
+                Assert.That(GameFinder.FindAttachedOrLocalDescendant(surface, configuration.ID), Is.SameAs(line));
+
+                Vector3 scale = new(2f, 2f, 1f);
+                ScaleNetAction scaleAction = new(surface.name, parentName, configuration.ID, scale) { Requester = 1 };
+                scaleAction.ExecuteOnServer();
+
+                LineConf restored = LineConf.GetLine(line);
+                Assert.That(restored, Is.Not.Null);
+                Assert.That(restored.RendererPositions, Is.EqualTo(configuration.RendererPositions));
+                Assert.That(restored.Scale, Is.EqualTo(scale));
+                Assert.That(restored.Loop, Is.True);
+                Assert.That(restored.PrimaryColor, Is.EqualTo(Color.red));
+                Assert.That(restored.Thickness, Is.EqualTo(configuration.Thickness));
+                Assert.That(restored.FillOutStatus, Is.True);
+                Assert.That(restored.FillOutColor, Is.EqualTo(Color.blue));
+                Assert.That(line.GetComponent<MeshCollider>().sharedMesh == null, Is.True);
+                Assert.That(LogAssert.ignoreFailingMessages, Is.False);
+            }
+            finally
+            {
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
         }
 
         /// <summary>

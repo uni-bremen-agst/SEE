@@ -1,9 +1,9 @@
 ﻿using SEE.Game.Drawable.Configurations;
-using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable.ValueHolders;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace SEE.Game.Drawable.Line
@@ -162,7 +162,7 @@ namespace SEE.Game.Drawable.Line
 
         /// <summary>
         /// Refreshes the mesh collider of the line.
-        /// The mesh for the mesh collider is recalculated.
+        /// The mesh for the mesh collider is recalculated, except on a dedicated server.
         /// </summary>
         /// <param name="line">The line whose mesh collider should be refreshed.</param>
         public static void RefreshCollider(GameObject line)
@@ -171,14 +171,30 @@ namespace SEE.Game.Drawable.Line
             {
                 LineRenderer lineRenderer = line.GetComponent<LineRenderer>();
                 MeshCollider collider = line.GetComponent<MeshCollider>();
+                RefreshCollider(lineRenderer, collider);
+            }
+        }
 
-                Mesh mesh = new();
-                lineRenderer.BakeMesh(mesh);
+        /// <summary>
+        /// Recalculates the mesh for the given collider from the line renderer.
+        /// Skips mesh generation on a dedicated server because it has no local player requiring line selection.
+        /// Unity requires a camera for baking the mesh even for a line aligned with its transform.
+        /// </summary>
+        /// <param name="renderer">The line renderer whose geometry is used to generate the mesh.</param>
+        /// <param name="collider">The mesh collider to be updated if the generated mesh is valid.</param>
+        internal static void RefreshCollider(LineRenderer renderer, MeshCollider collider)
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            if (manager != null && manager.IsServer && !manager.IsClient)
+            {
+                return;
+            }
 
-                if (mesh.vertices.Distinct().Count() >= 3)
-                {
-                    collider.sharedMesh = mesh;
-                }
+            Mesh mesh = new();
+            renderer.BakeMesh(mesh);
+            if (mesh.vertices.Distinct().Count() >= 3)
+            {
+                collider.sharedMesh = mesh;
             }
         }
 
