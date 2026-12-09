@@ -340,7 +340,7 @@ namespace SEE.Game.Avatars
             }
 
             gameObject.AddComponent<DesktopPlayerMovement>();
-            gameObject.AddOrGetComponent<MeetingSecretaryController>();
+            gameObject.AddOrGetComponent<VoiceChatTranscriber>();
         }
 
         #region ENABLE_VR

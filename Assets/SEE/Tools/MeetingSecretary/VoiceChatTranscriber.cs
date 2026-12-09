@@ -23,7 +23,7 @@ namespace SEE.Tools.MeetingSecretary
     /// </summary>
     /// <remarks>This component is attached to the local desktop player by
     /// <see cref="SEE.Game.Avatars.AvatarAdapter"/>.</remarks>
-    public class MeetingSecretaryController : MonoBehaviour
+    public class VoiceChatTranscriber : MonoBehaviour
     {
         /// <summary>
         /// The title of the notifications shown to the user.
