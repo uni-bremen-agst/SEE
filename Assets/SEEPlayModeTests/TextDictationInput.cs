@@ -16,7 +16,7 @@ namespace SEE.Controls.SpeechInput
     [Category("SkipOnCI")]
     internal class TextDictationInput
     {
-        [UnityTest]
+        [UnityTest, Explicit("Runs only when someone speaks into the microphone.")]
         public IEnumerator TestDialog()
         {
             LogAssert.ignoreFailingMessages = true;

@@ -1,7 +1,9 @@
 ﻿using NUnit.Framework;
 using NUnit.Framework.Interfaces;
 using System.Collections;
+#if UNITY_EDITOR
 using UnityEditor.SceneManagement;
+#endif
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -146,9 +148,20 @@ namespace SEE.UI
             /// <param name="test">Test to be run.</param>
             /// <returns>An <see cref="AsyncOperation"/> determining whether the
             /// scene was loaded.</returns>
+            /// <remarks>In the editor, the scene is loaded via <see cref="EditorSceneManager"/>,
+            /// which does not require the scene to be listed in the build settings.
+            /// In a player build (e.g., when tests are run in the Player tab of the
+            /// Test Runner), the editor API is not available; there the scene is
+            /// loaded via <see cref="SceneManager"/> and must therefore be included
+            /// in the build settings.</remarks>
             IEnumerator IOuterUnityTestAction.BeforeTest(ITest test)
             {
-                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(scene, new LoadSceneParameters(LoadSceneMode.Single));
+                LoadSceneParameters parameters = new(LoadSceneMode.Single);
+#if UNITY_EDITOR
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(scene, parameters);
+#else
+                yield return SceneManager.LoadSceneAsync(scene, parameters);
+#endif
             }
 
             /// <summary>

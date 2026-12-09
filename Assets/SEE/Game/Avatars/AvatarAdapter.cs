@@ -14,8 +14,6 @@ using SEE.Game.Drawable;
 using SEE.UserSettings;
 using SEE.Controls.Players;
 
-
-
 #if ENABLE_VR
 using UnityEngine.Assertions;
 using SEE.XR;

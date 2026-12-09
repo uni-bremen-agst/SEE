@@ -1,14 +1,15 @@
-using System;
+using Cysharp.Threading.Tasks;
+using MoreLinq;
+using SEE.Controls.Interactables;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Game.Operator;
+using SEE.Graphs;
+using SEE.Utils;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Cysharp.Threading.Tasks;
-using MoreLinq;
-using SEE.Graphs;
-using SEE.Game.City;
-using SEE.Game.Operator;
-using SEE.Extensions;
-using SEE.Utils;
+using System;
 using UnityEngine;
 using Node = SEE.Graphs.Node;
 
@@ -364,6 +365,9 @@ namespace SEE.Controls.Modifiers
                     edgeToggleToken?.Cancel();
                     edgeToggleToken = new CancellationTokenSource();
                 }
+                // SelectionOn sets isSelected before calling this method, so a node that is
+                // selected without having been hovered first has no token yet.
+                edgeToggleToken ??= new CancellationTokenSource();
                 EdgeLayoutAttributes layout = CodeCity.EdgeLayoutSettings;
                 List<List<Edge>> edges = RelevantEdges(node,
                                                        followSource: layout.AnimateTransitiveSourceEdges,

@@ -20,15 +20,15 @@
 // IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+using Cysharp.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Cysharp.Threading.Tasks;
-using SEE.Controls;
+using UnityEngine;
+using SEE.Controls.Interactables;
 using SEE.Game;
 using SEE.Extensions;
 using SEE.Utils.IdeRPC;
-using UnityEngine;
 
 namespace SEE.IDE
 {
