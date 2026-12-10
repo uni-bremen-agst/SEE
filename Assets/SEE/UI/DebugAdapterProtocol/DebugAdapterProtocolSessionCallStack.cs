@@ -4,6 +4,7 @@ using SEE.Extensions;
 using SEE.Graphs;
 using SEE.UI.Window;
 using SEE.UI.Window.CallStackWindow;
+using SEE.UI.Window.CodeWindow;
 using SEE.Utils;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,12 +32,19 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <summary>
         /// Icon of the call stack button (Font Awesome "list-ol").
         /// </summary>
-        private const string callStackButtonIcon = "";
+        private const string callStackButtonIcon = "\uF0CB";
 
         /// <summary>
         /// The call stack window. Null until it is opened the first time.
         /// </summary>
         private CallStackWindow callStackWindow;
+
+        /// <summary>
+        /// The code window showing the frame last selected in the call stack window.
+        /// It is tracked apart from <see cref="lastCodeWindow"/>, which always shows the
+        /// stop position, so that both marks are cleared when the debuggee continues.
+        /// </summary>
+        private CodeWindow selectedFrameCodeWindow;
 
         /// <summary>
         /// Adds the call stack button to the debug controls, right after the variables button.
@@ -64,12 +72,34 @@ namespace SEE.UI.DebugAdapterProtocol
             WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
             if (callStackWindow == null)
             {
-                callStackWindow = manager.Windows.OfType<CallStackWindow>().FirstOrDefault() ?? Canvas.AddComponent<CallStackWindow>();
-                callStackWindow.OnFrameSelected = ShowStackFrame;
-                callStackWindow.StackFrames = IsRunning ? new List<StackFrame>() : stackFrames;
-                manager.AddWindow(callStackWindow);
+                callStackWindow = FindOpenCallStackWindow();
+                if (callStackWindow == null)
+                {
+                    callStackWindow = Canvas.AddComponent<CallStackWindow>();
+                    manager.AddWindow(callStackWindow);
+                }
+                AttachCallStackWindow();
             }
             manager.ActiveWindow = callStackWindow;
+        }
+
+        /// <summary>
+        /// Returns the call stack window that is already open in the window space of the
+        /// local player (for example, one left over from a previous session), or null.
+        /// </summary>
+        /// <returns>The open call stack window or null.</returns>
+        private static CallStackWindow FindOpenCallStackWindow()
+        {
+            return WindowSpaceManager.WindowSpaceOfLocalPlayer.Windows.OfType<CallStackWindow>().FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Connects <see cref="callStackWindow"/> to this session and shows the current frames.
+        /// </summary>
+        private void AttachCallStackWindow()
+        {
+            callStackWindow.OnFrameSelected = ShowStackFrame;
+            callStackWindow.StackFrames = IsRunning ? new List<StackFrame>() : stackFrames;
         }
 
         /// <summary>
@@ -78,9 +108,14 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         private void UpdateCallStackWindow()
         {
+            if (callStackWindow == null)
+            {
+                // A window opened during a previous session is reused.
+                callStackWindow = FindOpenCallStackWindow();
+            }
             if (callStackWindow != null)
             {
-                callStackWindow.StackFrames = IsRunning ? new List<StackFrame>() : stackFrames;
+                AttachCallStackWindow();
             }
         }
 
@@ -96,7 +131,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 return;
             }
             TryGetNodeAt(frame.Source.Path, frame.Line, out Node node);
-            ShowCode(frame.Source.Path, frame.Line, node, makeActive: true, scroll: true, highlightDuration: highlightDurationInitial);
+            selectedFrameCodeWindow = ShowCode(frame.Source.Path, frame.Line, node, makeActive: true, scroll: true, highlightDuration: highlightDurationInitial);
         }
 
         /// <summary>

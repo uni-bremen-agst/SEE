@@ -66,7 +66,17 @@ namespace SEE.UI.Window.CallStackWindow
         }
 
         /// <summary>
-        /// Only frames with a source path can be selected.
+        /// A frame with a source file but no valid line shows the file without a line.
+        /// </summary>
+        [Test]
+        public void LabelOfFrameWithoutLine()
+        {
+            string path = System.IO.Path.Combine("project", "src", "Program.cs");
+            Assert.AreEqual("Main  Program.cs", CallStackWindow.Label(Frame("Main", path, 0)));
+        }
+
+        /// <summary>
+        /// Only frames with a source path and a positive line can be selected.
         /// </summary>
         [Test]
         public void HasSource()
@@ -74,7 +84,32 @@ namespace SEE.UI.Window.CallStackWindow
             Assert.IsTrue(CallStackWindow.HasSource(Frame("Main", "Program.cs", 3)));
             Assert.IsFalse(CallStackWindow.HasSource(Frame("Main", null, 3)));
             Assert.IsFalse(CallStackWindow.HasSource(Frame("Main", "", 3)));
+            Assert.IsFalse(CallStackWindow.HasSource(Frame("Main", "Program.cs", 0)));
             Assert.IsFalse(CallStackWindow.HasSource(null));
+        }
+
+        /// <summary>
+        /// The current frame is the innermost frame with a source, skipping library frames.
+        /// </summary>
+        [Test]
+        public void CurrentFrameSkipsFramesWithoutSource()
+        {
+            StackFrame library = Frame("System.Linq.Enumerable.Select", null, 0);
+            StackFrame noLine = Frame("Generated", "Generated.cs", 0);
+            StackFrame user = Frame("Main", "Program.cs", 7);
+            StackFrame caller = Frame("Start", "Program.cs", 3);
+            Assert.AreSame(user, CallStackWindow.CurrentFrame(new[] { library, noLine, user, caller }));
+        }
+
+        /// <summary>
+        /// Without any frame that has a source, there is no current frame.
+        /// </summary>
+        [Test]
+        public void CurrentFrameWithoutSource()
+        {
+            Assert.IsNull(CallStackWindow.CurrentFrame(new[] { Frame("Native", null, 0) }));
+            Assert.IsNull(CallStackWindow.CurrentFrame(new StackFrame[0]));
+            Assert.IsNull(CallStackWindow.CurrentFrame(null));
         }
     }
 }

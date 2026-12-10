@@ -2,6 +2,7 @@ using SEE.Graphs;
 using SEE.Extensions;
 using SEE.UI.Window;
 using SEE.UI.Window.CodeWindow;
+using SEE.UI.Window.CallStackWindow;
 using SEE.Utils;
 using System.IO;
 using System.Linq;
@@ -29,7 +30,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 return;
             }
 
-            StackFrame stackFrameWithSource = stackFrames.FirstOrDefault(frame => frame.Source != null);
+            StackFrame stackFrameWithSource = CallStackWindow.CurrentFrame(stackFrames);
             if (stackFrameWithSource == null)
             {
                 return;
@@ -50,7 +51,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 }
                 float duration = lastHighlighted == null || lastHighlighted.ID != node.ID ? highlightDurationInitial : highlightDurationRepeated;
                 lastHighlighted = node;
-                ShowCodePosition(true, true, highlightDurationInitial);
+                ShowCodePosition(true, true, duration);
             }
             else
             {
@@ -93,7 +94,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="highlightDuration">The highlight duration (seconds) in the city.</param>
         private void ShowCodePosition(bool makeActive = false, bool scroll = false, float highlightDuration = highlightDurationInitial)
         {
-            ShowCode(lastCodePath, lastCodeLine, lastHighlighted, makeActive, scroll, highlightDuration);
+            lastCodeWindow = ShowCode(lastCodePath, lastCodeLine, lastHighlighted, makeActive, scroll, highlightDuration);
         }
 
         /// <summary>
@@ -107,7 +108,8 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="scroll">Whether to scroll the code window.</param>
         /// <param name="highlightDuration">The highlight duration (seconds) in the city.
         /// Nothing is highlighted if it is not positive.</param>
-        private void ShowCode(string path, int line, Node node, bool makeActive, bool scroll, float highlightDuration)
+        /// <returns>The code window showing the file.</returns>
+        private CodeWindow ShowCode(string path, int line, Node node, bool makeActive, bool scroll, float highlightDuration)
         {
             WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
             CodeWindow codeWindow = manager.Windows.OfType<CodeWindow>().FirstOrDefault(window => Filenames.OnCurrentPlatform(window.FilePath) == Filenames.OnCurrentPlatform(path));
@@ -130,8 +132,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 node.Operator().Highlight(highlightDuration, false);
             }
 
-            lastCodeWindow = codeWindow;
-
+            return codeWindow;
 
             void MakeActive()
             {
@@ -154,13 +155,22 @@ namespace SEE.UI.DebugAdapterProtocol
         }
 
         /// <summary>
-        /// Clears the last code position.
+        /// Clears the last code position and the mark of the frame selected in the
+        /// call stack window, which may be in another code window.
         /// </summary>
         private void ClearLastCodePosition()
         {
             if (lastCodeWindow)
             {
                 lastCodeWindow.MarkLine(0);
+            }
+            if (selectedFrameCodeWindow)
+            {
+                if (selectedFrameCodeWindow != lastCodeWindow)
+                {
+                    selectedFrameCodeWindow.MarkLine(0);
+                }
+                selectedFrameCodeWindow = null;
             }
         }
     }

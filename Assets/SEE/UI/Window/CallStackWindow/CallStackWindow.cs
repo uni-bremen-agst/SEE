@@ -32,7 +32,8 @@ namespace SEE.UI.Window.CallStackWindow
         private const string callStackWindowItemPrefab = "Prefabs/UI/VariablesWindow/VariablesWindowItem";
 
         /// <summary>
-        /// Background color of the innermost frame, where the debuggee stopped.
+        /// Background color of the current frame: the innermost frame with a source,
+        /// whose code position the debug session marks.
         /// </summary>
         private static readonly Color currentFrameColor = Color.magenta.Darker();
 
@@ -42,7 +43,7 @@ namespace SEE.UI.Window.CallStackWindow
         private static readonly Color frameColor = Color.blue.Darker();
 
         /// <summary>
-        /// Background color of frames without a source file (e.g. library code).
+        /// Background color of frames without a source file or line (e.g. library code).
         /// They cannot be selected.
         /// </summary>
         private static readonly Color frameWithoutSourceColor = Color.gray.Darker();
@@ -80,17 +81,30 @@ namespace SEE.UI.Window.CallStackWindow
         private GameObject items;
 
         /// <summary>
-        /// Whether <paramref name="frame"/> has a source file that can be shown.
+        /// Whether <paramref name="frame"/> has a source file and a line that can be shown.
         /// </summary>
         /// <param name="frame">The stack frame.</param>
-        /// <returns>Whether the frame has a source path.</returns>
+        /// <returns>Whether the frame has a source path and a positive line.</returns>
         internal static bool HasSource(StackFrame frame)
         {
-            return frame?.Source != null && !string.IsNullOrEmpty(frame.Source.Path);
+            return frame?.Source != null && !string.IsNullOrEmpty(frame.Source.Path) && frame.Line > 0;
+        }
+
+        /// <summary>
+        /// The frame where the debuggee is considered to be stopped: the innermost frame
+        /// with a source (see <see cref="HasSource"/>). Frames without a source, such as
+        /// library code, are skipped. The debug session marks this frame's code position.
+        /// </summary>
+        /// <param name="frames">The stack frames, innermost first; may be null.</param>
+        /// <returns>The current frame, or null if no frame has a source.</returns>
+        internal static StackFrame CurrentFrame(IEnumerable<StackFrame> frames)
+        {
+            return frames?.FirstOrDefault(HasSource);
         }
 
         /// <summary>
         /// The text of the row for <paramref name="frame"/>, for example <c>Main  Program.cs:12</c>.
+        /// The line is left out if the frame has no valid line.
         /// </summary>
         /// <param name="frame">The stack frame.</param>
         /// <returns>The text of the row.</returns>
@@ -101,9 +115,14 @@ namespace SEE.UI.Window.CallStackWindow
                 return string.Empty;
             }
             string name = string.IsNullOrEmpty(frame.Name) ? "<unknown>" : frame.Name;
-            return HasSource(frame)
-                ? $"{name}  {Path.GetFileName(frame.Source.Path)}:{frame.Line}"
-                : $"{name}  (no source)";
+            if (HasSource(frame))
+            {
+                return $"{name}  {Path.GetFileName(frame.Source.Path)}:{frame.Line}";
+            }
+            // A source without a valid line still names its file, but cannot be selected.
+            return string.IsNullOrEmpty(frame.Source?.Path)
+                ? $"{name}  (no source)"
+                : $"{name}  {Path.GetFileName(frame.Source.Path)}";
         }
 
         protected override void StartDesktop()
@@ -126,9 +145,10 @@ namespace SEE.UI.Window.CallStackWindow
                 Destroyer.Destroy(child.gameObject);
             }
 
-            for (int i = 0; i < frames.Count; i++)
+            StackFrame current = CurrentFrame(frames);
+            foreach (StackFrame frame in frames)
             {
-                AddRow(frames[i], isCurrent: i == 0);
+                AddRow(frame, isCurrent: ReferenceEquals(frame, current));
             }
         }
 
