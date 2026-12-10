@@ -86,6 +86,10 @@ namespace SEE.UI
             {
                 error = "The port must be a number between 0 and 65535.";
             }
+            else if (!host && port == 0)
+            {
+                error = "Joining requires a port between 1 and 65535.";
+            }
             else if (!string.IsNullOrWhiteSpace(BackendAPI)
                      && (!TryParseHttpURL(BackendAPI, out Uri backend) || backend.Query.Length != 0 || backend.Fragment.Length != 0))
             {

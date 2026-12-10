@@ -2,7 +2,15 @@
 using Cysharp.Threading.Tasks;
 using LiveKit;
 using LiveKit.Proto;
+using RoomOptions = LiveKit.RoomOptions;
 using Newtonsoft.Json;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Unity.Netcode;
+using UnityEngine;
 using SEE.Controls.KeyActions;
 using SEE.Game.Avatars;
 using SEE.Net;
@@ -12,15 +20,10 @@ using SEE.UI;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using Unity.Netcode;
-using UnityEngine;
-using RoomOptions = LiveKit.RoomOptions;
 
+/// <summary>
+/// LiveKit media integration for SEE.
+/// </summary>
 namespace SEE.Tools.LiveKit
 {
     /// <summary>
@@ -34,7 +37,7 @@ namespace SEE.Tools.LiveKit
     /// The initial LiveKit settings (LiveKit URL, Token URL, Room Name)
     /// can be edited in the <see cref="UserSetting"/> component in the SEEStart scene,
     /// where the UserSettings component is attached to the NetworkManager.
-    /// /remarks>
+    /// </remarks>
     public class LiveKitManager : MonoBehaviour
     {
         /// <summary>
@@ -71,6 +74,16 @@ namespace SEE.Tools.LiveKit
         /// Whether an audio toggle is connecting, publishing, or unpublishing.
         /// </summary>
         private bool audioOperationInProgress;
+
+        /// <summary>
+        /// Whether an active microphone publication must adopt the latest device preference.
+        /// </summary>
+        private bool microphoneRefreshRequested;
+
+        /// <summary>
+        /// Identifies the audio session so disconnected operations cannot affect a later session.
+        /// </summary>
+        private int audioSessionVersion;
 
         /// <summary>
         /// A list of video streams from remote participants in the LiveKit room.
@@ -185,6 +198,51 @@ namespace SEE.Tools.LiveKit
             {
                 StartCoroutine(ToggleAudio());
             }
+            if (microphoneRefreshRequested && !audioOperationInProgress)
+            {
+                StartCoroutine(RefreshMicrophoneCapture());
+            }
+        }
+
+        /// <summary>
+        /// Queues a device change without enabling a microphone that is currently off.
+        /// </summary>
+        internal void RefreshMicrophone()
+        {
+            microphoneRefreshRequested = publishedAudioTrack != null || audioOperationInProgress;
+        }
+
+        /// <summary>
+        /// Republishes active audio with the latest device after any preceding audio operation finishes.
+        /// </summary>
+        /// <returns>A coroutine waiting for unpublishing and republishing.</returns>
+        private IEnumerator RefreshMicrophoneCapture()
+        {
+            microphoneRefreshRequested = false;
+            if (publishedAudioTrack == null)
+            {
+                yield break;
+            }
+
+            int session = audioSessionVersion;
+            Room originalRoom = room;
+            audioOperationInProgress = true;
+            try
+            {
+                yield return UnpublishAudio();
+                if (session == audioSessionVersion && room == originalRoom && IsConnected()
+                    && publishedAudioTrack == null)
+                {
+                    yield return PublishAudio();
+                }
+            }
+            finally
+            {
+                if (session == audioSessionVersion)
+                {
+                    audioOperationInProgress = false;
+                }
+            }
         }
 
         /// <summary>
@@ -198,6 +256,7 @@ namespace SEE.Tools.LiveKit
                 yield break;
             }
 
+            int session = audioSessionVersion;
             audioOperationInProgress = true;
             try
             {
@@ -216,7 +275,10 @@ namespace SEE.Tools.LiveKit
             }
             finally
             {
-                audioOperationInProgress = false;
+                if (session == audioSessionVersion)
+                {
+                    audioOperationInProgress = false;
+                }
             }
         }
 
@@ -231,12 +293,20 @@ namespace SEE.Tools.LiveKit
                 yield break;
             }
 
-            UnpublishTrackInstruction unpublish = room.LocalParticipant.UnpublishTrack(publishedAudioTrack, true);
+            LocalAudioTrack track = publishedAudioTrack;
+            RtcAudioSource source = rtcAudioSource;
+            UnpublishTrackInstruction unpublish = room.LocalParticipant.UnpublishTrack(track, true);
             yield return unpublish;
+
+            if (publishedAudioTrack != track || rtcAudioSource != source)
+            {
+                // Disconnect may already have released this publication while unpublishing was pending.
+                yield break;
+            }
 
             if (unpublish.IsError)
             {
-                Debug.LogError($"Failed to unpublish microphone track: {unpublish}");
+                Debug.LogError($"Failed to unpublish microphone track: {unpublish}\n");
                 yield break;
             }
             rtcAudioSource.Stop();
@@ -632,7 +702,8 @@ namespace SEE.Tools.LiveKit
 
             Debug.Log("Publishing microphone using Unity Audio\n");
             livekitMicrophone = new GameObject("my-audio-source");
-            string microphone = UnityEngine.Microphone.devices.FirstOrDefault(x => x == UserSetting.Instance.Audio.Microphone.MicrophoneDevice) ?? UnityEngine.Microphone.devices[0];
+            string microphone = VoiceChat.ResolveMicrophoneDevice(UserSetting.Instance.Audio.Microphone.MicrophoneDevice,
+                UnityEngine.Microphone.devices);
 
             AudioProcessingOptions processing = new AudioProcessingOptions
             {
@@ -691,6 +762,7 @@ namespace SEE.Tools.LiveKit
         /// </returns>
         private IEnumerator ConnectAndPublish(bool publishVideo, bool publishAudio)
         {
+            int session = audioSessionVersion;
             if (room == null || !room.IsConnected)
             {
                 yield return StartCoroutine(FetchTokenAndJoinRoomAsync().ToCoroutine());
@@ -698,7 +770,7 @@ namespace SEE.Tools.LiveKit
                 yield return null;
             }
 
-            if (IsConnected())
+            if (session == audioSessionVersion && IsConnected())
             {
                 if (publishVideo)
                 {
@@ -881,6 +953,10 @@ namespace SEE.Tools.LiveKit
         /// </summary>
         private void CleanUp()
         {
+            audioSessionVersion++;
+            microphoneRefreshRequested = false;
+            audioOperationInProgress = false;
+
             // Stop all local RTC video sources
             foreach (RtcVideoSource rtcVideoSource in rtcVideoSources)
             {

@@ -12,10 +12,9 @@ namespace SEE.UI
     internal class TestOpeningMenuConnection
     {
         /// <summary>
-        /// Accepts the full UDP port range documented by SEE, including both boundaries.
+        /// Accepts nonzero UDP ports for joining.
         /// </summary>
         /// <param name="port">A valid port.</param>
-        [TestCase("0")]
         [TestCase("1")]
         [TestCase("7777")]
         [TestCase("65535")]
@@ -27,6 +26,19 @@ namespace SEE.UI
             };
             Assert.That(connection.TryValidate(out string error), Is.True);
             Assert.That(error, Is.Empty);
+        }
+
+        /// <summary>
+        /// Allows automatic port allocation only when hosting and rejects it for joining.
+        /// </summary>
+        [Test]
+        public void PortZeroIsReservedForHosting()
+        {
+            OpeningMenuConnection connection = new() { Port = "0" };
+            Assert.That(connection.TryValidate(out string hostError, host: true), Is.True);
+            Assert.That(hostError, Is.Empty);
+            Assert.That(connection.TryValidate(out string clientError), Is.False);
+            Assert.That(clientError, Does.Contain("1 and 65535"));
         }
 
         /// <summary>

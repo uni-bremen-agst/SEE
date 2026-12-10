@@ -170,6 +170,49 @@ jobs:
           OPERATION: store
         run: ./.github/scripts/cache.sh
 
+  test_menu:
+    name: Run main menu playmode tests
+    needs: [conds]
+    runs-on: [self-hosted, sts5]
+    if: ${{ ! github.event.pull_request.draft && github.event_name != 'workflow_dispatch' }}
+    permissions: write-all
+    steps:
+      - uses: uni-bremen-agst/clone-see-action@main
+        with:
+          lfs-token: ${{ secrets.GITLAB_LFS_TOKEN }}
+      - name: Restore Cache
+        shell: bash
+        env:
+          KEY: SEE-${{ hashFiles('./ProjectSettings/ProjectVersion.txt') }}
+          OPERATION: restore
+        run: ./.github/scripts/cache.sh
+      - name: Restore NuGet packages
+        run: /home/falko1/.dotnet/tools/nugetforunity restore .
+      - uses: game-ci/unity-test-runner@v4
+        timeout-minutes: 30
+        name: Run isolated menu tests
+        id: menu_tests
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+          checkName: Main Menu PlayMode Results
+          testMode: PlayMode
+          runAsHostUser: true
+          # Avoid the full scene/backend tests that hang in batchmode.
+          customParameters: -testFilter SEE.UI.TestOpeningMenuView -testCategory "!SkipOnCI"
+          artifactsPath: artifacts-menu
+          coverageOptions: "generateAdditionalMetrics;generateHtmlReport;assemblyFilters:+SEE"
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        name: Upload menu test results
+        if: ${{ !cancelled() }}
+        with:
+          name: Main menu test results
+          path: ${{ steps.menu_tests.outputs.artifactsPath }}
+
   setup_build_targets:
     name: Setup build targets
     needs: [conds]

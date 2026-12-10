@@ -242,6 +242,11 @@ namespace SEE.UI
         private Action<bool> startNetwork;
 
         /// <summary>
+        /// The optional callback cancelling network startup and restoring the connection form.
+        /// </summary>
+        private Action cancelNetwork;
+
+        /// <summary>
         /// Whether the connection form currently selects host mode.
         /// </summary>
         private bool host = true;
@@ -311,10 +316,11 @@ namespace SEE.UI
         /// <param name="connectionSettings">The non-null draft used to populate the connection form.</param>
         /// <param name="onStart">The non-null callback receiving true for a host or false for a client.</param>
         /// <param name="audioManager">The optional manager for immediate audio playback updates; may be null.</param>
+        /// <param name="onCancel">The optional callback cancelling the pending connection attempt.</param>
         /// <exception cref="ArgumentNullException">A required configuration, draft or callback is null.</exception>
         /// <exception cref="InvalidOperationException">The view is already initialized.</exception>
         /// <exception cref="Exception">A required SEE prefab cannot be instantiated.</exception>
-        internal void Initialize(UserSetting configuration, PlayerInputType inputType, OpeningMenuConnection connectionSettings, Action<bool> onStart, AudioManagerImpl audioManager = null)
+        internal void Initialize(UserSetting configuration, PlayerInputType inputType, OpeningMenuConnection connectionSettings, Action<bool> onStart, AudioManagerImpl audioManager = null, Action onCancel = null)
         {
             if (canvas != null)
             {
@@ -340,6 +346,7 @@ namespace SEE.UI
             this.audioManager = audioManager;
             SelectedInputType = inputType;
             startNetwork = onStart;
+            cancelNetwork = onCancel;
             font = Resources.Load<TMP_FontAsset>("Fonts & Materials/LiberationSans SDF") ?? TMP_Settings.defaultFontAsset;
             Material menuFontMaterial = Resources.Load<Material>("UI/OpeningMenu/MenuText");
             textMaterial = new(menuFontMaterial != null ? menuFontMaterial : font.material);
@@ -512,9 +519,13 @@ namespace SEE.UI
             }
             pendingRebindSelection = null;
 
-            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true && !loading.gameObject.activeSelf)
+            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
             {
-                if (character.gameObject.activeSelf)
+                if (loading.gameObject.activeSelf)
+                {
+                    cancelNetwork?.Invoke();
+                }
+                else if (character.gameObject.activeSelf)
                 {
                     CancelCharacter();
                 }
@@ -771,6 +782,8 @@ namespace SEE.UI
             Image(panel, panelColor);
             loadingLabel = Label(panel, "Starting...", 40, 80, 920, 80, 48);
             loadingLabel.alignment = TextAlignmentOptions.Center;
+            ButtonManager cancel = Button(panel, "CancelButton", "Cancel", 350, 210, 300, 72, () => cancelNetwork?.Invoke());
+            cancel.GetComponent<UnityEngine.UI.Button>().interactable = cancelNetwork != null;
         }
 
         /// <summary>

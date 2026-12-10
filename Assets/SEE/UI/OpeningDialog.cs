@@ -37,6 +37,11 @@ namespace SEE.UI
         /// </summary>
         private bool starting;
 
+        /// <summary>
+        /// The XR preparation coroutine to stop when startup is cancelled.
+        /// </summary>
+        private Coroutine networkPreparation;
+
 #if ENABLE_VR
         /// <summary>
         /// The XR manager initialized by this dialog and awaiting transfer to the player's rig.
@@ -72,7 +77,7 @@ namespace SEE.UI
             OpeningMenuConnection connection = OpeningMenuConnection.FromSettings(settings);
             settings.InputType = PlayerInputType.DesktopPlayer;
             menu = gameObject.AddComponent<OpeningMenuView>();
-            menu.Initialize(settings, inputType, connection, StartNetwork, AudioManagerImpl.Instance());
+            menu.Initialize(settings, inputType, connection, StartNetwork, AudioManagerImpl.Instance(), CancelNetwork);
         }
 
         /// <summary>
@@ -95,7 +100,7 @@ namespace SEE.UI
 
                 starting = true;
                 menu.ShowLoading(host);
-                StartCoroutine(PrepareNetwork(host));
+                networkPreparation = StartCoroutine(PrepareNetwork(host));
             }
             catch (Exception exception)
             {
@@ -125,6 +130,30 @@ namespace SEE.UI
 #endif
             BeginNetwork(host);
             yield break;
+        }
+
+        /// <summary>
+        /// Cancels XR preparation or an active connection attempt and restores the connection form.
+        /// </summary>
+        private void CancelNetwork()
+        {
+            if (!starting)
+            {
+                return;
+            }
+
+            if (networkPreparation != null)
+            {
+                StopCoroutine(networkPreparation);
+                networkPreparation = null;
+            }
+
+            UserSetting.Instance.Network.CancelStartup();
+            if (starting)
+            {
+                // XR preparation may have been cancelled before the network received its callback.
+                NetworkCallBack(false, "Connection cancelled.");
+            }
         }
 
 #if ENABLE_VR

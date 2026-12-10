@@ -1,8 +1,10 @@
-﻿using Dissonance;
+using Dissonance;
 using Dissonance.Audio.Capture;
 using Dissonance.Config;
 using System;
+using System.Linq;
 using UnityEngine;
+using SEE.Tools.LiveKit;
 
 /// <summary>
 /// Persistent user settings for SEE.
@@ -27,7 +29,7 @@ namespace SEE.UserSettings
     internal static class VoiceChat
     {
         /// <summary>
-        /// Whether Dissonance applies its noise suppression. Enabling preserves an existing strength.
+        /// Whether Dissonance applies its noise suppression. Enabling after disabling selects High.
         /// </summary>
         internal static bool DissonanceNoiseSuppression
         {
@@ -42,7 +44,7 @@ namespace SEE.UserSettings
         }
 
         /// <summary>
-        /// Whether Dissonance applies its echo cancellation. Enabling preserves an existing strength.
+        /// Whether Dissonance applies its echo cancellation. Enabling after disabling selects High.
         /// </summary>
         internal static bool DissonanceEchoCancellation
         {
@@ -88,6 +90,41 @@ namespace SEE.UserSettings
                 else
                 {
                     UserSetting.Instance.Audio.Microphone.EchoCancellation = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resolves an available microphone, using the system default for an empty or unavailable selection.
+        /// </summary>
+        /// <param name="device">The configured device name, which may be null or empty.</param>
+        /// <param name="devices">The non-null list of available microphone names.</param>
+        /// <returns>The selected device name, or null to let Unity choose the system default.</returns>
+        internal static string ResolveMicrophoneDevice(string device, string[] devices)
+        {
+            return !string.IsNullOrEmpty(device) && devices.Contains(device) ? device : null;
+        }
+
+        /// <summary>
+        /// Applies a changed microphone preference to the voice backend already running in the scene.
+        /// </summary>
+        /// <param name="device">The configured device name, or null or empty for the system default.</param>
+        /// <param name="system">The selected voice chat backend.</param>
+        internal static void ApplyMicrophoneDevice(string device, VoiceChatSystems system)
+        {
+            if (system == VoiceChatSystems.Dissonance)
+            {
+                DissonanceComms comms = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>(FindObjectsInactive.Include);
+                if (comms != null)
+                {
+                    comms.MicrophoneName = ResolveMicrophoneDevice(device, UnityEngine.Microphone.devices);
+                }
+            }
+            else if (system == VoiceChatSystems.LiveKit)
+            {
+                foreach (LiveKitManager manager in UnityEngine.Object.FindObjectsByType<LiveKitManager>(FindObjectsSortMode.None))
+                {
+                    manager.RefreshMicrophone();
                 }
             }
         }
@@ -150,9 +187,7 @@ namespace SEE.UserSettings
                 if (enable)
                 {
                     Microphone microphone = UserSetting.Instance.Audio.Microphone;
-                    dissonanceComms.MicrophoneName = string.IsNullOrEmpty(microphone.MicrophoneDevice)
-                        ? null
-                        : microphone.MicrophoneDevice;
+                    dissonanceComms.MicrophoneName = ResolveMicrophoneDevice(microphone.MicrophoneDevice, UnityEngine.Microphone.devices);
                 }
 
                 dissonanceComms.IsMuted = !enable;

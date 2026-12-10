@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,6 +9,9 @@ using UnityEngine.InputSystem.Controls;
 using UnityEngine.InputSystem.Layouts;
 using UnityEngine.InputSystem.Utilities;
 
+/// <summary>
+/// Keyboard actions, binding persistence and their tests.
+/// </summary>
 namespace SEE.Controls.KeyActions
 {
     /// <summary>
@@ -28,8 +31,11 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         private static readonly string keyBindingsPath = Application.dataPath + "/StreamingAssets/KeyBindings.json";
 
-        /// <summary>Path to the persisted Input System binding overrides. These were overridden by the user.</summary>
-        private static readonly string inputBindingOverridesPath = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
+        /// <summary>
+        /// The non-null path used to load and save Input System binding overrides.
+        /// Configure it before loading bindings when using a separate settings profile.
+        /// </summary>
+        internal static string InputBindingOverridesPath { get; set; } = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
 
         /// <summary>
         /// Mapping of every <see cref="KeyAction"/> onto its currently
@@ -357,7 +363,7 @@ namespace SEE.Controls.KeyActions
                 Version = 1,
                 Overrides = inputActionAsset.SaveBindingOverridesAsJson()
             };
-            System.IO.File.WriteAllText(inputBindingOverridesPath,
+            System.IO.File.WriteAllText(InputBindingOverridesPath,
                 JsonConvert.SerializeObject(data, Formatting.Indented));
         }
 
@@ -913,11 +919,11 @@ namespace SEE.Controls.KeyActions
 
             InputActionMap actionMap = GetInputActionMap();
             InitializeDescriptorsFromAssetDefaults(actionMap);
-            if (File.Exists(inputBindingOverridesPath))
+            if (File.Exists(InputBindingOverridesPath))
             {
                 try
                 {
-                    string storedOverrides = File.ReadAllText(inputBindingOverridesPath);
+                    string storedOverrides = File.ReadAllText(InputBindingOverridesPath);
                     BindingOverrideData storedData = JsonConvert.DeserializeObject<BindingOverrideData>(storedOverrides);
                     if (storedData != null && storedData.Version > 1)
                     {

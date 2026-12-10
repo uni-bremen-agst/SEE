@@ -1,26 +1,29 @@
-﻿using Cysharp.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using Michsky.MUIP;
-using System.Collections.Generic;
-using System.Collections;
-using System.Linq;
 using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using TMPro;
 using UnityEditor;
-using UnityEngine.UI;
 using UnityEngine;
+using UnityEngine.UI;
 using SEE.Audio;
 using SEE.Controls.KeyActions;
-using SEE.Game;
 using SEE.Extensions;
+using SEE.Game;
 using SEE.Net.Actions;
 using SEE.Tools.LiveKit;
 using SEE.Tools.MeetingSecretary;
+using SEE.UI.Extensions;
 using SEE.UI.Menu;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
-using SEE.UI.Extensions;
 
+/// <summary>
+/// User interface components for SEE.
+/// </summary>
 namespace SEE.UI
 {
     /// <summary>
@@ -250,8 +253,11 @@ namespace SEE.UI
             {
                 // The new binding is already in effect; only saving it failed.
                 shortNameOfBindingToLabel[descriptor.Name].text = displayName;
+                string change = string.IsNullOrEmpty(bindingPath)
+                    ? $"The key binding for action \"{descriptor.Name}\" is now removed"
+                    : $"Action \"{descriptor.Name}\" is now bound to key {displayName}";
                 ShowNotification.Error("Key binding not saved",
-                    $"Action \"{descriptor.Name}\" is now bound to key {displayName}, but this could not be saved "
+                    $"{change}, but this could not be saved "
                     + $"and will be lost when SEE is restarted: {ex.Message}");
             }
             catch (ArgumentException ex)
@@ -521,15 +527,21 @@ namespace SEE.UI
             noiseSuppressionToggle.isOn = VoiceChat.NoiseSuppression;
             autoGainControlToggle.isOn = UserSetting.Instance.Audio.Microphone.AutoGainControl;
 
-            foreach (string mic in UnityEngine.Microphone.devices)
+            string[] devices = UnityEngine.Microphone.devices;
+            microphoneDropdown.options.Clear();
+            microphoneDropdown.options.Add(new Dropdown.OptionData("System default"));
+            foreach (string mic in devices)
             {
                 microphoneDropdown.options.Add(new Dropdown.OptionData(mic));
             }
-            microphoneDropdown.value = UnityEngine.Microphone.devices.ToList().IndexOf(UserSetting.Instance.Audio.Microphone.MicrophoneDevice);
+            microphoneDropdown.SetValueWithoutNotify(System.Array.IndexOf(devices, UserSetting.Instance.Audio.Microphone.MicrophoneDevice) + 1);
+            microphoneDropdown.RefreshShownValue();
 
             microphoneDropdown.onValueChanged.AddListener((value) =>
             {
-                UserSetting.Instance.Audio.Microphone.MicrophoneDevice = UnityEngine.Microphone.devices[value];
+                string device = value == 0 ? string.Empty : devices[value - 1];
+                UserSetting.Instance.Audio.Microphone.MicrophoneDevice = device;
+                VoiceChat.ApplyMicrophoneDevice(device, UserSetting.Instance.VoiceChat);
             });
 
             echoCancellationToggle.onValueChanged.AddListener((value) =>

@@ -78,6 +78,12 @@ namespace SEE.Net
         /// </summary>
         private NetworkManager networkManager;
 
+        /// <summary>The scene containing objects that survive ordinary scene transitions.</summary>
+        private Scene persistentScene;
+
+        /// <summary>The persistent objects owned by the runner before this test loaded its scenes.</summary>
+        private HashSet<GameObject> originalPersistentRoots;
+
         /// <summary>
         /// Prevents backend sync from clearing the multiplayer cache and isolates the host's network actions.
         /// </summary>
@@ -134,10 +140,12 @@ namespace SEE.Net
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            if (Network.ActionNetworkInst.IsValueCreated)
-            {
-                Assert.Ignore("Start this host test in a fresh Play Mode session with domain reload enabled.");
-            }
+            GameObject sceneProbe = new("SEE host test ownership");
+            Object.DontDestroyOnLoad(sceneProbe);
+            persistentScene = sceneProbe.scene;
+            originalPersistentRoots = new(persistentScene.GetRootGameObjects());
+            originalPersistentRoots.Remove(sceneProbe);
+            Object.Destroy(sceneProbe);
             temporaryConfigPath = Path.GetTempFileName();
 
             // Hide legacy preferences until the menu has initialized to avoid changing the window or migrating user data.
@@ -270,6 +278,20 @@ namespace SEE.Net
             while ((SceneManager.GetActiveScene().name != emptyScene || networkManager != null)
                    && Time.realtimeSinceStartup < emptySceneDeadline)
             {
+                yield return null;
+            }
+
+            if (persistentScene.IsValid() && originalPersistentRoots != null)
+            {
+                // Unload panels first so their OnDestroy callbacks still find their persistent manager.
+                // Then release services such as FACSvatar, preserving objects owned by the runner.
+                foreach (GameObject root in persistentScene.GetRootGameObjects())
+                {
+                    if (root != null && !originalPersistentRoots.Contains(root))
+                    {
+                        Object.Destroy(root);
+                    }
+                }
                 yield return null;
             }
 

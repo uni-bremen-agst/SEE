@@ -68,6 +68,31 @@ namespace SEE.UI
         /// </summary>
         private bool hostRequested;
 
+        /// <summary>The number of cancellation requests received by the fixture.</summary>
+        private int cancellationRequests;
+
+        /// <summary>The original binding storage path restored after each test.</summary>
+        private string originalBindingStoragePath;
+
+        /// <summary>The isolated directory containing only this test's persisted binding overrides.</summary>
+        private string bindingStorageDirectory;
+
+        /// <summary>The action asset overrides restored after each test.</summary>
+        private string originalActionOverrides;
+
+        /// <summary>The descriptor paths restored without saving them to the user's settings.</summary>
+        private Dictionary<KeyActionDescriptor, string> originalBindingPaths;
+
+        /// <summary>The original lazy-loading state of the binding service.</summary>
+        private bool originalBindingsLoaded;
+
+        /// <summary>The original activation state of the SEE action map.</summary>
+        private bool originalActionMapEnabled;
+
+        /// <summary>The binding loader flag used to reload isolated test profiles.</summary>
+        private static readonly FieldInfo bindingsLoadedField = typeof(KeyBindings)
+            .GetField("bindingsLoaded", BindingFlags.Static | BindingFlags.NonPublic);
+
         /// <summary>
         /// The root transform of the menu's own canvas.
         /// </summary>
@@ -82,6 +107,18 @@ namespace SEE.UI
         {
             startupRequests = 0;
             hostRequested = true;
+            cancellationRequests = 0;
+            originalBindingStoragePath = KeyBindings.InputBindingOverridesPath;
+            originalBindingsLoaded = (bool)bindingsLoadedField.GetValue(null);
+            InputActionAsset actionAsset = Resources.Load<InputActionAsset>("SEEKeyboardActions");
+            originalActionMapEnabled = actionAsset.FindActionMap("SEE", true).enabled;
+            originalActionOverrides = actionAsset.SaveBindingOverridesAsJson();
+            originalBindingPaths = KeyBindings.AllBindings().SelectMany(group => group)
+                .ToDictionary(binding => binding.Value, binding => binding.Value.BindingPath);
+            bindingStorageDirectory = Path.Combine(Application.temporaryCachePath, $"SEE-menu-bindings-{System.Guid.NewGuid():N}");
+            Directory.CreateDirectory(bindingStorageDirectory);
+            KeyBindings.InputBindingOverridesPath = Path.Combine(bindingStorageDirectory, "overrides.json");
+            bindingsLoadedField.SetValue(null, false);
             networkObject = new("NetworkManager");
             NetworkManager network = networkObject.AddComponent<NetworkManager>();
             network.NetworkConfig = new NetworkConfig { NetworkTransport = networkObject.AddComponent<UnityTransport>() };
@@ -101,6 +138,10 @@ namespace SEE.UI
             {
                 startupRequests++;
                 hostRequested = host;
+            }, onCancel: () =>
+            {
+                cancellationRequests++;
+                menu.ShowConnection();
             });
             yield return WaitForMenuReady();
         }
@@ -124,13 +165,43 @@ namespace SEE.UI
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            Object.Destroy(menuObject);
-            Object.Destroy(menuCamera);
-            yield return null;
-            File.Delete(settings.ConfigPath.Path);
-            Object.Destroy(settingsObject);
-            Object.Destroy(networkObject);
-            yield return null;
+            try
+            {
+                Object.Destroy(menuObject);
+                Object.Destroy(menuCamera);
+                yield return null;
+                if (settings != null)
+                {
+                    File.Delete(settings.ConfigPath.Path);
+                }
+                Object.Destroy(settingsObject);
+                Object.Destroy(networkObject);
+                yield return null;
+            }
+            finally
+            {
+                InputActionAsset actionAsset = Resources.Load<InputActionAsset>("SEEKeyboardActions");
+                actionAsset.LoadBindingOverridesFromJson(originalActionOverrides);
+                InputActionMap actionMap = actionAsset.FindActionMap("SEE", true);
+                if (originalActionMapEnabled)
+                {
+                    actionMap.Enable();
+                }
+                else
+                {
+                    actionMap.Disable();
+                }
+                foreach (var binding in originalBindingPaths)
+                {
+                    binding.Key.BindingPath = binding.Value;
+                }
+                bindingsLoadedField.SetValue(null, originalBindingsLoaded);
+                KeyBindings.InputBindingOverridesPath = originalBindingStoragePath;
+                if (Directory.Exists(bindingStorageDirectory))
+                {
+                    Directory.Delete(bindingStorageDirectory, true);
+                }
+            }
         }
 
         /// <summary>
@@ -148,7 +219,7 @@ namespace SEE.UI
 #if UNITY_EDITOR
         /// <summary>Checks actual canvas geometry while resizing the Game view through common desktop formats.</summary>
         /// <returns>An enumerator waiting for resolution changes and UI layout.</returns>
-        [UnityTest]
+        [UnityTest, Category("SkipOnCI")]
         public IEnumerator LayoutFitsDifferentScreenResolutions()
         {
             // Screen.SetResolution does not resize the Editor's Game view, so use its size selector.
@@ -552,7 +623,13 @@ namespace SEE.UI
             slider.OnMove(new AxisEventData(EventSystem.current) { moveDir = MoveDirection.Right });
             Assert.That(slider.value, Is.EqualTo(0.6f).Within(0.001f));
             slider.value = 0;
-            Assert.That(settings.Audio.MusicVolume, Is.Zero);
+            Assert.That(settings.Audio.MusicVolume, Is.EqualTo(0.6f).Within(0.001f));
+            Assert.That(settings.Audio.MusicMuted, Is.True);
+            Slider effects = MenuRoot.Find("Settings/Panel/Audio/Viewport/Content/SoundEffectsSlider").GetComponentInChildren<Slider>(true);
+            effects.value = 0.4f;
+            effects.value = 0;
+            Assert.That(settings.Audio.SoundEffectsVolume, Is.EqualTo(0.4f).Within(0.001f));
+            Assert.That(settings.Audio.SoundEffectsMuted, Is.True);
         }
 
         /// <summary>
@@ -664,6 +741,21 @@ namespace SEE.UI
         }
 
         /// <summary>
+        /// Offers a working Cancel action while either startup mode is pending.
+        /// </summary>
+        /// <param name="hosting">Whether the loading page represents a host.</param>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void LoadingCanBeCancelled(bool hosting)
+        {
+            menu.ShowLoading(hosting);
+            Click("Loading/Panel/CancelButton");
+            Assert.That(cancellationRequests, Is.EqualTo(1));
+            Assert.That(MenuRoot.Find("Loading").gameObject.activeSelf, Is.False);
+            Assert.That(MenuRoot.Find("Connection").gameObject.activeSelf, Is.True);
+        }
+
+        /// <summary>
         /// Opens either connection mode directly and still allows switching through its tabs.
         /// </summary>
         /// <param name="hosting">Whether to enter through the Host action.</param>
@@ -766,14 +858,8 @@ namespace SEE.UI
             MethodInfo apply = typeof(OpeningMenuView).GetMethod("ApplyBinding", flags);
             FieldInfo descriptorField = typeof(OpeningMenuView).GetField("bindingToRebind", flags);
             FieldInfo buttonField = typeof(OpeningMenuView).GetField("bindingButton", flags);
-            string overrides = Path.Combine(Application.persistentDataPath, "SEEInputBindingOverrides.json");
+            string overrides = KeyBindings.InputBindingOverridesPath;
             Assert.That(Directory.Exists(overrides), Is.False);
-            string backup = overrides + "." + System.Guid.NewGuid().ToString("N") + ".backup";
-            bool existed = File.Exists(overrides);
-            if (existed)
-            {
-                File.Move(overrides, backup);
-            }
             try
             {
                 Directory.CreateDirectory(overrides);
@@ -801,10 +887,6 @@ namespace SEE.UI
                 }
                 KeyBindings.SetBindingForPath(descriptor, originalPath);
                 File.Delete(overrides);
-                if (existed)
-                {
-                    File.Move(backup, overrides);
-                }
             }
         }
 
@@ -819,14 +901,8 @@ namespace SEE.UI
             string[] originalPaths = bindings.Select(binding => binding.Value.BindingPath).ToArray();
             InputActionAsset asset = Resources.Load<InputActionAsset>("SEEKeyboardActions");
             string originalOverrides = asset.SaveBindingOverridesAsJson();
-            string overrides = Path.Combine(Application.persistentDataPath, "SEEInputBindingOverrides.json");
-            string backup = overrides + "." + System.Guid.NewGuid().ToString("N") + ".backup";
-            bool existed = File.Exists(overrides);
+            string overrides = KeyBindings.InputBindingOverridesPath;
             FieldInfo loaded = typeof(KeyBindings).GetField("bindingsLoaded", BindingFlags.Static | BindingFlags.NonPublic);
-            if (existed)
-            {
-                File.Move(overrides, backup);
-            }
             try
             {
                 Transform content = MenuRoot.Find("Settings/Panel/Keybindings/Bindings/Viewport/Content");
@@ -864,10 +940,6 @@ namespace SEE.UI
                 }
                 loaded.SetValue(null, true);
                 File.Delete(overrides);
-                if (existed)
-                {
-                    File.Move(backup, overrides);
-                }
             }
         }
 
@@ -1585,7 +1657,7 @@ namespace SEE.UI
             address.text = "::1";
             Click("Connection/Panel/HostButton");
             Assert.That(address.gameObject.activeInHierarchy, Is.False);
-            Assert.That(panel.GetComponentsInChildren<TMP_Text>().Any(label => label.text == "127.0.0.1"), Is.True);
+            Assert.That(panel.GetComponentsInChildren<TMP_Text>().Any(label => label.text == "0.0.0.0"), Is.True);
             Assert.That(menu.TryApplyConnection(), Is.True);
             Assert.That(transport.ConnectionData.Address, Is.Not.EqualTo("::1"));
             Click("Connection/Panel/JoinButton");

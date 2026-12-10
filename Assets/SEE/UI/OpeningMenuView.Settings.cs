@@ -114,11 +114,14 @@ namespace SEE.UI
             SEE.UserSettings.Audio audio = userSettings.Audio;
             Volume(content, "Sound Effects", 20, audio.SoundEffectsMuted ? 0 : audio.SoundEffectsVolume, value =>
             {
-                audio.SoundEffectsVolume = value;
+                if (value > 0)
+                {
+                    audio.SoundEffectsVolume = value;
+                }
                 audio.SoundEffectsMuted = value <= 0;
                 if (ActiveAudioManager is { } manager)
                 {
-                    manager.SoundEffectsVolume = value;
+                    manager.SoundEffectsVolume = audio.SoundEffectsVolume;
                     manager.SoundEffectsMuted = audio.SoundEffectsMuted;
                 }
             });
@@ -135,11 +138,14 @@ namespace SEE.UI
             });
             Volume(content, "Music", 220, audio.MusicMuted ? 0 : audio.MusicVolume, value =>
             {
-                audio.MusicVolume = value;
+                if (value > 0)
+                {
+                    audio.MusicVolume = value;
+                }
                 audio.MusicMuted = value <= 0;
                 if (ActiveAudioManager is { } manager)
                 {
-                    manager.MusicVolume = value;
+                    manager.MusicVolume = audio.MusicVolume;
                     manager.MusicMuted = audio.MusicMuted;
                 }
             });
@@ -256,6 +262,7 @@ namespace SEE.UI
             Dropdown(audioContent, "Microphone", 900, 320, 440, options, selected, index =>
             {
                 microphone.MicrophoneDevice = index == 0 ? string.Empty : devices[index - 1];
+                VoiceChat.ApplyMicrophoneDevice(microphone.MicrophoneDevice, userSettings.VoiceChat);
                 dirty = true;
             });
         }
