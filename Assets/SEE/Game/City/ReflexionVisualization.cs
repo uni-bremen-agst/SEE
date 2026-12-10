@@ -347,16 +347,36 @@ namespace SEE.Game.City
                 // TODO: In the future, the GraphRenderer should be an observer to the Graph,
                 //       so that these cases are handled properly.
 
-                // If edge was just recently added, we have to wait until its GameObject is created.
-                // This should be the case by the end of this frame.
-                // The expression "o is { } go" is a pattern matching expression. It does two
-                // things at once: it checks if the variable o is not null, and if so, it
-                // assigns its value to a new, non-nullable variable named go.
-                // "is" is the C# pattern matching operator.
-                // "{ }" is an empty property pattern. In C#, a property pattern checks if an
-                // object has certain properties. An empty property pattern simply checks
-                // if the object exists at all—meaning it matches anything that is not null.
-                await UniTask.WaitUntil(() => edgeChange.Edge.GameObject() is { });
+                if (edgeChange.Edge.HasToggle(GraphElement.IsVirtualToggle))
+                {
+                    // Virtual edges are never drawn.
+                    return;
+                }
+
+                if (city.EdgeLayoutSettings.Kind == EdgeLayoutKind.None)
+                {
+                    // Edges are not drawn in this case except for those added individually by a user.
+                    // The GameObject of the latter is created by the end of this frame.
+                    await UniTask.Yield();
+                    if (edgeChange.Edge.GameObject() == null)
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    // If edge was just recently added, we have to wait until its GameObject is created.
+                    // This may take multiple frames if the city is currently being drawn. We stop waiting
+                    // if the edge is removed, if the city has got a new graph, or if this component
+                    // is destroyed.
+                    await UniTask.WaitUntil(() => edgeChange.Edge.GameObject() != null
+                                                  || edgeChange.Edge.ItsGraph != cityGraph,
+                                            cancellationToken: this.GetCancellationTokenOnDestroy());
+                    if (edgeChange.Edge.ItsGraph != cityGraph)
+                    {
+                        return;
+                    }
+                }
                 edge = edgeChange.Edge.GameObject();
             }
 
