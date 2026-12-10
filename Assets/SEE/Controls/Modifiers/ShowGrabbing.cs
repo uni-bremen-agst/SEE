@@ -1,4 +1,5 @@
 ﻿using UnityEngine;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.Modifiers
 {

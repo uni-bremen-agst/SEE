@@ -1,4 +1,5 @@
-﻿using SEE.Extensions;
+﻿using SEE.Controls.KeyActions;
+using SEE.Extensions;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.ActionHelpers;
 using SEE.Game.Drawable.Configurations;
@@ -9,6 +10,7 @@ using SEE.UI.Menu.Drawable.Shapes;
 using SEE.Utils;
 using System.Collections.Generic;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
 {
@@ -248,7 +250,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
                 lineOperation.AddPoint(Shape, Surface, lineCapController);
 
                 /// With left shift key can the loop option of the shape menu be toggled.
-                if (Input.GetKeyDown(KeyCode.LeftShift))
+                if (KeyBindings.IsKeyDown(InputKey.LeftShift))
                 {
                     ShapeMenu.SetBoolValue(!ShapeMenu.GetBoolValue());
                 }

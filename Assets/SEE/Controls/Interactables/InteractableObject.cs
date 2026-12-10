@@ -10,7 +10,7 @@ using SEE.Game;
 using SEE.Game.Avatars;
 using SEE.UserSettings;
 
-namespace SEE.Controls
+namespace SEE.Controls.Interactables
 {
     /// <summary>
     /// <see cref="InteractableObject"/> components can be attached to

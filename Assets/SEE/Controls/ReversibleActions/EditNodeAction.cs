@@ -1,12 +1,13 @@
-﻿using SEE.Graphs;
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
+using SEE.Graphs;
+using SEE.Controls.Interactables;
 using SEE.SceneManipulation;
 using SEE.Extensions;
 using SEE.Net.Actions.GraphElement;
 using SEE.UI.PropertyDialog;
 using SEE.Utils;
-using System;
-using System.Collections.Generic;
-using UnityEngine;
 using SEE.GraphElementRefs;
 using SEE.Controls.KeyActions;
 
@@ -99,7 +100,7 @@ namespace SEE.Controls.ReversibleActions
             {
                 case ProgressState.NoNodeSelected:
                     // FIXME: Needs adaptation for VR where no mouse is available.
-                    if (Input.GetMouseButtonDown(0)
+                    if (KeyBindings.IsMouseButtonDown(0)
                         && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef _) == HitGraphElement.Node)
                     {
                         // the hit object is the node to be edited

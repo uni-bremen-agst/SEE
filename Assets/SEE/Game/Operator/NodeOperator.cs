@@ -1,5 +1,9 @@
 using DG.Tweening;
-using SEE.Controls;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Assertions;
 using SEE.Graphs;
 using SEE.Game.City;
 using SEE.Extensions;
@@ -7,12 +11,7 @@ using SEE.GraphElementRefs;
 using SEE.Layout;
 using SEE.SceneManipulation;
 using SEE.Graphs.Reflexion;
-using SEE.Utils;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using UnityEngine;
-using UnityEngine.Assertions;
+using SEE.Controls.Interactables;
 
 namespace SEE.Game.Operator
 {
