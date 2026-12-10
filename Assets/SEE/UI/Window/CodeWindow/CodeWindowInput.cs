@@ -77,6 +77,12 @@ namespace SEE.UI.Window.CodeWindow
         private static readonly char[] newlineCharacters = { '\r', '\n' };
 
         /// <summary>
+        /// Strings separating two lines. "\r\n" must come first: <see cref="string.Split(string[], StringSplitOptions)"/>
+        /// uses the first matching separator, so it would otherwise be treated as two newlines.
+        /// </summary>
+        private static readonly string[] newlineStrings = { "\r\n", "\r", "\n" };
+
+        /// <summary>
         /// Populates the code window with the content of the given token stream.
         /// </summary>
         /// <param name="tokens">Stream of tokens representing the source code of this code window.</param>
@@ -205,12 +211,6 @@ namespace SEE.UI.Window.CodeWindow
             // Handles a token which may contain newlines and adds its syntax-highlighted content to the code window.
             void HandleToken(SEEToken token)
             {
-                string[] newlineStrings = newlineCharacters.Select(x => x.ToString()).Concat(new[]
-                {
-                    // Apart from the characters themselves, we also want to look for the concatenation of them
-                    newlineCharacters.Aggregate("", (s, c) => s + c),
-                    newlineCharacters.Aggregate("", (s, c) => c + s)
-                }).ToArray();
                 string[] tokenLines = token.Text.Split(newlineStrings, StringSplitOptions.None);
                 bool firstRun = true;
                 foreach (string line in tokenLines)
