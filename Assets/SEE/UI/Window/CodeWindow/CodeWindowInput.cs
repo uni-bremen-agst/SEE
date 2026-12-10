@@ -419,6 +419,9 @@ namespace SEE.UI.Window.CodeWindow
         public async UniTask EnterFromFileAsync(string filename)
         {
             FilePath = filename;
+            // Must be set before any early return, so that nobody marks a line in a window whose file could not
+            // be loaded: the window is destroyed only at the end of the frame.
+            IsLoading = true;
 
             // Try to read the file, otherwise display the error message.
             if (!File.Exists(filename))
@@ -428,7 +431,6 @@ namespace SEE.UI.Window.CodeWindow
                 return;
             }
 
-            IsLoading = true;
             text = "<color=\"orange\">Loading code window text...</color>";
             lines = 1;
 
