@@ -1,4 +1,6 @@
-﻿using NUnit.Framework;
+﻿using Dissonance;
+using Dissonance.Networking;
+using NUnit.Framework;
 using SEE.Game.Avatars;
 using SEE.Net.Actions.Table;
 using SEE.UserSettings;
@@ -92,6 +94,64 @@ namespace SEE.Net
             Assert.That(Network.ActionNetworkInst.fragmentsGatherer.ContainsKey(packetId), Is.False,
                         "A fragment from the previous session remains stored.");
             Debug.Log("[TestRestart] Finished.\n");
+        }
+
+        /// <summary>
+        /// Verifies that Dissonance is suspended before Netcode releases its messaging infrastructure.
+        /// Also verifies that the surviving network component can be restored.
+        /// </summary>
+        /// <returns>An enumerator that completes after shutdown and restoration have been verified.</returns>
+        [UnityTest]
+        public IEnumerator TestDissonanceNetworkShutdown()
+        {
+            yield return AssertHostReady();
+
+            NetworkManager manager = NetworkManager.Singleton;
+            DissonanceComms comms = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>();
+            Assert.That(comms != null, Is.True, "The Dissonance component is missing.");
+            Behaviour voiceNetwork = comms.GetComponent<ICommsNetwork>() as Behaviour;
+            Assert.That(voiceNetwork != null && voiceNetwork.isActiveAndEnabled, Is.True,
+                        "The Dissonance network component is not active.");
+
+            bool preShutdownObserved = false;
+            bool messagingAvailable = false;
+            bool voiceNetworkSuspended = false;
+            manager.OnPreShutdown += ObservePreShutdown;
+            try
+            {
+                manager.Shutdown();
+                float deadline = Time.realtimeSinceStartup + 10f;
+                while (manager.ShutdownInProgress && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+
+                Assert.That(manager.ShutdownInProgress || manager.IsListening, Is.False,
+                            "The network did not shut down.");
+                Assert.That(preShutdownObserved, Is.True, "The pre-shutdown callback was not invoked.");
+                Assert.That(messagingAvailable, Is.True, "The messaging infrastructure was already released.");
+                Assert.That(voiceNetworkSuspended, Is.True, "Dissonance was not suspended before shutdown.");
+                Assert.That(voiceNetwork != null && !voiceNetwork.enabled, Is.True,
+                            "The Dissonance network component did not remain suspended.");
+
+                VoiceChat.ResumeNetwork();
+                Assert.That(voiceNetwork.isActiveAndEnabled, Is.True,
+                            "The surviving Dissonance network component was not restored.");
+            }
+            finally
+            {
+                manager.OnPreShutdown -= ObservePreShutdown;
+            }
+
+            /// <summary>
+            /// Records the state after the production pre-shutdown callback has run.
+            /// </summary>
+            void ObservePreShutdown()
+            {
+                preShutdownObserved = true;
+                messagingAvailable = manager.CustomMessagingManager != null;
+                voiceNetworkSuspended = voiceNetwork != null && !voiceNetwork.enabled;
+            }
         }
 
         /// <summary>

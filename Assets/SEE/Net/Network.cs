@@ -466,10 +466,11 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Initializes the game.
+        /// Initializes the game and restores the Dissonance network component suspended during the previous shutdown.
         /// </summary>
         private void InitializeGame()
         {
+            VoiceChat.ResumeNetwork();
             if (NetworkManager.Singleton.IsHost && NetworkManager.Singleton.IsClient)
             {
                 TracingHelperService.Initialize(SEE.UserSettings.UserSetting.Instance.Player.PlayerName);
@@ -478,7 +479,8 @@ namespace SEE.Net
 
             if (HostServer)
             {
-                foreach (AbstractSEECity city in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(FindObjectsSortMode.None))
+                foreach (AbstractSEECity city in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(
+                    FindObjectsSortMode.None))
                 {
                     if (city is SEECity seeCity)
                     {
@@ -501,6 +503,7 @@ namespace SEE.Net
             UnregisterNetworkCallbacks();
             registeredNetworkManager = networkManager;
             networkManager.OnServerStarted += OnServerStarted;
+            networkManager.OnPreShutdown += VoiceChat.SuspendNetwork;
             networkManager.OnClientStopped += OnNetworkStopped;
             networkManager.OnServerStopped += OnNetworkStopped;
             NetworkManager.OnDestroying += OnNetworkManagerDestroying;
@@ -516,6 +519,7 @@ namespace SEE.Net
             if (!ReferenceEquals(registeredNetworkManager, null))
             {
                 registeredNetworkManager.OnServerStarted -= OnServerStarted;
+                registeredNetworkManager.OnPreShutdown -= VoiceChat.SuspendNetwork;
                 registeredNetworkManager.OnClientConnectedCallback -= OnClientConnectedCallbackForServer;
                 registeredNetworkManager.OnClientDisconnectCallback -= OnClientDisconnectCallbackForServer;
                 registeredNetworkManager.OnClientConnectedCallback -= OnClientConnectedCallback;
