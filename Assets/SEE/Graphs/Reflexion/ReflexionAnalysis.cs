@@ -996,7 +996,9 @@ namespace SEE.Graphs.Reflexion
 
             if (archSource == null || archTarget == null)
             {
-                // source or target are not mapped; so we cannot do anything
+                // Source or target is not mapped, so the dependency is unmapped.
+                // Transition notifies the observers (e.g., to color the edge).
+                Transition(implementationDependency, State.Unmapped);
                 return;
             }
 
