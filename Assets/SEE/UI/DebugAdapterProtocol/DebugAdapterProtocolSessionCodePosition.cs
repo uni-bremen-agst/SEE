@@ -91,12 +91,14 @@ namespace SEE.UI.DebugAdapterProtocol
                 codeWindow.Title = Path.GetFileName(lastCodePath);
                 codeWindow.EnterFromFileAsync(lastCodePath).Forget();
                 manager.AddWindow(codeWindow);
-                codeWindow.OnComponentInitialized += Mark;
+                codeWindow.OnComponentInitialized += MarkWhenLoaded;
                 codeWindow.OnComponentInitialized += MakeActive;
             }
             else
             {
-                Mark();
+                // The window may have been opened only recently (by the debugger or from the city),
+                // in which case its file may still be loading.
+                MarkWhenLoaded();
                 MakeActive();
             }
             if (lastHighlighted && highlightDuration > 0)
@@ -114,6 +116,38 @@ namespace SEE.UI.DebugAdapterProtocol
                     manager.ActiveWindow = codeWindow;
                 }
             }
+
+            // Marks the line immediately if the file is already loaded, otherwise as soon as it is.
+            // Marking it earlier would address the single line of the "Loading..." text.
+            void MarkWhenLoaded()
+            {
+                if (codeWindow.IsLoading)
+                {
+                    MarkAfterLoadingAsync().Forget();
+                }
+                else
+                {
+                    Mark();
+                }
+            }
+
+            async UniTaskVoid MarkAfterLoadingAsync()
+            {
+                await UniTask.WaitWhile(() => IsStillCurrent() && codeWindow.IsLoading);
+                if (IsStillCurrent())
+                {
+                    Mark();
+                }
+            }
+
+            // Whether the line still needs to be marked in the code window. This is not the case if, in the
+            // meantime, the session has ended, the window was closed (it also destroys itself if the file
+            // cannot be read), the execution has continued, or the debugger has stopped in another file.
+            bool IsStillCurrent()
+            {
+                return this != null && codeWindow != null && lastCodeWindow == codeWindow && !IsRunning;
+            }
+
             void Mark()
             {
                 if (scroll)

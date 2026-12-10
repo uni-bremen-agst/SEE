@@ -270,14 +270,27 @@ namespace SEE.Controls.ReversibleActions
         /// </summary>
         /// <param name="graphElementRef">The graph element to get the CodeWindow for.</param>
         /// <param name="ContentTextEntered">Action to be executed after the CodeWindow has been filled
-        /// with its content.</param>
+        /// with its content. Will not be executed if the content could not be loaded.</param>
         /// <returns>New CodeWindow showing the code range of the given graph element.</returns>
         public static CodeWindow ShowCode(GraphElementRef graphElementRef, Action<CodeWindow> ContentTextEntered = null)
         {
             GraphElement graphElement = graphElementRef.Elem;
             CodeWindow codeWindow = GetOrCreateCodeWindow(graphElementRef, graphElement.Filename);
-            EnterWindowContent().ContinueWith(() => ContentTextEntered?.Invoke(codeWindow));
+            EnterWindowContent().ContinueWith(() =>
+            {
+                if (HasContent())
+                {
+                    ContentTextEntered?.Invoke(codeWindow);
+                }
+            });
             return codeWindow;
+
+            // Whether the code window shows its actual content. This is not the case if the window was closed
+            // in the meantime or if its file could not be loaded.
+            bool HasContent()
+            {
+                return codeWindow != null && !codeWindow.IsLoading;
+            }
 
             async UniTask EnterWindowContent()
             {
@@ -298,9 +311,14 @@ namespace SEE.Controls.ReversibleActions
                 {
                     await codeWindow.EnterFromFileAsync(GetPath(graphElement).absolutePlatformPath);
                 }
+                else if (codeWindow.IsLoading)
+                {
+                    // The window is already open, but its file is still being loaded.
+                    await UniTask.WaitWhile(() => codeWindow != null && codeWindow.IsLoading);
+                }
 
                 // Pass line number to automatically scroll to it, if it exists
-                if (graphElement.SourceLine is { } line)
+                if (HasContent() && graphElement.SourceLine is { } line)
                 {
                     codeWindow.ScrolledVisibleLine = line;
                 }

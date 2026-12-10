@@ -109,6 +109,13 @@ namespace SEE.UI.Window.CodeWindow
         public bool ContainsText => text != null;
 
         /// <summary>
+        /// Whether <see cref="EnterFromFileAsync"/> is still loading the file, that is, whether the code window
+        /// shows only a placeholder text. Lines of the file must not be marked or scrolled to until then.
+        /// Remains true if the file could not be loaded, because the placeholder is never replaced in that case.
+        /// </summary>
+        public bool IsLoading { get; private set; }
+
+        /// <summary>
         /// Visually highlights the line number at the given <paramref name="lineNumber"/> and scrolls to it.
         /// Will also unhighlight any other line. Sets <see cref="markedLine"/> to <paramref name="lineNumber"/>.
         /// Clears the markers for line numbers smaller than 1.
@@ -235,6 +242,12 @@ namespace SEE.UI.Window.CodeWindow
 
         #region Value Object
 
+        /// <summary>
+        /// The visible line most recently received over the network while the file was still loading.
+        /// Will be scrolled to once the file is loaded.
+        /// </summary>
+        private int receivedVisibleLine = 1;
+
         protected override void InitializeFromValueObject(WindowValues valueObject)
         {
             if (valueObject is not CodeWindowValues codeValues)
@@ -244,7 +257,8 @@ namespace SEE.UI.Window.CodeWindow
 
             if (codeValues.Path != null)
             {
-                EnterFromFileAsync(codeValues.Path).ContinueWith(() => ScrolledVisibleLine = codeValues.VisibleLine).Forget();
+                receivedVisibleLine = codeValues.VisibleLine;
+                EnterFromFileAsync(codeValues.Path).ContinueWith(ScrollToReceivedLine).Forget();
             }
             else if (codeValues.Text != null)
             {
@@ -255,6 +269,16 @@ namespace SEE.UI.Window.CodeWindow
             {
                 throw new ArgumentException("Invalid value object. Either FilePath or Text must not be null.");
             }
+            return;
+
+            void ScrollToReceivedLine()
+            {
+                // If the file could not be loaded, there is nothing to scroll to.
+                if (this != null && !IsLoading)
+                {
+                    ScrolledVisibleLine = receivedVisibleLine;
+                }
+            }
         }
 
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
@@ -263,7 +287,14 @@ namespace SEE.UI.Window.CodeWindow
             {
                 throw new UnsupportedTypeException(typeof(CodeWindowValues), valueObject.GetType());
             }
-            ScrolledVisibleLine = codeValues.VisibleLine;
+            if (IsLoading)
+            {
+                receivedVisibleLine = codeValues.VisibleLine;
+            }
+            else
+            {
+                ScrolledVisibleLine = codeValues.VisibleLine;
+            }
             // TODO: Text merge between windowValue.Text and window.Text
         }
 
