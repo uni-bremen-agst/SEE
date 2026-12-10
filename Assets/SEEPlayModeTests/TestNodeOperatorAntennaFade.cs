@@ -79,7 +79,7 @@ namespace SEE.Game.Operator
             List<Renderer> found = NodeOperator.AntennaRenderers(gameNode).ToList();
 
             Assert.That(found, Is.EquivalentTo(segments));
-            Assert.That(found, Does.Not.Contain(gameNode.GetComponent<Renderer>()));
+            Assert.That(found, Has.No.Member(gameNode.GetComponent<Renderer>()));
         }
 
         /// <summary>
@@ -105,7 +105,7 @@ namespace SEE.Game.Operator
 
             Assert.That(found, Is.EquivalentTo(parentSegments));
             Assert.That(found.Intersect(childSegments), Is.Empty);
-            Assert.That(found, Does.Not.Contain(marker.GetComponent<Renderer>()));
+            Assert.That(found, Has.No.Member(marker.GetComponent<Renderer>()));
             Assert.That(NodeOperator.AntennaRenderers(child).ToList(), Is.EquivalentTo(childSegments));
         }
 
