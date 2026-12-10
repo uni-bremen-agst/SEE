@@ -109,6 +109,13 @@ namespace SEE.UI.Window.CodeWindow
         public bool ContainsText => text != null;
 
         /// <summary>
+        /// Whether <see cref="EnterFromFileAsync"/> is still loading the file, that is, whether the code window
+        /// shows only a placeholder text. Lines of the file must not be marked or scrolled to until then.
+        /// Remains true if the file could not be loaded, because the placeholder is never replaced in that case.
+        /// </summary>
+        public bool IsLoading { get; private set; }
+
+        /// <summary>
         /// Visually highlights the line number at the given <paramref name="lineNumber"/> and scrolls to it.
         /// Will also unhighlight any other line. Sets <see cref="markedLine"/> to <paramref name="lineNumber"/>.
         /// Clears the markers for line numbers smaller than 1.

@@ -428,6 +428,7 @@ namespace SEE.UI.Window.CodeWindow
                 return;
             }
 
+            IsLoading = true;
             text = "<color=\"orange\">Loading code window text...</color>";
             lines = 1;
 
@@ -473,6 +474,7 @@ namespace SEE.UI.Window.CodeWindow
                     await UniTask.Yield(); // Wait one frame for the text meshes to be updated.
                     SetupBreakpoints();
                 }
+                IsLoading = false;
 
                 if (go != null && go.TryGetComponentOrLog(out AbstractSEECity city))
                 {
