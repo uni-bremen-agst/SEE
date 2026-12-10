@@ -360,6 +360,85 @@ namespace SEE.Tools.Architecture
             AssertEventCountEquals<EdgeEvent>(0, ChangeType.Removal, ignorePropagated: false);
         }
 
+        /// <summary>
+        /// Adds an implementation edge i1 -> i2 where at least one of i1 and i2 is not mapped.
+        /// Expected result: the edge is unmapped, observers are informed exactly once about this
+        /// state change, and nothing is propagated to the architecture.
+        /// </summary>
+        /// <param name="mapSource">Whether i1 is mapped.</param>
+        /// <param name="mapTarget">Whether i2 is mapped.</param>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void TestAddUnmappedImplementationEdge(bool mapSource, bool mapTarget)
+        {
+            // We want to start with fresh empty graphs (Setup creates filled ones)
+            graph = new ReflexionGraph("DUMMYBASEPATH");
+            SetupReflexion();
+
+            Node a1 = NewNode(true, "a1", "Component");
+            Node i1 = NewNode(false, "i1", "Routine");
+            Node i2 = NewNode(false, "i2", "Routine");
+            if (mapSource)
+            {
+                graph.AddMapsToEdge(i1, a1);
+            }
+            if (mapTarget)
+            {
+                graph.AddMapsToEdge(i2, a1);
+            }
+            ResetEvents();
+
+            Edge edge = NewEdge(i1, i2, call);
+
+            Assert.That(edge.State(), Is.EqualTo(State.Unmapped));
+            AssertSingleEdgeChange(edge, State.Undefined, State.Unmapped);
+            // Includes propagated edges, that is, there must not be any.
+            AssertEventCountEquals<EdgeEvent>(1, ChangeType.Addition, ignorePropagated: false);
+            Assert.That(changes.Count, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Adds an architecture edge a1 -> a2 not covered by any implementation edge.
+        /// Expected result: the edge is absent and observers are informed exactly once about this
+        /// state change. The old state is Specified and not Undefined. Observers must not rely on
+        /// Undefined to detect newly added architecture edges.
+        /// </summary>
+        [Test]
+        public void TestAddAbsentArchitectureEdge()
+        {
+            // We want to start with fresh empty graphs (Setup creates filled ones)
+            graph = new ReflexionGraph("DUMMYBASEPATH");
+            SetupReflexion();
+
+            Node a1 = NewNode(true, "a1", "Component");
+            Node a2 = NewNode(true, "a2", "Component");
+            ResetEvents();
+
+            Edge edge = NewEdge(a1, a2, call);
+
+            Assert.That(edge.State(), Is.EqualTo(State.Absent));
+            AssertSingleEdgeChange(edge, State.Specified, State.Absent);
+            AssertEventCountEquals<EdgeEvent>(1, ChangeType.Addition, ReflexionSubgraphs.Architecture);
+            Assert.That(changes.Count, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// Asserts that there is exactly one <see cref="EdgeChange"/> and that it reports that
+        /// <paramref name="edge"/> changed from <paramref name="oldState"/> to <paramref name="newState"/>.
+        /// </summary>
+        /// <param name="edge">The edge expected to have changed.</param>
+        /// <param name="oldState">The expected old state.</param>
+        /// <param name="newState">The expected new state.</param>
+        private void AssertSingleEdgeChange(Edge edge, State oldState, State newState)
+        {
+            AssertEventCountEquals<EdgeChange>(1);
+            EdgeChange edgeChange = changes.OfType<EdgeChange>().Single();
+            Assert.That(edgeChange.Edge, Is.SameAs(edge));
+            Assert.That(edgeChange.OldState, Is.EqualTo(oldState));
+            Assert.That(edgeChange.NewState, Is.EqualTo(newState));
+        }
+
         [Test]
         public void TestSimpleImplEdgeChange()
         {

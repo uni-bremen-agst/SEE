@@ -163,7 +163,7 @@ namespace SEE.UI.Window.CodeWindow
             }
 
             Dictionary<int, SourceBreakpoint> fileBreakpoints = DebugBreakpointManager.Breakpoints.GetValueOrDefault(FilePath.Replace("/", "\\"));
-            for (int i = 0; i <= lines; i++)
+            for (int i = 0; i < lines; i++)
             {
                 int line = i + 1;
 
@@ -497,13 +497,7 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointAdded(string path, int line)
         {
-            if (path == FilePath.Replace("/", "\\"))
-            {
-                GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
-
-                TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorActive;
-            }
+            SetBreakpointColor(path, line, breakpointColorActive);
         }
 
         /// <summary>
@@ -513,12 +507,26 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointRemoved(string path, int line)
         {
-            if (path == FilePath)
+            SetBreakpointColor(path, line, breakpointColorInactive);
+        }
+
+        /// <summary>
+        /// Sets the color of the breakpoint at the given <paramref name="line"/> if this code window
+        /// shows the file at the given <paramref name="path"/>. Otherwise, nothing happens.
+        /// </summary>
+        /// <param name="path">The file path as used by <see cref="DebugBreakpointManager"/>,
+        /// i.e., with backslashes as separators.</param>
+        /// <param name="line">The source code line.</param>
+        /// <param name="color">The new color of the breakpoint.</param>
+        private void SetBreakpointColor(string path, int line, UnityEngine.Color color)
+        {
+            // FilePath is null if this code window does not show a file. Such windows have no breakpoints.
+            if (FilePath != null && path == FilePath.Replace("/", "\\"))
             {
                 GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
 
                 TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorInactive;
+                buttonMesh.color = color;
             }
         }
     }

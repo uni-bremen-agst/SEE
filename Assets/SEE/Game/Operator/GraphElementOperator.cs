@@ -1,7 +1,6 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using HighlightPlus;
-using SEE.Graphs;
 using SEE.Game.City;
 using SEE.Extensions;
 using SEE.Factories;
@@ -269,7 +268,7 @@ namespace SEE.Game.Operator
         {
             if (!useAlpha)
             {
-                using IEnumerator<float> alphas = AsEnumerable(targetColor).Select(c => c.a).GetEnumerator();
+                using IEnumerator<float> alphas = AsEnumerable(TargetColor).Select(c => c.a).GetEnumerator();
                 targetColor = ModifyColor(targetColor, c =>
                 {
                     // Use alpha values from the current color.
