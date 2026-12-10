@@ -163,7 +163,7 @@ namespace SEE.UI.Window.CodeWindow
             }
 
             Dictionary<int, SourceBreakpoint> fileBreakpoints = DebugBreakpointManager.Breakpoints.GetValueOrDefault(FilePath.Replace("/", "\\"));
-            for (int i = 0; i <= lines; i++)
+            for (int i = 0; i < lines; i++)
             {
                 int line = i + 1;
 

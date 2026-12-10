@@ -103,7 +103,8 @@ namespace SEE.UI.Window.CodeWindow
 
             // Unsurprisingly, each newline token corresponds to a new line.
             // However, we need to also add "hidden" newlines contained in other tokens, e.g. block comments.
-            int assumedLines = tokenList.Count(x => x.TokenType.Equals(TokenType.Newline))
+            // The first line is not preceded by a newline, hence, there is one more line than there are newlines.
+            int assumedLines = 1 + tokenList.Count(x => x.TokenType.Equals(TokenType.Newline))
                 + tokenList.Where(x => !x.TokenType.Equals(TokenType.Newline))
                            .Aggregate(0, (i, token) => i + token.Text.Count(x => x == '\n'));
             // Needed padding is the number of lines, because the line number will be at most this long.
@@ -140,9 +141,9 @@ namespace SEE.UI.Window.CodeWindow
             // End any issue marking that may still be open.
             EndIssueSegment();
 
-            // Lines are equal to number of newlines, including the initial newline.
+            // Newlines separate lines, hence, there is one more line than there are newlines.
             text = builder.ToString();
-            lines = text.Count(x => x.Equals('\n')); // No more weird CRLF shenanigans are present at this point.
+            lines = text.Count(x => x.Equals('\n')) + 1; // No more weird CRLF shenanigans are present at this point.
             text = text.TrimStart('\n'); // Remove leading newline.
 
             # region Local Functions
