@@ -423,6 +423,11 @@ namespace SEE.Game.CityRendering
             else
             {
                 Portal.SetPortal(portalRoot, parent, Portal.IncludeDescendants.AllDescendants);
+                // The edges are children of rootGameNode, which is not a descendant of parent here.
+                foreach (GameObject edge in edgeLayouts)
+                {
+                    Portal.SetPortal(portalRoot, edge);
+                }
             }
 
             // Add light to simulate emissive effect
