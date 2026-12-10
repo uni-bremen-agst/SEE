@@ -402,7 +402,10 @@ namespace SEE.Game.CityRendering
             {
                 try
                 {
-                    edgeLayouts = await EdgeLayoutAsync(EdgeLayoutNodes(), rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
+                    // Only the edges of the nodes in graph are to be drawn. EdgeLayoutNodes() may contain an
+                    // additional root whose edges do not belong to graph.
+                    edgeLayouts = await EdgeLayoutAsync(EdgeLayoutNodes(), ConnectingEdges(gameNodes.Values),
+                                                        rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
                 }
                 catch (OperationCanceledException)
                 {
