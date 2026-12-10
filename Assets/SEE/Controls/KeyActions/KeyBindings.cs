@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,6 +9,9 @@ using UnityEngine.InputSystem.Controls;
 using UnityEngine.InputSystem.Layouts;
 using UnityEngine.InputSystem.Utilities;
 
+/// <summary>
+/// Keyboard actions, binding persistence and their tests.
+/// </summary>
 namespace SEE.Controls.KeyActions
 {
     /// <summary>
@@ -28,8 +31,11 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         private static readonly string keyBindingsPath = Application.dataPath + "/StreamingAssets/KeyBindings.json";
 
-        /// <summary>Path to the persisted Input System binding overrides. These were overridden by the user.</summary>
-        private static readonly string inputBindingOverridesPath = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
+        /// <summary>
+        /// The non-null path used to load and save Input System binding overrides.
+        /// Configure it before loading bindings when using a separate settings profile.
+        /// </summary>
+        internal static string InputBindingOverridesPath { get; set; } = Application.persistentDataPath + "/SEEInputBindingOverrides.json";
 
         /// <summary>
         /// Mapping of every <see cref="KeyAction"/> onto its currently
@@ -329,14 +335,14 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>Applies registered descriptor paths as overrides to the action map.</summary>
-        /// <remarks>Actions without a valid descriptor path are left unchanged.</remarks>
+        /// <remarks>Null paths leave actions unchanged; empty paths unbind them.</remarks>
         private static void ApplyRegisteredBindingPaths()
         {
             InputActionMap actionMap = GetInputActionMap();
             foreach (KeyValuePair<KeyAction, KeyActionDescriptor> binding in keyBindings)
             {
                 InputAction action = actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false);
-                if (action == null || action.bindings.Count == 0 || string.IsNullOrEmpty(binding.Value.BindingPath))
+                if (action == null || action.bindings.Count == 0 || binding.Value.BindingPath == null)
                 {
                     continue;
                 }
@@ -357,7 +363,7 @@ namespace SEE.Controls.KeyActions
                 Version = 1,
                 Overrides = inputActionAsset.SaveBindingOverridesAsJson()
             };
-            System.IO.File.WriteAllText(inputBindingOverridesPath,
+            System.IO.File.WriteAllText(InputBindingOverridesPath,
                 JsonConvert.SerializeObject(data, Formatting.Indented));
         }
 
@@ -832,13 +838,17 @@ namespace SEE.Controls.KeyActions
 
         /// <summary>Applies and persists a new control path for a registered action.</summary>
         /// <param name="descriptor">Registered action descriptor to update.</param>
-        /// <param name="path">New Input System control path.</param>
+        /// <param name="path">New Input System control path, or an empty string to unbind the action.</param>
         /// <exception cref="ArgumentException">The descriptor has no matching Input System action.</exception>
         /// <exception cref="KeyMap.KeyBindingsExistsException">Another action already uses the path.</exception>
         /// <exception cref="System.IO.IOException">The updated overrides cannot be saved.</exception>
         /// <exception cref="UnauthorizedAccessException">The process cannot write the settings file.</exception>
         internal static void SetBindingForPath(KeyActionDescriptor descriptor, string path)
         {
+            if (path == null)
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
             LoadKeyBindings();
             if (!TryGetKeyActionForDescriptor(descriptor, out KeyAction keyAction))
             {
@@ -868,8 +878,8 @@ namespace SEE.Controls.KeyActions
         /// <exception cref="KeyMap.KeyBindingsExistsException">A fixed action uses <paramref name="path"/>.</exception>
         private static void CheckNotReserved(InputAction action, KeyActionDescriptor descriptor, string path)
         {
-            if (action.bindings.Count > 0
-                && string.Equals(action.bindings[0].path, path, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(path) || (action.bindings.Count > 0
+                && string.Equals(action.bindings[0].path, path, StringComparison.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -909,11 +919,11 @@ namespace SEE.Controls.KeyActions
 
             InputActionMap actionMap = GetInputActionMap();
             InitializeDescriptorsFromAssetDefaults(actionMap);
-            if (File.Exists(inputBindingOverridesPath))
+            if (File.Exists(InputBindingOverridesPath))
             {
                 try
                 {
-                    string storedOverrides = File.ReadAllText(inputBindingOverridesPath);
+                    string storedOverrides = File.ReadAllText(InputBindingOverridesPath);
                     BindingOverrideData storedData = JsonConvert.DeserializeObject<BindingOverrideData>(storedOverrides);
                     if (storedData != null && storedData.Version > 1)
                     {
@@ -983,7 +993,7 @@ namespace SEE.Controls.KeyActions
                 CopyEffectivePathsToDescriptors(actionMap);
                 List<InputAction> conflicting = keyBindings
                     .GroupBy(binding => binding.Value.BindingPath?.ToLowerInvariant())
-                    .Where(group => group.Key != null && group.Count() > 1)
+                    .Where(group => !string.IsNullOrEmpty(group.Key) && group.Count() > 1)
                     .SelectMany(group => group)
                     .Select(binding => actionMap.FindAction(binding.Key.ToString(), throwIfNotFound: false))
                     .Where(action => action != null && action.bindings.Count > 0
@@ -1006,7 +1016,8 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if at least two registered actions use the same path.</returns>
         private static bool HasDuplicateRegisteredPaths()
         {
-            return KeyMap.ContainsDuplicates(keyBindings.Select(binding => binding.Value.BindingPath?.ToLowerInvariant()));
+            return KeyMap.ContainsDuplicates(keyBindings.Select(binding => binding.Value.BindingPath?.ToLowerInvariant())
+                .Where(path => !string.IsNullOrEmpty(path)));
         }
 
         /// <summary>Attempts to import legacy key preferences, preserving asset defaults on failure.</summary>

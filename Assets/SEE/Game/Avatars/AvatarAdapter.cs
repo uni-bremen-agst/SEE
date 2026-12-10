@@ -588,9 +588,8 @@ namespace SEE.Game.Avatars
                 TracingHelperService.Instance?.TrackHeadTransformPeriodically(headTransformToTrack, Time.time);
             }
         }
-    }
-}
-
 #endif
 
-#endregion ENABLE_VR
+        #endregion ENABLE_VR
+    }
+}
