@@ -1,25 +1,25 @@
-using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
-using Cysharp.Threading.Tasks;
+﻿using Cysharp.Threading.Tasks;
 using Michsky.MUIP;
+using System.Collections.Generic;
+using System.Collections;
+using System.Linq;
+using System;
+using TMPro;
+using UnityEditor;
+using UnityEngine.UI;
+using UnityEngine;
 using SEE.Audio;
 using SEE.Controls.KeyActions;
 using SEE.Game;
 using SEE.Extensions;
 using SEE.Net.Actions;
 using SEE.Tools.LiveKit;
+using SEE.Tools.MeetingSecretary;
 using SEE.UI.Menu;
 using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.UI.Extensions;
-using TMPro;
-using UnityEditor;
-using UnityEngine;
-using UnityEngine.UI;
-using MoreLinq;
 
 namespace SEE.UI
 {
@@ -118,6 +118,21 @@ namespace SEE.UI
         /// The slider that allows to change the music volume.
         /// </summary>
         private Slider musicVolumeSlider;
+
+        /// <summary>
+        /// Checkbox that turns the transcription of the local player's voice on and off.
+        /// </summary>
+        private Toggle transcriptionToggle;
+
+        /// <summary>
+        /// Dropdown for selecting the language of the transcription.
+        /// </summary>
+        private Dropdown transcriptionLanguageDropdown;
+
+        /// <summary>
+        /// The component transcribing the voice of the local player; null if there is none.
+        /// </summary>
+        private VoiceChatTranscriber voiceChatTranscriber;
         #endregion
 
         #region LiveKit components
@@ -165,16 +180,6 @@ namespace SEE.UI
             if (bindingToRebind != null)
             {
                 SEEInput.KeyboardShortcutsEnabled = false;
-                // the next button that gets pressed will be the new keyBind.
-                if (Input.anyKeyDown)
-                {
-                    KeyCode newKey = Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
-                                         .FirstOrDefault(key => Input.GetKeyDown(key) && KeyBindings.AssignableKeyCode(key));
-                    if (newKey != KeyCode.None)
-                    {
-                        ReassignKeyAsync(bindingToRebind, newKey).Forget();
-                    }
-                }
             }
             if (SEEInput.ToggleSettings())
             {
@@ -210,29 +215,42 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Reassigns the binding of the given <paramref name="descriptor"/> to the new key <paramref name="newKey"/>
+        /// Reassigns the binding of the given <paramref name="descriptor"/> to the new Input System control path
         /// after confirming the action with the user.
         /// </summary>
         /// <param name="descriptor">The key binding to reassign.</param>
-        /// <param name="newKey">The new key code to assign to the key binding.</param>
-        private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, KeyCode newKey)
+        /// <param name="bindingPath">The Input System control path to assign.</param>
+        private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, string bindingPath)
         {
             bindingToRebind = null;
-            SEEInput.KeyboardShortcutsEnabled = true;
+            EnableKeyboardShortcutsNextFrameAsync().Forget();
             bindingNotification.Close();
-            string question = $"Do you really want to reassign action \"{descriptor.Name}\" to key {newKey}?";
+            string displayName = KeyBindings.BindingDisplayName(bindingPath);
+            string question = $"Do you really want to reassign action \"{descriptor.Name}\" to key {displayName}?";
             if (!await ConfirmDialog.ConfirmAsync(new(question, Title: "Change Key?")))
             {
                 return;
             }
             try
             {
-                KeyBindings.SetBindingForKey(descriptor, newKey);
-                shortNameOfBindingToLabel[descriptor.Name].text = newKey.ToString();
+                KeyBindings.SetBindingForPath(descriptor, bindingPath);
+                shortNameOfBindingToLabel[descriptor.Name].text = displayName;
             }
             catch (KeyMap.KeyBindingsExistsException ex)
             {
                 ShowNotification.Error("Key code already bound", ex.Message, log: false);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // The new binding is already in effect; only saving it failed.
+                shortNameOfBindingToLabel[descriptor.Name].text = displayName;
+                ShowNotification.Error("Key binding not saved",
+                    $"Action \"{descriptor.Name}\" is now bound to key {displayName}, but this could not be saved "
+                    + $"and will be lost when SEE is restarted: {ex.Message}");
+            }
+            catch (ArgumentException ex)
+            {
+                ShowNotification.Error("Key binding not changed", ex.Message);
             }
         }
 
@@ -241,8 +259,37 @@ namespace SEE.UI
         /// </summary>
         private void StartRebindFor(KeyActionDescriptor binding)
         {
-            bindingNotification = ShowNotification.Info("Bind action to key", "Press a key to bind this action.");
+            KeyBindings.CancelInteractiveRebind();
             bindingToRebind = binding;
+            SEEInput.KeyboardShortcutsEnabled = false;
+            bindingNotification = ShowNotification.Info("Bind action to key", "Press a key to bind this action.");
+            KeyBindings.StartInteractiveRebind(binding,
+                path => ReassignKeyAsync(binding, path).Forget(),
+                () =>
+                {
+                    bindingToRebind = null;
+                    EnableKeyboardShortcutsNextFrameAsync().Forget();
+                    bindingNotification.Close();
+                });
+        }
+
+        /// <summary>
+        /// Re-enables the keyboard shortcuts in the next frame after a rebind has completed
+        /// or was cancelled.
+        /// </summary>
+        /// <remarks>The rebind operation finishes during the Input System update, before the
+        /// <c>Update</c> methods of this frame run. The key the user has just pressed (e.g.,
+        /// Escape to cancel) is therefore still reported as pressed in this frame. If the
+        /// shortcuts were enabled immediately, that key would also trigger the action it is
+        /// currently bound to. If another rebind has started in the meantime, the shortcuts
+        /// remain disabled.</remarks>
+        private async UniTaskVoid EnableKeyboardShortcutsNextFrameAsync()
+        {
+            await UniTask.NextFrame();
+            if (bindingToRebind == null)
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+            }
         }
 
         /// <summary>
@@ -520,6 +567,85 @@ namespace SEE.UI
             {
                 audioManager.RemoteSoundEffectsMuted = !value;
             });
+
+            InitializeTranscriptionSettings();
+        }
+
+        /// <summary>
+        /// Initializes the controls for the transcription in the audio settings:
+        /// the checkbox turning the transcription on and off and the dropdown
+        /// for its language.
+        /// </summary>
+        /// <remarks>
+        /// - The method expects child objects named "TranscriptionToggle" and
+        ///   "TranscriptionLanguageDropdown" within <see cref="settingsMenuGameObject"/>.
+        /// - Whether the transcription is on is not saved; it is off at every start.
+        /// - The language is saved; it is used the next time the transcription is started.
+        /// </remarks>
+        private void InitializeTranscriptionSettings()
+        {
+            transcriptionToggle = settingsMenuGameObject.FindDescendant("TranscriptionToggle").MustGetComponent<Toggle>();
+            transcriptionLanguageDropdown = settingsMenuGameObject.FindDescendant("TranscriptionLanguageDropdown").MustGetComponent<Dropdown>();
+
+            // This menu is part of the desktop player, which is a child of the local player.
+            voiceChatTranscriber = GetComponentInParent<VoiceChatTranscriber>();
+            if (voiceChatTranscriber == null)
+            {
+                Debug.LogWarning($"No {nameof(VoiceChatTranscriber)} found in the parents of {name}. "
+                                 + "The transcription cannot be turned on in the settings.\n");
+                transcriptionToggle.SetIsOnWithoutNotify(false);
+                transcriptionToggle.interactable = false;
+            }
+            else
+            {
+                ShowTranscriptionState(voiceChatTranscriber.State);
+                // The transcription can also be toggled by a keyboard shortcut, and turning it on may fail.
+                voiceChatTranscriber.OnStateChanged += ShowTranscriptionState;
+                transcriptionToggle.onValueChanged.AddListener((value) =>
+                {
+                    voiceChatTranscriber.SetActive(value);
+                });
+            }
+
+            TranscriptionLanguage[] languages = (TranscriptionLanguage[])Enum.GetValues(typeof(TranscriptionLanguage));
+            transcriptionLanguageDropdown.options.Clear();
+            foreach (TranscriptionLanguage language in languages)
+            {
+                transcriptionLanguageDropdown.options.Add(new Dropdown.OptionData(language.ToString()));
+            }
+            transcriptionLanguageDropdown.SetValueWithoutNotify(Array.IndexOf(languages, UserSetting.Instance.Audio.Transcription.Language));
+            transcriptionLanguageDropdown.RefreshShownValue();
+
+            transcriptionLanguageDropdown.onValueChanged.AddListener((value) =>
+            {
+                UserSetting.Instance.Audio.Transcription.Language = languages[value];
+                UserSetting.Instance.Save();
+            });
+        }
+
+        /// <summary>
+        /// Checks the <see cref="transcriptionToggle"/> if the transcription is starting
+        /// or on, and unchecks it if the transcription is off or a start was given up.
+        /// </summary>
+        /// <param name="state">The state of the transcription.</param>
+        private void ShowTranscriptionState(TranscriptionState state)
+        {
+            // The toggle is only updated here; the transcription must not be toggled again.
+            transcriptionToggle.SetIsOnWithoutNotify(state == TranscriptionState.Starting
+                                                     || state == TranscriptionState.On);
+        }
+
+        /// <summary>
+        /// Stops listening to the <see cref="voiceChatTranscriber"/>.
+        /// </summary>
+        protected override void OnDestroy()
+        {
+            // The check for null is Unity's: it is also true if the component was destroyed.
+            if (voiceChatTranscriber != null)
+            {
+                voiceChatTranscriber.OnStateChanged -= ShowTranscriptionState;
+            }
+            base.OnDestroy();
         }
 
         /// <summary>
@@ -577,7 +703,7 @@ namespace SEE.UI
                         .Find("Key/Text (TMP)").gameObject.MustGetComponent<TextMeshProUGUI>();
 
                     // The name of the key code bound.
-                    key.text = descriptor.KeyCode.ToString();
+                    key.text = KeyBindings.BindingDisplayName(descriptor.BindingPath);
                     shortNameOfBindingToLabel[descriptor.Name] = key;
 
                     // add the actionlistener to be able to change the key code of a binding.

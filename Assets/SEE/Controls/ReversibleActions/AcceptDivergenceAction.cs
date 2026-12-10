@@ -1,19 +1,21 @@
-using SEE.Audio;
-using SEE.Graphs;
-using SEE.SceneManipulation;
-using SEE.Extensions;
-using SEE.Net.Actions;
-using SEE.Net.Actions.GraphElement;
-using SEE.Graphs.Reflexion;
-using SEE.UI.Notification;
-using SEE.Utils;
-using SEE.XR;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+
+using SEE.Audio;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
 using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.Graphs.Reflexion;
+using SEE.Net.Actions.GraphElement;
+using SEE.SceneManipulation;
+using SEE.UI.Notification;
 using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -177,7 +179,7 @@ namespace SEE.Controls.ReversibleActions
             }
             else
             {
-                if (Input.GetMouseButtonDown(0)
+                if (KeyBindings.IsMouseButtonDown(0)
                     && Raycasting.RaycastGraphElement(
                         out RaycastHit raycastHit,
                         out GraphElementRef _) != HitGraphElement.None)

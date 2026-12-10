@@ -1,25 +1,27 @@
 ﻿using Cysharp.Threading.Tasks;
 using MoreLinq;
-using SEE.Audio;
-using SEE.Graphs;
-using SEE.Game;
-using SEE.Game.City;
-using SEE.SceneManipulation;
-using SEE.Extensions;
-using SEE.Net.Actions;
-using SEE.Net.Actions.GraphElement;
-using SEE.UI.Menu;
-using SEE.UI.Notification;
-using SEE.Utils;
-using SEE.XR;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using UnityEngine;
-using SEE.GraphElementRefs;
-using SEE.UserSettings;
+
+using SEE.Audio;
 using SEE.Controls.KeyActions;
 using SEE.Controls.Players;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.Net.Actions;
+using SEE.Net.Actions.GraphElement;
+using SEE.SceneManipulation;
+using SEE.UI.Menu;
+using SEE.UI.Notification;
+using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -222,7 +224,7 @@ namespace SEE.Controls.ReversibleActions
         /// </summary>
         private void HandleInputSelection()
         {
-            if (UserSetting.IsDesktop && Input.GetMouseButtonDown(0)
+            if (UserSetting.IsDesktop && KeyBindings.IsMouseButtonDown(0)
                 && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef _) != HitGraphElement.None)
             {
                 // the hit object is the one to be deleted

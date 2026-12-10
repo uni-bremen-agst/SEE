@@ -737,7 +737,9 @@ namespace SEE.Game.City
             // Draws the graph.
             await renderer.DrawGraphAsync(graph, root.GameObject(), doNotAddUniqueRoot: true);
             // Adds the graph to the existing reflexion graph.
-            ReflexionGraph.AddSubgraphInContext(graph, root, projectFolder != null);
+            // The edges of the loaded graph should not be highlighted as changes.
+            visualization.WithoutHighlighting
+                (() => ReflexionGraph.AddSubgraphInContext(graph, root, projectFolder != null));
 
             // Ensures that the newly drawn graph is displayed.
             root.GameObject().SetActive(false);

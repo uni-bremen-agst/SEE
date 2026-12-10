@@ -1,4 +1,5 @@
 using SEE.Extensions;
+using SEE.Tools.MeetingSecretary;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -32,6 +33,11 @@ namespace SEE.UI
         /// Color used for inactive states indicators.
         /// </summary>
         private static readonly Color inactiveColor = Color.grey;
+
+        /// <summary>
+        /// Color used for the indicator of a system that is starting.
+        /// </summary>
+        private static readonly Color startingColor = Color.yellow;
 
         /// <summary>
         /// Represents a generic UI status element consisting of:
@@ -138,6 +144,7 @@ namespace SEE.UI
         {
             overlayGameObject = PrefabInstantiator.InstantiatePrefab(uiOverlayPrefab, Canvas.transform, false);
             RegisterWebcamOverlay(overlayGameObject);
+            RegisterTranscriptionOverlay(overlayGameObject);
         }
 
         #region Webcam Overlay Methods
@@ -261,6 +268,87 @@ namespace SEE.UI
         public static void SetLiveKitAudioActive(bool active)
         {
             livekitAudio.SetActive(active, activeColor, inactiveColor);
+        }
+        #endregion
+
+        #region Transcription Overlay
+        /// <summary>
+        /// The name of the game object in the prefab showing the state of the transcription.
+        /// </summary>
+        private const string transcriptionStatusName = "TranscriptionStatus";
+
+        /// <summary>
+        /// The icon whose color shows the state of the transcription;
+        /// null if there is no overlay.
+        /// </summary>
+        private static TextMeshProUGUI transcriptionStatus;
+
+        /// <summary>
+        /// The tooltip of <see cref="transcriptionStatus"/>; may be null.
+        /// </summary>
+        private static UIHoverTooltip transcriptionTooltip;
+
+        /// <summary>
+        /// Locates the indicator of the transcription in the prefab and
+        /// sets it to <see cref="TranscriptionState.Off"/>.
+        /// </summary>
+        /// <param name="overlayGameObject">The object from which to retrieve the indicator.</param>
+        private static void RegisterTranscriptionOverlay(GameObject overlayGameObject)
+        {
+            GameObject status = overlayGameObject.FindDescendant(transcriptionStatusName);
+            if (status == null)
+            {
+                Debug.LogWarning($"The UI overlay has no game object named {transcriptionStatusName}. "
+                                 + "The state of the transcription will not be shown.\n");
+                return;
+            }
+            transcriptionStatus = status.GetComponent<TextMeshProUGUI>();
+            transcriptionTooltip = status.GetComponent<UIHoverTooltip>();
+            SetTranscriptionState(TranscriptionState.Off);
+        }
+
+        /// <summary>
+        /// Shows <paramref name="state"/> as the state of the transcription: grey if it is
+        /// off or a start was given up, yellow while it is starting, and green if it is on.
+        /// </summary>
+        /// <param name="state">The state of the transcription of the local player's voice.</param>
+        public static void SetTranscriptionState(TranscriptionState state)
+        {
+            // There is no indicator before the overlay is created, after
+            // it was destroyed, and on platforms other than the desktop.
+            if (transcriptionStatus == null)
+            {
+                return;
+            }
+
+            Color color;
+            string message;
+            switch (state)
+            {
+                case TranscriptionState.Starting:
+                    color = startingColor;
+                    message = "Transcription starting";
+                    break;
+                case TranscriptionState.On:
+                    color = activeColor;
+                    message = "Transcription on";
+                    break;
+                case TranscriptionState.Stopping:
+                    // Nothing is transcribed anymore; only the loading of the model must end.
+                    color = inactiveColor;
+                    message = "Transcription off (canceling the start)";
+                    break;
+                default:
+                    color = inactiveColor;
+                    message = "Transcription off";
+                    break;
+            }
+
+            transcriptionStatus.color = color;
+            if (transcriptionTooltip != null)
+            {
+                transcriptionTooltip.Message = message;
+            }
         }
         #endregion
     }

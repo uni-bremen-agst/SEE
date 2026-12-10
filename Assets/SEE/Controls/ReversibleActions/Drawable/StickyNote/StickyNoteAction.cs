@@ -146,7 +146,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.StickyNote
                 switch (selectedAction)
                 {
                     case Operation.None:
-                        if (Input.GetMouseButtonDown(0))
+                        if (KeyBindings.IsMouseButtonDown(0))
                         {
                             ShowNotification.Info("Select an operation",
                                 "First you need to select an operation from the menu.");
