@@ -269,7 +269,7 @@ namespace SEE.Game.Operator
         {
             if (!useAlpha)
             {
-                using IEnumerator<float> alphas = AsEnumerable(targetColor).Select(c => c.a).GetEnumerator();
+                using IEnumerator<float> alphas = AsEnumerable(TargetColor).Select(c => c.a).GetEnumerator();
                 targetColor = ModifyColor(targetColor, c =>
                 {
                     // Use alpha values from the current color.
