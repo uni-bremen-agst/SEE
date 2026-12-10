@@ -98,6 +98,18 @@ namespace SEE.Game.City
         }
 
         /// <summary>
+        /// The time in seconds a manually added implementation edge is shown before it is hidden
+        /// if its state is one of the <see cref="hiddenEdgeStates"/>.
+        /// </summary>
+        private const float manuallyAddedEdgeDuration = 3;
+
+        /// <summary>
+        /// The implementation edge that was most recently added individually, that is, not as part of
+        /// a loaded subgraph. May be null.
+        /// </summary>
+        private Edge manuallyAddedEdge;
+
+        /// <summary>
         /// Sets edges' gradient to correct colors depending on reflexion state and hides edges
         /// whose <see cref="IsHiddenToggle"/> is set.
         /// </summary>
@@ -313,8 +325,13 @@ namespace SEE.Game.City
             // only while the change event is being sent.
             bool applyImmediately = highlightingSuppressed || edgeChange.OldState == State.Undefined;
 
+            // A manually added edge is always shown for a while, so that users can see what they have added.
+            bool showTemporarily = edgeChange.OldState == State.Undefined
+                && edgeChange.Edge == manuallyAddedEdge
+                && hiddenEdgeStates.Contains(edgeChange.NewState);
+
             // We first check if the corresponding edge should be hidden.
-            if (hiddenEdgeStates.Contains(edgeChange.NewState))
+            if (!showTemporarily && hiddenEdgeStates.Contains(edgeChange.NewState))
             {
                 edgeChange.Edge.SetToggle(Edge.IsHiddenToggle);
             }
@@ -346,10 +363,38 @@ namespace SEE.Game.City
             if (edge != null)
             {
                 await UniTask.Yield(); // Wait for next cycle.
+
+                if (showTemporarily)
+                {
+                    EdgeOperator temporaryOperator = edge.EdgeOperator();
+                    temporaryOperator.ChangeColorsTo(GetEdgeGradient(edgeChange.Edge.State()), factor: 0, useAlpha: false);
+                    temporaryOperator.ShowOrHide(true, city.EdgeLayoutSettings.AnimationKind, factor: 0);
+
+                    await UniTask.Delay(TimeSpan.FromSeconds(manuallyAddedEdgeDuration),
+                                        cancellationToken: this.GetCancellationTokenOnDestroy());
+
+                    if (edgeChange.Edge.ItsGraph == null)
+                    {
+                        // The edge was removed in the meantime.
+                        return;
+                    }
+                    // The state of the edge may have changed in the meantime.
+                    if (hiddenEdgeStates.Contains(edgeChange.Edge.State()))
+                    {
+                        edgeChange.Edge.SetToggle(Edge.IsHiddenToggle);
+                    }
+                    // The city may have been redrawn in the meantime.
+                    edge = edgeChange.Edge.GameObject();
+                    if (edge == null)
+                    {
+                        return;
+                    }
+                }
+
                 // Visual set up of the game edge.
                 (Color start, Color end) newColors = GetEdgeGradient(edgeChange.Edge.State());
                 EdgeOperator edgeOperator = edge.EdgeOperator();
-                float factor = applyImmediately ? 0 : 1;
+                float factor = applyImmediately && !showTemporarily ? 0 : 1;
                 // The color must be set before showing or hiding the edge. Otherwise the color change
                 // would cancel the fading and the edge's collider would not be updated.
                 edgeOperator.ChangeColorsTo((newColors.start, newColors.end), factor, useAlpha: false);
@@ -377,14 +422,18 @@ namespace SEE.Game.City
         /// Handles the given <paramref name="edgeEvent"/> by modifying the scene accordingly.
         /// </summary>
         /// <param name="edgeEvent">The event which shall be handled.</param>
-        private static void HandleEdgeEvent(EdgeEvent edgeEvent)
+        private void HandleEdgeEvent(EdgeEvent edgeEvent)
         {
-            // We only care about new mappings here, since the nodes will have to visually show that they've been
-            // mapped. Other additions or removals are of no relevance here and are handled as usual.
+            // We care about new mappings here, since the nodes will have to visually show that they've been
+            // mapped, and about manually added implementation edges, since these are shown temporarily.
+            // Other additions or removals are of no relevance here and are handled as usual.
             switch (edgeEvent.Change, edgeEvent.Affected)
             {
                 case (ChangeType.Addition, ReflexionSubgraphs.Mapping):
                     HandleNewMapping(edgeEvent.Edge);
+                    break;
+                case (ChangeType.Addition, ReflexionSubgraphs.Implementation) when !highlightingSuppressed:
+                    manuallyAddedEdge = edgeEvent.Edge;
                     break;
             }
         }
