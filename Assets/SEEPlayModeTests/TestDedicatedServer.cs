@@ -130,6 +130,82 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Verifies that finishing a freehand drawing on the server synchronizes its pivot, renderer positions,
+        /// and original anchors without a local camera.
+        /// </summary>
+        /// <returns>An enumerator that waits for the server and checks the freehand drawing actions.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestFreehandDrawingPivotSynchronization()
+        {
+            yield return AssertServerReady();
+            Assert.That(Camera.main == null, Is.True);
+
+            GameObject surface = GameObject.FindGameObjectsWithTag(Tags.Drawable)
+                .FirstOrDefault(candidate => candidate.GetComponent<DrawableHolder>() != null);
+            Assert.That(surface != null, Is.True, "No initialized drawable surface was found.");
+            DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+            string parentName = GameFinder.GetDrawableSurfaceParentName(surface);
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            Vector3[] positions = { new(0.1f, 0.1f, 0f), new(0.3f, 0.2f, 0f), new(0.4f, 0.4f, 0f) };
+            LineConf configuration = new()
+            {
+                ID = ValueHolder.LinePrefix + System.Guid.NewGuid().ToString("N"),
+                Position = new Vector3(0f, 0f, -0.01f),
+                EulerAngles = Vector3.zero,
+                Scale = Vector3.one,
+                OrderInLayer = holder.OrderInLayer,
+                AssociatedPage = holder.CurrentPage,
+                RendererPositions = new Vector3[] { positions[0] },
+                OriginalStartAnchor = positions[0],
+                OriginalEndAnchor = positions[0],
+                ColorKind = ColorKind.Monochrome,
+                PrimaryColor = Color.red,
+                Thickness = 0.005f,
+                LineKind = LineKind.Solid,
+                Tiling = 1f,
+                LineCapStart = LineCapConf.CreateNone(),
+                LineCapEnd = LineCapConf.CreateNone(),
+                FreehandLine = true
+            };
+
+            try
+            {
+                DrawNetAction drawAction = new(surface.name, parentName, configuration) { Requester = 1 };
+                drawAction.ExecuteOnServer();
+                GameObject line = GameFinder.FindAttachedOrLocalDescendant(surface, configuration.ID);
+                Assert.That(line != null, Is.True, "The server did not create the line.");
+                for (int i = 1; i < positions.Length; i++)
+                {
+                    DrawingNetAction pointAction = new(surface.name, parentName, configuration.ID, positions[i], i)
+                    { Requester = 1 };
+                    pointAction.ExecuteOnServer();
+                }
+
+                DrawingFinishNetAction finishAction = new(surface.name, parentName, configuration.ID, false, null)
+                { Requester = 1 };
+                finishAction.ExecuteOnServer();
+
+                LineConf finished = LineConf.GetLine(line);
+                Vector3 expectedPivot = configuration.Position + positions[1];
+                Assert.That(Vector3.Distance(finished.Position, expectedPivot), Is.LessThan(0.0001f));
+                Assert.That(finished.RendererPositions.Length, Is.EqualTo(positions.Length));
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    Vector3 expected = positions[i] - positions[1];
+                    Assert.That(Vector3.Distance(finished.RendererPositions[i], expected), Is.LessThan(0.0001f));
+                }
+                Assert.That(finished.OriginalStartAnchor, Is.EqualTo(finished.RendererPositions[0]));
+                Assert.That(finished.OriginalEndAnchor, Is.EqualTo(finished.RendererPositions[2]));
+                Assert.That(finished.FreehandLine, Is.True);
+                Assert.That(line.GetComponent<MeshCollider>().sharedMesh == null, Is.True);
+            }
+            finally
+            {
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
         /// Verifies the server role, spawned network objects and absence of local player input.
         /// Exercises the GUI query with desktop input and no event system to cover the original exception.
         /// </summary>

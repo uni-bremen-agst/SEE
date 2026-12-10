@@ -1,6 +1,6 @@
 ﻿using SEE.Game.Drawable.Line;
 using SEE.Controls.ReversibleActions.Drawable;
-using SEE.Game.Drawable;
+using SEE.Game.Drawable.ValueHolders;
 using UnityEngine;
 using SEE.Controls.ReversibleActions.Drawable.DrawShapes;
 
@@ -58,21 +58,25 @@ namespace SEE.Net.Actions.Drawable
         }
 
         /// <summary>
-        /// Draws the line on each client.
+        /// Completes the line on each receiving client and on the server.
+        /// Freehand lines receive the same pivot adjustment as on the drawing client.
         /// </summary>
-        /// <exception cref="System.Exception">Will be thrown, if the <see cref="DrawableID"/> or <see cref="Line"/> don't exists.</exception>
+        /// <exception cref="System.Exception">Thrown if the drawable or line cannot be found.</exception>
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
             if (!string.IsNullOrWhiteSpace(LineID))
             {
-                if (FillOutStatus)
+                GameObject line = FindChild(LineID);
+                Color? fillOutColor = FillOutStatus ? FillOutColor : (Color?)null;
+                if (line.TryGetComponent(out LineValueHolder holder) && holder.FreehandLine)
                 {
-                    GameLineDrawer.FinishDrawing(FindChild(LineID), Loop, FillOutColor);
+                    line.GetComponent<LineRenderer>().loop = Loop;
+                    GameLineGeometry.SetPivot(line, fillOutColor);
                 }
                 else
                 {
-                    GameLineDrawer.FinishDrawing(FindChild(LineID), Loop, null);
+                    GameLineDrawer.FinishDrawing(line, Loop, fillOutColor);
                 }
             }
             else
