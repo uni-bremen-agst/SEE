@@ -139,8 +139,9 @@ namespace SEE.Game.City
                         edgeObject.EdgeOperator().Hide(animationKind, 0f);
                     }
                 }
-                else
+                else if (city.EdgeLayoutSettings.Kind != EdgeLayoutKind.None)
                 {
+                    // If the edge layout is None, edges are not drawn, hence, this is not an error.
                     Debug.LogError($"Edge has no associated game object: {edge}\n");
                 }
             }
