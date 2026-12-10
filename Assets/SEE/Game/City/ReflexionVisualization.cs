@@ -73,6 +73,31 @@ namespace SEE.Game.City
         private IDictionary<string, State> previousEdgeStates = new Dictionary<string, State>();
 
         /// <summary>
+        /// Whether edges whose state changes are currently not to be highlighted.
+        /// See <see cref="WithoutHighlighting(Action)"/>.
+        /// </summary>
+        private bool highlightingSuppressed;
+
+        /// <summary>
+        /// Executes the given <paramref name="change"/>. Edges whose state is changed by it
+        /// will be colored and shown or hidden immediately, but not highlighted. This is
+        /// intended for bulk changes such as loading a subgraph.
+        /// </summary>
+        /// <param name="change">The change of the reflexion graph to be executed; must be synchronous.</param>
+        public void WithoutHighlighting(Action change)
+        {
+            highlightingSuppressed = true;
+            try
+            {
+                change();
+            }
+            finally
+            {
+                highlightingSuppressed = false;
+            }
+        }
+
+        /// <summary>
         /// Sets edges' gradient to correct colors depending on reflexion state and hides edges
         /// whose <see cref="IsHiddenToggle"/> is set.
         /// </summary>
@@ -281,6 +306,13 @@ namespace SEE.Game.City
         /// <param name="edgeChange">The event which shall be handled.</param>
         private async UniTaskVoid HandleEdgeChangeAsync(EdgeChange edgeChange)
         {
+            // Edges coming from state Undefined are newly added. Specified architecture edges, however,
+            // are never in state Undefined when they are added, hence, we also need to check whether
+            // highlighting is suppressed (e.g., because a subgraph is being loaded).
+            // This must be evaluated before the first await because highlightingSuppressed is set
+            // only while the change event is being sent.
+            bool applyImmediately = highlightingSuppressed || edgeChange.OldState == State.Undefined;
+
             // We first check if the corresponding edge should be hidden.
             if (hiddenEdgeStates.Contains(edgeChange.NewState))
             {
@@ -317,17 +349,14 @@ namespace SEE.Game.City
                 // Visual set up of the game edge.
                 (Color start, Color end) newColors = GetEdgeGradient(edgeChange.Edge.State());
                 EdgeOperator edgeOperator = edge.EdgeOperator();
-                // Edges coming from state Undefined are newly added (e.g., by loading a subgraph).
-                // They are colored and shown or hidden immediately and not highlighted.
-                bool newlyAdded = edgeChange.OldState == State.Undefined;
-                float factor = newlyAdded ? 0 : 1;
+                float factor = applyImmediately ? 0 : 1;
                 // The color must be set before showing or hiding the edge. Otherwise the color change
                 // would cancel the fading and the edge's collider would not be updated.
                 edgeOperator.ChangeColorsTo((newColors.start, newColors.end), factor, useAlpha: false);
                 edgeOperator.ShowOrHide(!edgeChange.Edge.HasToggle(Edge.IsHiddenToggle),
                                         city.EdgeLayoutSettings.AnimationKind, factor);
 
-                if (!newlyAdded
+                if (!applyImmediately
                     && (!previousEdgeStates.TryGetValue(edgeChange.Edge.ID, out State previous)
                         || previous != edgeChange.NewState))
                 {
