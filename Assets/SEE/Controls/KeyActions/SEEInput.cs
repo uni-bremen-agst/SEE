@@ -1,11 +1,14 @@
-﻿using SEE.Controls.ReversibleActions;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using InputKey = UnityEngine.InputSystem.Key;
+
 using SEE.Controls.Players;
+using SEE.Controls.ReversibleActions;
 using SEE.Tools.OpenTelemetry;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
-using UnityEditor;
-using UnityEngine;
 
 namespace SEE.Controls.KeyActions
 {
@@ -14,6 +17,18 @@ namespace SEE.Controls.KeyActions
     /// </summary>
     public static class SEEInput
     {
+        /// <summary>
+        /// Current mouse cursor position from the Input System, or zero when no mouse is connected.
+        /// </summary>
+        public static Vector3 MousePosition => Mouse.current != null
+            ? Mouse.current.position.ReadValue()
+            : Vector3.zero;
+
+        /// <summary>
+        /// Current vertical mouse wheel delta from the Input System.
+        /// </summary>
+        public static float MouseScrollDelta => KeyBindings.MouseScrollDeltaY;
+
         /// <summary>
         /// If true, all logical inputs that require keyboard interactions are enabled.
         /// If false, we will not listen to keyboard inputs for any of the logical
@@ -165,7 +180,8 @@ namespace SEE.Controls.KeyActions
         /// was pressed.</returns>
         public static bool DigitKeyPressed(int digit)
         {
-            bool result = KeyboardShortcutsEnabled && Input.GetKeyDown(KeyCode.Alpha1 + digit);
+            int keyDigit = (digit + 1) % 10;
+            bool result = KeyboardShortcutsEnabled && KeyBindings.IsPlayerMenuDigitDown(keyDigit);
 
             if (result)
             {
@@ -195,7 +211,7 @@ namespace SEE.Controls.KeyActions
 
 #if UNITY_EDITOR == false
     // Ctrl keys are not available when running the game in the editor
-    if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+    if (KeyBindings.IsKeyPressed(InputKey.LeftCtrl) || KeyBindings.IsKeyPressed(InputKey.RightCtrl))
     {
 #endif
             bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.Undo);
@@ -235,7 +251,7 @@ namespace SEE.Controls.KeyActions
 
 #if UNITY_EDITOR == false
     // Ctrl keys are not available when running the game in the editor
-    if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+    if (KeyBindings.IsKeyPressed(InputKey.LeftCtrl) || KeyBindings.IsKeyPressed(InputKey.RightCtrl))
     {
 #endif
             bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.Redo);
@@ -319,7 +335,7 @@ namespace SEE.Controls.KeyActions
 
             if (result)
             {
-                TracingHelperService.Instance?.TrackKeyPress("OpenAskSee");
+                TracingHelperService.Instance?.TrackKeyPress(nameof(OpenAskSee));
             }
 
             return result;
@@ -342,9 +358,20 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if at least one of these modifier keys is held.</returns>
         private static bool ModifierKeyHeld()
         {
-            return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)
-                || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)
-                || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            GetModifierKeyState(out bool ctrl, out bool alt, out bool shift);
+            return ctrl || alt || shift;
+        }
+
+        /// <summary>Reads modifier state from the active Input System keyboard.</summary>
+        /// <param name="ctrl">Whether either Ctrl key is held.</param>
+        /// <param name="alt">Whether either Alt key is held.</param>
+        /// <param name="shift">Whether either Shift key is held.</param>
+        internal static void GetModifierKeyState(out bool ctrl, out bool alt, out bool shift)
+        {
+            Keyboard keyboard = Keyboard.current;
+            ctrl = keyboard != null && keyboard.ctrlKey.isPressed;
+            alt = keyboard != null && keyboard.altKey.isPressed;
+            shift = keyboard != null && keyboard.shiftKey.isPressed;
         }
 
         /// <summary>
@@ -353,7 +380,12 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the right buttons are pressed to request this action.</returns>
         internal static bool OpenSnapshotsView()
         {
-            return KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.OpenSnapshotWindow);
+            bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.OpenSnapshotWindow);
+            if (result)
+            {
+                TracingHelperService.Instance?.TrackKeyPress(nameof(OpenSnapshotsView));
+            }
+            return result;
         }
 
         #endregion
@@ -454,7 +486,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user starts the mouse interaction to open the context menu.</returns>
         internal static bool OpenContextMenuStart()
         {
-            return Input.GetMouseButtonDown(rightMouseButton) && !Raycasting.IsMouseOverGUI();
+            return KeyBindings.IsMouseButtonDown(rightMouseButton) && !Raycasting.IsMouseOverGUI();
         }
 
         /// <summary>
@@ -463,7 +495,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user ends the mouse interaction to open the context menu.</returns>
         internal static bool OpenContextMenuEnd()
         {
-            return Input.GetMouseButtonUp(rightMouseButton) && !Raycasting.IsMouseOverGUI();
+            return KeyBindings.IsMouseButtonUp(rightMouseButton) && !Raycasting.IsMouseOverGUI();
         }
 
         #endregion
@@ -601,7 +633,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user requests this action.</returns>
         internal static bool Drag()
         {
-            return Input.GetMouseButton(middleMouseButton);
+            return KeyBindings.IsMouseButtonPressed(middleMouseButton);
         }
 
         #endregion
@@ -700,8 +732,8 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user requests this action.</returns>
         public static bool RotateCamera()
         {
-            return Input.GetMouseButton(rightMouseButton)
-                   || Input.GetKey(KeyCode.LeftControl) && Input.GetMouseButton(leftMouseButton);
+            return KeyBindings.IsMouseButtonPressed(rightMouseButton)
+                   || KeyBindings.IsKeyPressed(InputKey.LeftCtrl) && KeyBindings.IsMouseButtonPressed(leftMouseButton);
         }
 
         /// <summary>
@@ -990,7 +1022,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user selects a game object and <see cref="SelectionEnabled"/>.</returns>
         public static bool Select()
         {
-            return SelectionEnabled && Input.GetMouseButtonDown(leftMouseButton) && !Raycasting.IsMouseOverGUI();
+            return SelectionEnabled && KeyBindings.IsMouseButtonDown(leftMouseButton) && !Raycasting.IsMouseOverGUI();
         }
 
         #endregion
@@ -1004,7 +1036,7 @@ namespace SEE.Controls.KeyActions
         public static bool MoveObject()
         {
             return LeftMouseInteraction()
-                && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                && (KeyBindings.IsKeyPressed(InputKey.LeftShift) || KeyBindings.IsKeyPressed(InputKey.RightShift))
                 && !Raycasting.IsMouseOverGUI();
         }
 
@@ -1019,7 +1051,7 @@ namespace SEE.Controls.KeyActions
         public static bool MoveObjectInitiated()
         {
             return LeftMouseDown()
-                && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                && (KeyBindings.IsKeyPressed(InputKey.LeftShift) || KeyBindings.IsKeyPressed(InputKey.RightShift))
                 && !Raycasting.IsMouseOverGUI();
         }
         #endregion Movement of a node
@@ -1035,7 +1067,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user uses the left mouse button.</returns>
         public static bool LeftMouseInteraction()
         {
-            return Input.GetMouseButton(leftMouseButton);
+            return KeyBindings.IsMouseButtonPressed(leftMouseButton);
         }
 
         /// <summary>
@@ -1049,7 +1081,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user uses left mouse down.</returns>
         public static bool LeftMouseDown()
         {
-            return Input.GetMouseButtonDown(leftMouseButton);
+            return KeyBindings.IsMouseButtonDown(leftMouseButton);
         }
 
         /// <summary>
@@ -1058,7 +1090,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user uses the left mouse button.</returns>
         public static bool RightMouseInteraction()
         {
-            return Input.GetMouseButton(rightMouseButton);
+            return KeyBindings.IsMouseButtonPressed(rightMouseButton);
         }
 
         /// <summary>
@@ -1068,7 +1100,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user releases the selected mouse button.</returns>
         public static bool MouseUp(MouseButton state)
         {
-            return Input.GetMouseButtonUp((int)state);
+            return KeyBindings.IsMouseButtonUp((int)state);
         }
 
         /// <summary>
@@ -1078,7 +1110,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user holds the selected mouse button.</returns>
         public static bool MouseHold(MouseButton state)
         {
-            return Input.GetMouseButton((int)state);
+            return KeyBindings.IsMouseButtonPressed((int)state);
         }
 
         /// <summary>
@@ -1088,7 +1120,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user press the selected mouse button.</returns>
         public static bool MouseDown(MouseButton state)
         {
-            return Input.GetMouseButtonDown((int)state);
+            return KeyBindings.IsMouseButtonDown((int)state);
         }
 
         /// <summary>
@@ -1097,7 +1129,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user scrolls down.</returns>
         public static bool ScrollDown()
         {
-            return Input.mouseScrollDelta.y <= -0.1;
+            return KeyBindings.MouseScrollDeltaY <= -0.1f;
         }
 
         /// <summary>
@@ -1106,7 +1138,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the user scrolls up.</returns>
         public static bool ScrollUp()
         {
-            return Input.mouseScrollDelta.y >= 0.1;
+            return KeyBindings.MouseScrollDeltaY >= 0.1f;
         }
 
         #endregion
@@ -1146,6 +1178,23 @@ namespace SEE.Controls.KeyActions
             {
                 // Track the ToggleVoiceChat action
                 TracingHelperService.Instance?.TrackKeyPress("ToggleVoiceChat");
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Toggles the transcription of the local player's voice chat.
+        /// </summary>
+        /// <returns>True if the user requests this action and <see cref="KeyboardShortcutsEnabled"/>.</returns>
+        public static bool ToggleTranscription()
+        {
+            bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.ToggleTranscription);
+
+            if (result)
+            {
+                // Track the ToggleTranscription action
+                TracingHelperService.Instance?.TrackKeyPress("ToggleTranscription");
             }
 
             return result;

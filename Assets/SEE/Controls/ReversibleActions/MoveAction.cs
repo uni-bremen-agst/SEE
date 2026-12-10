@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using SEE.Audio;
 using SEE.Components.GraphElements;
+using SEE.Controls.Interactables;
 using SEE.Controls.KeyActions;
 using SEE.Controls.Modifiers;
 using SEE.Extensions;

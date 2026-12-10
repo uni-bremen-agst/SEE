@@ -2,7 +2,7 @@ using SEE.Game;
 using SEE.SceneManipulation;
 using UnityEngine;
 
-namespace SEE.Controls
+namespace SEE.Controls.Interactables
 {
     /// <summary>
     /// Super class of the behaviours of game objects the player interacts with.

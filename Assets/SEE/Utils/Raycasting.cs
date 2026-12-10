@@ -7,6 +7,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using SEE.Controls;
 using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
 using SEE.Extensions;
 using SEE.Game;
 using SEE.GraphElementRefs;
@@ -489,7 +490,7 @@ namespace SEE.Utils
             }
             else
             {
-                screenPoint = Input.mousePosition;
+                screenPoint = SEEInput.MousePosition;
             }
 
             return mainCamera != null

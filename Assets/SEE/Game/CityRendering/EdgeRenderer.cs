@@ -295,10 +295,13 @@ namespace SEE.Game.CityRendering
 
         /// <summary>
         /// Applies the edge layout according to the the user's choice (settings) for
-        /// all edges in between nodes in <paramref name="gameNodes"/>. The resulting
-        /// edges are added to <paramref name="parent"/> as children.
+        /// all <paramref name="layoutEdges"/>. The resulting edges are added to
+        /// <paramref name="parent"/> as children.
         /// </summary>
-        /// <param name="gameNodes">The subset of nodes for which to draw the edges.</param>
+        /// <param name="gameNodes">The nodes to be considered by the edge layout. These must include
+        /// the sources and targets of all <paramref name="layoutEdges"/> and, for hierarchical
+        /// edge layouts, also their ancestors.</param>
+        /// <param name="layoutEdges">The edges to be laid out.</param>
         /// <param name="parent">The object the new edges are to become children of.</param>
         /// <param name="addToGraphElementIDMap">If true, all newly created edges will be
         /// added to <see cref="GraphElementIDMap"/>.</param>
@@ -306,12 +309,13 @@ namespace SEE.Game.CityRendering
         /// <param name="token">Token to cancel the operation.</param>
         /// <returns>All game objects created to represent the edges; may be empty.</returns>
         private async UniTask<ICollection<GameObject>> EdgeLayoutAsync(ICollection<LayoutGameNode> gameNodes,
+                                                                       ICollection<LayoutGraphEdge<LayoutGameNode>> layoutEdges,
                                                                        GameObject parent,
                                                                        bool addToGraphElementIDMap,
                                                                        Action<float> updateProgress = null,
                                                                        CancellationToken token = default)
         {
-            ICollection<GameObject> result = await EdgeLayoutAsync(gameNodes, ConnectingEdges(gameNodes),
+            ICollection<GameObject> result = await EdgeLayoutAsync(gameNodes, layoutEdges,
                                                                    addToGraphElementIDMap, updateProgress, token);
             AddToParent(result, parent);
             return result;
