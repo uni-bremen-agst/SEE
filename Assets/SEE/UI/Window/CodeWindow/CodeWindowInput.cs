@@ -462,7 +462,7 @@ namespace SEE.UI.Window.CodeWindow
                         tokens = await AntlrToken.FromFileAsync(filename);
                     }
                 }
-                catch (IOException exception)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     ShowNotification.Error("File access error", $"Couldn't access file {filename}: {exception}");
                     Destroyer.Destroy(this);
