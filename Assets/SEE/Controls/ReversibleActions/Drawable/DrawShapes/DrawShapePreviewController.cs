@@ -4,6 +4,7 @@ using SEE.Game.Drawable.ValueHolders;
 using SEE.UI.Menu.Drawable.Shapes;
 using SEE.UI.Notification;
 using UnityEngine;
+using InputKey = UnityEngine.InputSystem.Key;
 
 namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
 {
@@ -102,7 +103,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
 
             if (Selector.SelectQueryHasOrIsSurfaceWithoutMouse(out raycastHit)
                 && SEEInput.MouseDown(MouseButton.Middle)
-                && !Input.GetKey(KeyCode.LeftControl)
+                && !KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                 && ShapeMenu.GetSelectedShape() != ShapePointsCalculator.Shape.Line)
             {
                 IsFixed = true;
@@ -126,7 +127,7 @@ namespace SEE.Controls.ReversibleActions.Drawable.DrawShapes
         {
             if (SEEInput.MouseDown(MouseButton.Middle)
                 && IsFixed
-                && Input.GetKey(KeyCode.LeftControl)
+                && KeyBindings.IsKeyPressed(InputKey.LeftCtrl)
                 && ShapeMenu.GetSelectedShape() != ShapePointsCalculator.Shape.Line)
             {
                 IsFixed = false;

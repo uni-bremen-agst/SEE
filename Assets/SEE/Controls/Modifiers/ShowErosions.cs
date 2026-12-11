@@ -5,6 +5,7 @@ using SEE.Factories;
 using SEE.Game.City;
 using SEE.Extensions;
 using SEE.GraphElementRefs;
+using SEE.Controls.Interactables;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Assertions;

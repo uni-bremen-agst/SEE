@@ -77,6 +77,12 @@ namespace SEE.UI.Window.CodeWindow
         private static readonly char[] newlineCharacters = { '\r', '\n' };
 
         /// <summary>
+        /// Strings separating two lines. "\r\n" must come first: <see cref="string.Split(string[], StringSplitOptions)"/>
+        /// uses the first matching separator, so it would otherwise be treated as two newlines.
+        /// </summary>
+        private static readonly string[] newlineStrings = { "\r\n", "\r", "\n" };
+
+        /// <summary>
         /// Populates the code window with the content of the given token stream.
         /// </summary>
         /// <param name="tokens">Stream of tokens representing the source code of this code window.</param>
@@ -103,7 +109,8 @@ namespace SEE.UI.Window.CodeWindow
 
             // Unsurprisingly, each newline token corresponds to a new line.
             // However, we need to also add "hidden" newlines contained in other tokens, e.g. block comments.
-            int assumedLines = tokenList.Count(x => x.TokenType.Equals(TokenType.Newline))
+            // The first line is not preceded by a newline, hence, there is one more line than there are newlines.
+            int assumedLines = 1 + tokenList.Count(x => x.TokenType.Equals(TokenType.Newline))
                 + tokenList.Where(x => !x.TokenType.Equals(TokenType.Newline))
                            .Aggregate(0, (i, token) => i + token.Text.Count(x => x == '\n'));
             // Needed padding is the number of lines, because the line number will be at most this long.
@@ -140,9 +147,9 @@ namespace SEE.UI.Window.CodeWindow
             // End any issue marking that may still be open.
             EndIssueSegment();
 
-            // Lines are equal to number of newlines, including the initial newline.
+            // Newlines separate lines, hence, there is one more line than there are newlines.
             text = builder.ToString();
-            lines = text.Count(x => x.Equals('\n')); // No more weird CRLF shenanigans are present at this point.
+            lines = text.Count(x => x.Equals('\n')) + 1; // No more weird CRLF shenanigans are present at this point.
             text = text.TrimStart('\n'); // Remove leading newline.
 
             # region Local Functions
@@ -204,12 +211,6 @@ namespace SEE.UI.Window.CodeWindow
             // Handles a token which may contain newlines and adds its syntax-highlighted content to the code window.
             void HandleToken(SEEToken token)
             {
-                string[] newlineStrings = newlineCharacters.Select(x => x.ToString()).Concat(new[]
-                {
-                    // Apart from the characters themselves, we also want to look for the concatenation of them
-                    newlineCharacters.Aggregate("", (s, c) => s + c),
-                    newlineCharacters.Aggregate("", (s, c) => c + s)
-                }).ToArray();
                 string[] tokenLines = token.Text.Split(newlineStrings, StringSplitOptions.None);
                 bool firstRun = true;
                 foreach (string line in tokenLines)
@@ -419,6 +420,9 @@ namespace SEE.UI.Window.CodeWindow
         public async UniTask EnterFromFileAsync(string filename)
         {
             FilePath = filename;
+            // Must be set before any early return, so that nobody marks a line in a window whose file could not
+            // be loaded: the window is destroyed only at the end of the frame.
+            IsLoading = true;
 
             // Try to read the file, otherwise display the error message.
             if (!File.Exists(filename))
@@ -459,7 +463,7 @@ namespace SEE.UI.Window.CodeWindow
                         tokens = await AntlrToken.FromFileAsync(filename);
                     }
                 }
-                catch (IOException exception)
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     ShowNotification.Error("File access error", $"Couldn't access file {filename}: {exception}");
                     Destroyer.Destroy(this);
@@ -473,6 +477,7 @@ namespace SEE.UI.Window.CodeWindow
                     await UniTask.Yield(); // Wait one frame for the text meshes to be updated.
                     SetupBreakpoints();
                 }
+                IsLoading = false;
 
                 if (go != null && go.TryGetComponentOrLog(out AbstractSEECity city))
                 {

@@ -1,12 +1,13 @@
-﻿using SEE.Graphs;
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
+using SEE.Graphs;
+using SEE.Controls.Interactables;
 using SEE.SceneManipulation;
 using SEE.Extensions;
 using SEE.Net.Actions.GraphElement;
 using SEE.UI.PropertyDialog;
 using SEE.Utils;
-using System;
-using System.Collections.Generic;
-using UnityEngine;
 using SEE.GraphElementRefs;
 using SEE.Controls.KeyActions;
 
@@ -79,6 +80,11 @@ namespace SEE.Controls.ReversibleActions
         private Memento memento;
 
         /// <summary>
+        /// The node property dialog currently owned by this action, or null if no dialog is open.
+        /// </summary>
+        private NodePropertyDialog dialog;
+
+        /// <summary>
         /// The Update method's behavior depends on the edit-progress state (sequential series).
         /// NoNodeSelected: Waits until a node is selected by selecting a game node via the mouse button.
         /// NodeSelected: Instantiates the canvasObject if a gameNode is selected.
@@ -94,7 +100,7 @@ namespace SEE.Controls.ReversibleActions
             {
                 case ProgressState.NoNodeSelected:
                     // FIXME: Needs adaptation for VR where no mouse is available.
-                    if (Input.GetMouseButtonDown(0)
+                    if (KeyBindings.IsMouseButtonDown(0)
                         && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef _) == HitGraphElement.Node)
                     {
                         // the hit object is the node to be edited
@@ -157,6 +163,23 @@ namespace SEE.Controls.ReversibleActions
         }
 
         /// <summary>
+        /// Stops this action and closes its pending edit dialog without applying the entered values.
+        /// Completed edits retain their memento for Undo and Redo.
+        /// </summary>
+        public override void Stop()
+        {
+            base.Stop();
+
+            if (dialog != null)
+            {
+                NodePropertyDialog abandonedDialog = DetachDialog();
+                progress = ProgressState.NoNodeSelected;
+                memento = default;
+                abandonedDialog.Close();
+            }
+        }
+
+        /// <summary>
         /// Undoes this EditNodeAction.
         /// </summary>
         public override void Undo()
@@ -206,38 +229,78 @@ namespace SEE.Controls.ReversibleActions
         /// <summary>
         /// Opens a dialog where the user can enter the node name and type.
         /// If the user presses the OK button, the SourceName and Type of
-        /// <see cref="memento.node"/> will have the new values entered
-        /// and <see cref="memento.newName"/> and <see cref="memento.newType"/>
+        /// <see cref="Memento.Node"/> will have the new values entered
+        /// and <see cref="Memento.NewName"/> and <see cref="Memento.NewType"/>
         /// will be set to memorize these and <see cref="progress"/> is
         /// moved forward to <see cref="ProgressState.ValuesAreGiven"/>.
         /// If the user presses the Cancel button, the <see cref="memento"/>
-        /// including <see cref="memento.node"/> will not be changed and
+        /// including <see cref="Memento.Node"/> will not be changed and
         /// <see cref="progress"/> is moved forward to
         /// <see cref="ProgressState.EditIsCanceled"/>.
         /// </summary>
         private void OpenDialog()
         {
-            // This dialog will set the source name and type of memento.node.
-            NodePropertyDialog dialog = new(memento.Node);
+            // This dialog will set the source name and type of memento.Node.
+            dialog = new NodePropertyDialog(memento.Node);
             dialog.OnConfirm.AddListener(OKButtonPressed);
             dialog.OnCancel.AddListener(CancelButtonPressed);
             dialog.Open();
-            SEEInput.KeyboardShortcutsEnabled = false;
+        }
 
-            void OKButtonPressed()
+        /// <summary>
+        /// Records the confirmed node attributes and releases the action's dialog callbacks.
+        /// The dialog closes itself after notifying its listeners.
+        /// </summary>
+        private void OKButtonPressed()
+        {
+            if (dialog == null)
             {
-                progress = ProgressState.ValuesAreGiven;
-                memento.NewName = memento.Node.SourceName;
-                memento.NewType = memento.Node.Type;
-                InteractableObject.UnselectAll(true);
-                SEEInput.KeyboardShortcutsEnabled = true;
+                return;
             }
 
-            void CancelButtonPressed()
+            progress = ProgressState.ValuesAreGiven;
+            memento.NewName = memento.Node.SourceName;
+            memento.NewType = memento.Node.Type;
+            DetachDialog();
+            InteractableObject.UnselectAll(true);
+        }
+
+        /// <summary>
+        /// Records cancellation without modifying the node and releases the action's dialog callbacks.
+        /// Signals cancellation to the context menu if the edit was initiated there.
+        /// </summary>
+        private void CancelButtonPressed()
+        {
+            if (dialog == null)
             {
-                progress = ProgressState.EditIsCanceled;
-                SEEInput.KeyboardShortcutsEnabled = true;
+                return;
             }
+
+            progress = ProgressState.EditIsCanceled;
+            DetachDialog();
+
+            if (WasExecutedViaContextMenu)
+            {
+                IsCanceled = true;
+            }
+        }
+
+        /// <summary>
+        /// Removes this action's listeners from its open dialog and clears the reference.
+        /// </summary>
+        /// <returns>The previously owned dialog, or null if none was open.</returns>
+        private NodePropertyDialog DetachDialog()
+        {
+            NodePropertyDialog previousDialog = dialog;
+            dialog = null;
+
+            if (previousDialog != null)
+            {
+                previousDialog.OnConfirm.RemoveListener(OKButtonPressed);
+                previousDialog.OnCancel.RemoveListener(CancelButtonPressed);
+            }
+
+            return previousDialog;
         }
     }
 }

@@ -23,22 +23,24 @@ namespace SEE.Net
         /// Tests the selection of the network configuration and starting a host.
         /// Verifies the local player, its registered name and the current action network.
         /// </summary>
-        [UnityTest]
+        /// <returns>An enumerator that completes when the initial host state has been verified.</returns>
+        [UnityTest, Order(1)]
         public IEnumerator TestInitialStart()
         {
-            Debug.Log("[TestInitialStart] Started.\n");
+            Debug.Log($"[{nameof(TestInitialStart)}] Started.\n");
             yield return AssertHostReady();
-            Debug.Log("[TestInitialStart] Finished.\n");
+            Debug.Log($"[{nameof(TestInitialStart)}] Finished.\n");
         }
 
         /// <summary>
         /// Tests a complete shutdown and restart within the same play-mode test.
         /// Verifies that the old session is cleaned up before a new host is started.
         /// </summary>
-        [UnityTest]
+        /// <returns>An enumerator that completes when the restarted host state has been verified.</returns>
+        [UnityTest, Order(2)]
         public IEnumerator TestRestart()
         {
-            Debug.Log("[TestRestart] Started.\n");
+            Debug.Log($"[{nameof(TestRestart)}] Started.\n");
             yield return AssertHostReady();
 
             NetworkManager previousManager = NetworkManager.Singleton;
@@ -93,7 +95,66 @@ namespace SEE.Net
                         "An action from the previous session remains stored.");
             Assert.That(Network.ActionNetworkInst.fragmentsGatherer.ContainsKey(packetId), Is.False,
                         "A fragment from the previous session remains stored.");
-            Debug.Log("[TestRestart] Finished.\n");
+            Debug.Log($"[{nameof(TestRestart)}] Finished.\n");
+        }
+
+        /// <summary>
+        /// Verifies that a host shutdown and restart raise the session notifications exactly once and in order.
+        /// </summary>
+        /// <returns>An enumerator that completes when the session notifications have been verified.</returns>
+        [UnityTest]
+        public IEnumerator TestSessionNotificationsDuringRestart()
+        {
+            yield return AssertHostReady();
+
+            List<string> notifications = new();
+            Network.OnSessionStarting += RecordStarting;
+            Network.OnSessionEnded += RecordEnded;
+            try
+            {
+                NetworkManager manager = NetworkManager.Singleton;
+                manager.Shutdown();
+
+                float deadline = Time.realtimeSinceStartup + 10f;
+                while (manager.ShutdownInProgress && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+                Assert.That(manager.ShutdownInProgress || manager.IsListening, Is.False,
+                            "The network did not shut down.");
+                Assert.That(notifications, Is.EqualTo(new string[] { nameof(Network.OnSessionEnded) }));
+
+                yield return TearDown();
+                Assert.That(notifications, Is.EqualTo(new string[] { nameof(Network.OnSessionEnded) }),
+                            "Scene unloading must not report the same session end again.");
+
+                yield return SetUp();
+                yield return AssertHostReady();
+                string[] expected = { nameof(Network.OnSessionEnded), nameof(Network.OnSessionStarting) };
+                Assert.That(notifications, Is.EqualTo(expected),
+                            "Restart must report exactly one new session start after the previous session end.");
+            }
+            finally
+            {
+                Network.OnSessionStarting -= RecordStarting;
+                Network.OnSessionEnded -= RecordEnded;
+            }
+
+            /// <summary>
+            /// Records a notification that a network session is starting.
+            /// </summary>
+            void RecordStarting()
+            {
+                notifications.Add(nameof(Network.OnSessionStarting));
+            }
+
+            /// <summary>
+            /// Records a notification that a network session has ended.
+            /// </summary>
+            void RecordEnded()
+            {
+                notifications.Add(nameof(Network.OnSessionEnded));
+            }
         }
 
         /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using SEE.Components.GameNodes.BranchCity;
+using SEE.Controls.Interactables;
 
 namespace SEE.Controls.Modifiers
 {

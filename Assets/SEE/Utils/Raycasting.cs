@@ -1,18 +1,20 @@
-﻿using System.Collections.Generic;
-using SEE.Controls;
-using SEE.Graphs;
-using SEE.Extensions;
+﻿using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Assertions;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
-using SEE.XR;
-using SEE.Game;
-using SEE.UI;
+using SEE.Controls;
 using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Game;
 using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.UI;
 using SEE.UserSettings;
+using SEE.XR;
 
 namespace SEE.Utils
 {
@@ -355,6 +357,31 @@ namespace SEE.Utils
         }
 
         /// <summary>
+        /// Checks for windows drawn with Unity's immediate-mode GUI (<c>OnGUI</c>), which the
+        /// <see cref="EventSystem"/> does not know about. Each returns true if the mouse is over
+        /// such a window, so that clicks and scrolling on it do not also reach the code city.
+        /// </summary>
+        internal static event Func<bool> MouseOverImmediateModeGUI;
+
+        /// <summary>Whether any of the <see cref="MouseOverImmediateModeGUI"/> checks is true.</summary>
+        /// <returns>True if the mouse is over an immediate-mode GUI window.</returns>
+        private static bool IsMouseOverImmediateModeGUI()
+        {
+            if (MouseOverImmediateModeGUI == null)
+            {
+                return false;
+            }
+            foreach (Delegate check in MouseOverImmediateModeGUI.GetInvocationList())
+            {
+                if (((Func<bool>)check)())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Whether the mouse currently hovers over a GUI element.
         /// <para>
         /// If no <see cref="EventSystem"/> exists in the scene, false is returned.
@@ -370,6 +397,10 @@ namespace SEE.Utils
             {
                 return false;
             }
+            if (IsMouseOverImmediateModeGUI())
+            {
+                return true;
+            }
             InputSystemUIInputModule inputModule = eventSystem.currentInputModule as InputSystemUIInputModule;
             if (inputModule == null)
             {
@@ -380,9 +411,9 @@ namespace SEE.Utils
             {
                 Assert.IsNotNull(Mouse.current);
                 GameObject lastGameObject = inputModule.GetLastRaycastResult(Mouse.current.deviceId).gameObject;
-                /// Prevent wrong IsMouseOverGUI() state when a newly created child object (e.g.,
-                /// a ripple from ButtonManagerBasicIcon with useRipple enabled) does not have
-                /// the UI layer. In this case, also check parent objects for the UI layer or UI canvas name.
+                // Prevent wrong IsMouseOverGUI() state when a newly created child object (e.g.,
+                // a ripple from ButtonManagerBasicIcon with useRipple enabled) does not have
+                // the UI layer. In this case, also check parent objects for the UI layer or UI canvas name.
                 return lastGameObject != null && !ignoredUINames.Contains(lastGameObject.name)
                     && (lastGameObject.layer == uiLayer
                         || lastGameObject.HasParentWithLayer(uiLayer)
@@ -459,7 +490,7 @@ namespace SEE.Utils
             }
             else
             {
-                screenPoint = Input.mousePosition;
+                screenPoint = SEEInput.MousePosition;
             }
 
             return mainCamera != null

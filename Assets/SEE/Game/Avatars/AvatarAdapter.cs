@@ -5,6 +5,7 @@ using Dissonance;
 using Dissonance.Audio.Playback;
 using SEE.Extensions;
 using SEE.UI;
+using SEE.Tools.MeetingSecretary;
 using SEE.Tools.OpenTelemetry;
 using SEE.Utils;
 using Unity.Netcode;
@@ -12,8 +13,6 @@ using UnityEngine;
 using SEE.Game.Drawable;
 using SEE.UserSettings;
 using SEE.Controls.Players;
-
-
 
 #if ENABLE_VR
 using UnityEngine.Assertions;
@@ -85,6 +84,9 @@ namespace SEE.Game.Avatars
                     default:
                         throw new NotImplementedException($"Unhandled case {UserSetting.Instance.InputType}");
                 }
+
+                // Every local player can have the voice chat transcribed, whatever the input type.
+                gameObject.AddOrGetComponent<VoiceChatTranscriber>();
 
                 gameObject.name = "Local " + gameObject.name;
             }

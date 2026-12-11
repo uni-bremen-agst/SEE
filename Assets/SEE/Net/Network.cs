@@ -35,6 +35,32 @@ namespace SEE.Net
         public static ActionNetwork ActionNetworkInst { get; internal set; }
 
         /// <summary>
+        /// Called on Unity's main thread whenever a new network session is about to start,
+        /// that is, after a previous session (if any) has been shut down and before this
+        /// instance is started as a client, server, or host.
+        /// </summary>
+        /// <remarks>This allows other parts of SEE to reset their per-session state without
+        /// this class having to know them. An exception thrown by a subscriber is logged and
+        /// otherwise ignored; it keeps neither the other subscribers from being notified nor
+        /// the session from being started. Subscribers that are Unity objects must unsubscribe
+        /// when they are destroyed.</remarks>
+        public static event Action OnSessionStarting;
+
+        /// <summary>
+        /// Called on Unity's main thread when a local network session has ended or a startup attempt has failed.
+        /// Called once per session attempt, including a host that stops both as a server and as a client.
+        /// </summary>
+        /// <remarks>Like <see cref="OnSessionStarting"/>, this allows other parts of SEE to drop their per-session
+        /// state, and exceptions of subscribers are handled the same way. Subscribers must not use the network
+        /// anymore when this event is raised.</remarks>
+        public static event Action OnSessionEnded;
+
+        /// <summary>
+        /// True from the start notification of a network session attempt until its end has been reported.
+        /// </summary>
+        private static bool sessionRunning;
+
+        /// <summary>
         /// The maximal port number.
         /// </summary>
         private const int maxServerPort = 65535;
@@ -423,15 +449,13 @@ namespace SEE.Net
                 return;
             }
 
-            /// TODO(#754): Replace with the exact value.
-            int maxPacketSize = 32000;
-            if (serializedAction.Length < maxPacketSize)
+            if (serializedAction.Length < MaxPacketSize)
             {
                 actionNetwork.BroadcastActionServerRpc(serializedAction, recipients);
             }
             else
             {
-                List<string> fragmentData = SplitString(serializedAction, maxPacketSize);
+                List<string> fragmentData = SplitString(serializedAction, MaxPacketSize);
                 string id = Guid.NewGuid().ToString();
                 for (int i = 0; i < fragmentData.Count; i++)
                 {
@@ -441,12 +465,18 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Serialized actions that are not shorter than this are sent in fragments.
+        /// </summary>
+        /// TODO(#754): Replace with the exact value.
+        internal const int MaxPacketSize = 32000;
+
+        /// <summary>
         /// Splits a string after <paramref name="fragmentSize"/> chars.
         /// </summary>
         /// <param name="str">The string to be split.</param>
         /// <param name="fragmentSize">The size for the sub strings.</param>
         /// <returns>A list with the split strings.</returns>
-        private static List<string> SplitString(string str, int fragmentSize)
+        internal static List<string> SplitString(string str, int fragmentSize)
         {
             List<string> fragments = new();
 
@@ -535,18 +565,19 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Releases the session callbacks and deletes networking logging files after network shutdown.
+        /// Releases the session callbacks, reports the session end and deletes networking logging files.
         /// </summary>
         /// <param name="wasHost">Whether the stopped network session was running in host mode.</param>
         private void OnNetworkStopped(bool wasHost)
         {
             // Both stop events are raised after shutdown. Unregistering both also avoids duplicate host cleanup.
             UnregisterNetworkCallbacks();
+            OnLocalNetworkStopped(wasHost);
             DeleteNetworkLoggingFiles();
         }
 
         /// <summary>
-        /// Releases any remaining callbacks if the registered network manager is being destroyed.
+        /// Releases remaining callbacks and reports the session end if the registered network manager is destroyed.
         /// </summary>
         /// <param name="networkManager">The network manager being destroyed.</param>
         private void OnNetworkManagerDestroying(NetworkManager networkManager)
@@ -554,6 +585,7 @@ namespace SEE.Net
             if (ReferenceEquals(registeredNetworkManager, networkManager))
             {
                 UnregisterNetworkCallbacks();
+                OnLocalNetworkStopped(false);
                 DeleteNetworkLoggingFiles();
             }
         }
@@ -883,7 +915,8 @@ namespace SEE.Net
 
         /// <summary>
         /// If the network is already running, it will be shut down. Finally, <paramref name="onShutdownFinished"/>
-        /// will be called to start a new session after registering its lifecycle callbacks.
+        /// will be called to start a new session after registering its lifecycle callbacks and notifying subscribers.
+        /// If startup fails without a stop event, the session end is reported during cleanup.
         ///
         /// This method is used as a co-routine started in <see cref="StartHost(CallBack)"/>,
         /// <see cref="StartServer(CallBack)"/>, and <see cref="StartClient(CallBack)"/>.
@@ -926,14 +959,70 @@ namespace SEE.Net
             RegisterNetworkCallbacks(networkManager);
             try
             {
+                NotifySessionStarting();
                 onShutdownFinished();
             }
             finally
             {
                 // A failed startup may not raise either of the stopped events.
-                if (!networkManager.IsListening && !networkManager.ShutdownInProgress)
+                if (ReferenceEquals(registeredNetworkManager, networkManager)
+                    && (networkManager == null || (!networkManager.IsListening && !networkManager.ShutdownInProgress)))
                 {
                     UnregisterNetworkCallbacks();
+                    OnLocalNetworkStopped(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Marks the start of a session attempt and notifies every subscriber of <see cref="OnSessionStarting"/>.
+        /// The network lifecycle callbacks are managed separately by <see cref="RegisterNetworkCallbacks"/>.
+        /// </summary>
+        internal static void NotifySessionStarting()
+        {
+            sessionRunning = true;
+            Notify(OnSessionStarting, nameof(OnSessionStarting));
+        }
+
+        /// <summary>
+        /// Notifies every subscriber of <see cref="OnSessionEnded"/> once per session attempt.
+        /// Called on local network shutdown or when startup or manager destruction requires fallback cleanup.
+        /// </summary>
+        /// <param name="_">Whether the stopped client was also a server, or vice versa; not used.</param>
+        internal static void OnLocalNetworkStopped(bool _)
+        {
+            if (!sessionRunning)
+            {
+                // A host stops as a server and as a client; the end was reported already.
+                return;
+            }
+            sessionRunning = false;
+            Notify(OnSessionEnded, nameof(OnSessionEnded));
+        }
+
+        /// <summary>
+        /// Calls every subscriber of <paramref name="handlers"/>. A subscriber that throws
+        /// an exception keeps neither the others from being notified nor the network from
+        /// being started or stopped; its exception is logged.
+        /// </summary>
+        /// <param name="handlers">The subscribers to be called; may be null.</param>
+        /// <param name="eventName">The name of the event, for the log.</param>
+        private static void Notify(Action handlers, string eventName)
+        {
+            if (handlers == null)
+            {
+                return;
+            }
+            foreach (Delegate subscriber in handlers.GetInvocationList())
+            {
+                try
+                {
+                    ((Action)subscriber).Invoke();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogError($"A subscriber of {eventName} failed: {e.Message}\n");
+                    Debug.LogException(e);
                 }
             }
         }
