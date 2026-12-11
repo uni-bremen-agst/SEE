@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using InputKey = UnityEngine.InputSystem.Key;
-
 using SEE.Controls.KeyActions;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.ActionHelpers;
@@ -51,6 +50,11 @@ namespace SEE.Controls.ReversibleActions.Drawable
         private Vector3 oldScale;
 
         /// <summary>
+        /// The old local position of the selected object before scaling and border corrections.
+        /// </summary>
+        private Vector3 oldPosition;
+
+        /// <summary>
         /// The new scale value.
         /// </summary>
         private Vector3 newScale;
@@ -98,6 +102,14 @@ namespace SEE.Controls.ReversibleActions.Drawable
             /// The new scale of the selected object.
             /// </summary>
             public readonly Vector3 NewScale;
+            /// <summary>
+            /// The old local position of the selected object.
+            /// </summary>
+            public readonly Vector3 OldPosition;
+            /// <summary>
+            /// The new local position of the selected object after border corrections.
+            /// </summary>
+            public readonly Vector3 NewPosition;
 
             /// <summary>
             /// The constructor.
@@ -107,13 +119,24 @@ namespace SEE.Controls.ReversibleActions.Drawable
             /// <param name="id">The ID of the selected object.</param>
             /// <param name="oldScale">The old scale of the selected object.</param>
             /// <param name="newScale">The new scale of the selected object.</param>
-            public Memento(GameObject selectedObject, GameObject surface, string id, Vector3 oldScale, Vector3 newScale)
+            /// <param name="oldPosition">The old local position of the selected object.</param>
+            /// <param name="newPosition">The new local position of the selected object.</param>
+            public Memento(
+                GameObject selectedObject,
+                GameObject surface,
+                string id,
+                Vector3 oldScale,
+                Vector3 newScale,
+                Vector3 oldPosition,
+                Vector3 newPosition)
             {
                 SelectedObject = selectedObject;
                 Surface = DrawableConfigManager.GetDrawableConfig(surface);
                 ID = id;
                 OldScale = oldScale;
                 NewScale = newScale;
+                OldPosition = oldPosition;
+                NewPosition = newPosition;
             }
         }
 
@@ -128,19 +151,22 @@ namespace SEE.Controls.ReversibleActions.Drawable
 
         /// <summary>
         /// Deactivates the blink effect if it is still active.
-        /// If the action was not completed in full, the changes are reset.
+        /// If the action was not completed in full, the changes are reset, including border corrections.
+        /// Resets the selection of an unfinished action so that it can be started again.
         /// </summary>
         public override void Stop()
         {
             base.Stop();
             BlinkEffect.Deactivate(selectedObj);
             CollisionDetectionManager.Disable(selectedObj);
-            if (progressState != ProgressState.Finish && selectedObj != null)
+            if (CurrentState != IReversibleAction.Progress.Completed && selectedObj != null)
             {
                 GameObject surface = GameFinder.GetDrawableSurface(selectedObj);
                 string surfaceParentName = GameFinder.GetDrawableSurfaceParentName(surface);
-                GameScaler.SetScale(selectedObj, oldScale);
-                new ScaleNetAction(surface.name, surfaceParentName, selectedObj.name, oldScale).Execute();
+                ApplyScaleState(selectedObj, surface.name, surfaceParentName, oldScale, oldPosition,
+                    selectedObj.transform.localPosition != oldPosition);
+                selectedObj = null;
+                progressState = ProgressState.SelectObject;
             }
             ScaleMenu.Instance.Destroy();
         }
@@ -193,7 +219,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
         }
 
         /// <summary>
-        /// Provides the option to cancel the action.
+        /// Provides the option to cancel the action and restore the initial scale and position.
         /// </summary>
         private void Cancel()
         {
@@ -202,12 +228,12 @@ namespace SEE.Controls.ReversibleActions.Drawable
                 ShowNotification.Info("Canceled", "The action was canceled by the user.");
                 BlinkEffect.Deactivate(selectedObj);
                 CollisionDetectionManager.Disable(selectedObj);
-                if (progressState != ProgressState.Finish && selectedObj != null)
+                if (CurrentState != IReversibleAction.Progress.Completed)
                 {
                     GameObject surface = GameFinder.GetDrawableSurface(selectedObj);
                     string surfaceParentName = GameFinder.GetDrawableSurfaceParentName(surface);
-                    GameScaler.SetScale(selectedObj, oldScale);
-                    new ScaleNetAction(surface.name, surfaceParentName, selectedObj.name, oldScale).Execute();
+                    ApplyScaleState(selectedObj, surface.name, surfaceParentName, oldScale, oldPosition,
+                        selectedObj.transform.localPosition != oldPosition);
                 }
                 ScaleMenu.Instance.Destroy();
 
@@ -217,10 +243,14 @@ namespace SEE.Controls.ReversibleActions.Drawable
         }
 
         /// <summary>
-        /// Allows the selection of a drawable type object for scaling, taking into account the object scale in the last run.
-        /// It prevents the same object from being accidentally selected again when the left mouse button is not released.
-        /// Therefore, after the last action has been successfully completed, the left mouse button must be released to select the same object again.
+        /// Allows the selection of a drawable type object for scaling, taking into account the object scale
+        /// in the last run.
+        /// It prevents the same object from being accidentally selected again when the left mouse button
+        /// is not released.
+        /// Therefore, after the last action has been successfully completed, the left mouse button must be released
+        /// to select the same object again.
         /// The blinking effect is activated to indicate which object has been chosen for scaling.
+        /// Captures the initial scale and local position before scaling and border corrections.
         /// </summary>
         private void SelectObject()
         {
@@ -238,6 +268,7 @@ namespace SEE.Controls.ReversibleActions.Drawable
                 surface = GameFinder.GetDrawableSurface(selectedObj);
                 oldSelectedObj = selectedObj;
                 oldScale = selectedObj.transform.localScale;
+                oldPosition = selectedObj.transform.localPosition;
             }
 
             /// Tracked a released mouse button.
@@ -317,21 +348,22 @@ namespace SEE.Controls.ReversibleActions.Drawable
         /// <summary>
         /// This block completes or resets this action.
         /// If no changes were made, it resets.
-        /// If there are changes, the action will be successfully completed.
+        /// If the scale or position has changed, the action is completed after border collisions have been resolved.
         /// </summary>
-        /// <returns>Wheter the action is completed or not.</returns>
+        /// <returns>Whether the action is completed or not.</returns>
         private bool Finish()
         {
             mouseWasReleased = false;
             ScaleMenu.Instance.Destroy();
             newScale = selectedObj.transform.localScale;
-            if (oldScale != newScale)
+            Vector3 newPosition = selectedObj.transform.localPosition;
+            if (oldScale != newScale || oldPosition != newPosition)
             {
                 if (!selectedObj.GetComponent<CollisionController>().IsInCollision())
                 {
                     CollisionDetectionManager.Disable(selectedObj);
                     memento = new Memento(selectedObj, GameFinder.GetDrawableSurface(selectedObj),
-                        selectedObj.name, oldScale, newScale);
+                        selectedObj.name, oldScale, newScale, oldPosition, newPosition);
                     CurrentState = IReversibleAction.Progress.Completed;
                     return true;
                 }
@@ -346,27 +378,22 @@ namespace SEE.Controls.ReversibleActions.Drawable
         }
 
         /// <summary>
-        /// Reverts this action, i.e., it scales the object back to its old scale value.
+        /// Reverts this action, i.e., it scales the object back to its old scale value
+        /// and restores its old position if the position was changed by the action.
         /// </summary>
         public override void Undo()
         {
             base.Undo();
             if (memento.SelectedObject == null && memento.ID != null)
             {
-                memento.SelectedObject = GameFinder.FindAttachedOrLocalDescendant(memento.Surface.GetDrawableSurface(), memento.ID);
+                memento.SelectedObject =
+                    GameFinder.FindAttachedOrLocalDescendant(memento.Surface.GetDrawableSurface(), memento.ID);
             }
 
             if (memento.SelectedObject != null)
             {
-                GameScaler.SetScale(memento.SelectedObject, memento.OldScale);
-                bool refresh = GameMindMapBranch.ReDrawBranchLines(memento.SelectedObject);
-                new ScaleNetAction(memento.Surface.ID, memento.Surface.ParentID,
-                    memento.SelectedObject.name, memento.OldScale).Execute();
-                if (refresh)
-                {
-                    new MindMapRefreshBranchLinesNetAction(memento.Surface.ID, memento.Surface.ParentID,
-                        MindMapNodeConf.GetNodeConf(memento.SelectedObject)).Execute();
-                }
+                ApplyScaleState(memento.SelectedObject, memento.Surface.ID, memento.Surface.ParentID,
+                    memento.OldScale, memento.OldPosition, memento.OldPosition != memento.NewPosition);
             }
             if (memento.SelectedObject != null && memento.SelectedObject.TryGetComponent(out BlinkEffect currentEffect))
             {
@@ -375,30 +402,64 @@ namespace SEE.Controls.ReversibleActions.Drawable
         }
 
         /// <summary>
-        /// Repeats this action, i.e., it scales the object to the new scale value.
+        /// Repeats this action, i.e., it scales the object to the new scale value
+        /// and restores its new position if the position was changed by the action.
         /// </summary>
         public override void Redo()
         {
             base.Redo();
             if (memento.SelectedObject == null && memento.ID != null)
             {
-                memento.SelectedObject = GameFinder.FindAttachedOrLocalDescendant(memento.Surface.GetDrawableSurface(), memento.ID);
+                memento.SelectedObject =
+                    GameFinder.FindAttachedOrLocalDescendant(memento.Surface.GetDrawableSurface(), memento.ID);
             }
             if (memento.SelectedObject != null)
             {
-                GameScaler.SetScale(memento.SelectedObject, memento.NewScale);
-                bool refresh = GameMindMapBranch.ReDrawBranchLines(memento.SelectedObject);
-                new ScaleNetAction(memento.Surface.ID, memento.Surface.ParentID, memento.SelectedObject.name, memento.NewScale).Execute();
-                if (refresh)
-                {
-                    new MindMapRefreshBranchLinesNetAction(memento.Surface.ID, memento.Surface.ParentID,
-                        MindMapNodeConf.GetNodeConf(memento.SelectedObject)).Execute();
-                }
+                ApplyScaleState(memento.SelectedObject, memento.Surface.ID, memento.Surface.ParentID,
+                    memento.NewScale, memento.NewPosition, memento.OldPosition != memento.NewPosition);
             }
 
-            if (memento.SelectedObject != null && memento.SelectedObject.TryGetComponent<BlinkEffect>(out BlinkEffect currentEffect))
+            if (memento.SelectedObject != null && memento.SelectedObject.TryGetComponent(out BlinkEffect currentEffect))
             {
                 currentEffect.Deactivate();
+            }
+        }
+
+        /// <summary>
+        /// Applies and synchronizes the scale and, if necessary, the local position of a drawable object.
+        /// Refreshes the connected Mind Map branch lines after restoring the transform.
+        /// </summary>
+        /// <param name="obj">The drawable object to restore.</param>
+        /// <param name="surfaceId">The ID of the drawable surface.</param>
+        /// <param name="surfaceParentId">The ID of the parent of the drawable surface.</param>
+        /// <param name="scale">The local scale to restore.</param>
+        /// <param name="position">The local position to restore.</param>
+        /// <param name="restorePosition">Whether the position must be restored.</param>
+        private static void ApplyScaleState(
+            GameObject obj,
+            string surfaceId,
+            string surfaceParentId,
+            Vector3 scale,
+            Vector3 position,
+            bool restorePosition)
+        {
+            GameScaler.SetScale(obj, scale);
+            if (restorePosition)
+            {
+                GameMoveRotator.SetPosition(obj, position, false);
+            }
+
+            // SetPosition already refreshes the connected Mind Map branch lines locally and on remote clients.
+            bool refresh = !restorePosition && GameMindMapBranch.ReDrawBranchLines(obj);
+            new ScaleNetAction(surfaceId, surfaceParentId, obj.name, scale).Execute();
+            if (restorePosition)
+            {
+                new MoveNetAction(surfaceId, surfaceParentId, obj.name, position, false).Execute();
+            }
+            if (refresh)
+            {
+                new MindMapRefreshBranchLinesNetAction(surfaceId, surfaceParentId,
+                    MindMapNodeConf.GetNodeConf(obj)).Execute();
             }
         }
 
