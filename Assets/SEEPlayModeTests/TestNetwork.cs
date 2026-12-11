@@ -1,4 +1,5 @@
-﻿using Dissonance;
+﻿using Cysharp.Threading.Tasks;
+using Dissonance;
 using Dissonance.Networking;
 using NUnit.Framework;
 using SEE.Game.Avatars;
@@ -150,6 +151,128 @@ namespace SEE.Net
 
             /// <summary>
             /// Records a notification that a network session has ended.
+            /// </summary>
+            void RecordEnded()
+            {
+                notifications.Add(nameof(Network.OnSessionEnded));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a startup attempt which returns without starting the network ends its session.
+        /// </summary>
+        /// <returns>An enumerator that completes after checking cleanup and a subsequent restart.</returns>
+        [UnityTest]
+        public IEnumerator TestSessionNotificationsAfterUnsuccessfulStartup()
+        {
+            yield return VerifyUnsuccessfulStartup(false);
+        }
+
+        /// <summary>
+        /// Verifies that an exception during startup ends the session and unregisters its callbacks.
+        /// </summary>
+        /// <returns>An enumerator that completes after checking cleanup and a subsequent restart.</returns>
+        [UnityTest]
+        public IEnumerator TestSessionNotificationsAfterStartupException()
+        {
+            yield return VerifyUnsuccessfulStartup(true);
+        }
+
+        /// <summary>
+        /// Exercises the production shutdown and startup wrapper with a controlled unsuccessful startup callback.
+        /// Verifies the event sequence, callback cleanup and the ability to start a new session afterwards.
+        /// </summary>
+        /// <param name="throwException">Whether the simulated startup callback throws an exception.</param>
+        /// <returns>An enumerator that completes after checking both sessions and restarting the host.</returns>
+        private IEnumerator VerifyUnsuccessfulStartup(bool throwException)
+        {
+            yield return AssertHostReady();
+            Network network = UserSetting.Instance.Network;
+            NetworkManager manager = NetworkManager.Singleton;
+            MethodInfo shutdown = typeof(Network).GetMethod("ShutdownNetworkAsync",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo registeredManager = typeof(Network).GetField("registeredNetworkManager",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(shutdown, Is.Not.Null);
+            Assert.That(registeredManager, Is.Not.Null);
+            List<string> notifications = new();
+            int startupCalls = 0;
+            System.Exception failure = null;
+            System.Action startup = SimulateUnsuccessfulStartup;
+            System.Delegate callback = System.Delegate.CreateDelegate(shutdown.GetParameters()[0].ParameterType,
+                startup.Target, startup.Method);
+
+            Network.OnSessionStarting += RecordStarting;
+            Network.OnSessionEnded += RecordEnded;
+            try
+            {
+                UniTask task = (UniTask)shutdown.Invoke(network, new object[] { callback });
+                yield return task.ToCoroutine(exception => failure = exception);
+
+                Assert.That(startupCalls, Is.EqualTo(1), "The startup callback must run exactly once.");
+                if (throwException)
+                {
+                    Assert.That(failure, Is.TypeOf<System.InvalidOperationException>());
+                    Assert.That(failure.Message, Is.EqualTo("Simulated startup failure."));
+                }
+                else
+                {
+                    Assert.That(failure, Is.Null);
+                }
+                string[] expected =
+                {
+                    nameof(Network.OnSessionEnded),
+                    nameof(Network.OnSessionStarting),
+                    nameof(Network.OnSessionEnded)
+                };
+                Assert.That(notifications, Is.EqualTo(expected));
+                Assert.That(manager != null, Is.True);
+                Assert.That(manager.IsListening || manager.ShutdownInProgress, Is.False);
+                Assert.That(ReferenceEquals(registeredManager.GetValue(network), null), Is.True,
+                            "The failed startup left its callbacks registered.");
+                Assert.That(ReferenceEquals(Network.ActionNetworkInst, null), Is.True);
+
+                yield return TearDown();
+                Assert.That(notifications, Is.EqualTo(expected), "Scene unloading reported another session end.");
+                yield return SetUp();
+                yield return AssertHostReady();
+                string[] expectedAfterRestart =
+                {
+                    nameof(Network.OnSessionEnded),
+                    nameof(Network.OnSessionStarting),
+                    nameof(Network.OnSessionEnded),
+                    nameof(Network.OnSessionStarting)
+                };
+                Assert.That(notifications, Is.EqualTo(expectedAfterRestart));
+            }
+            finally
+            {
+                Network.OnSessionStarting -= RecordStarting;
+                Network.OnSessionEnded -= RecordEnded;
+            }
+
+            /// <summary>
+            /// Simulates an unsuccessful startup without starting the underlying transport.
+            /// </summary>
+            void SimulateUnsuccessfulStartup()
+            {
+                startupCalls++;
+                if (throwException)
+                {
+                    throw new System.InvalidOperationException("Simulated startup failure.");
+                }
+            }
+
+            /// <summary>
+            /// Records a session start notification.
+            /// </summary>
+            void RecordStarting()
+            {
+                notifications.Add(nameof(Network.OnSessionStarting));
+            }
+
+            /// <summary>
+            /// Records a session end notification.
             /// </summary>
             void RecordEnded()
             {
