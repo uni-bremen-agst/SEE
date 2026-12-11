@@ -823,9 +823,9 @@ namespace SEE.Game.Avatars
         /// or <c>"Both"</c> if at least one hand meets the acceptable visibility threshold.</returns>
         private HandSide DetermineDetectedHandSide(Landmark leftHand, Landmark rightHand)
         {
-            return leftHand.visibility < acceptableHandPresenceProbability
-                && rightHand.visibility < acceptableHandPresenceProbability
-                ? (leftHand.visibility > rightHand.visibility ? HandSide.Left : HandSide.Right) : HandSide.Both;
+            return leftHand.presence < acceptableHandPresenceProbability
+                && rightHand.presence < acceptableHandPresenceProbability
+                ? (leftHand.presence > rightHand.presence ? HandSide.Left : HandSide.Right) : HandSide.Both;
         }
 
         /// <summary>
