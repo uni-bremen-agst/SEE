@@ -12,6 +12,8 @@ using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using SEE.Net.Actions;
+using SEE.Tools.MeetingSecretary;
 
 namespace SEE.Net
 {
@@ -336,6 +338,68 @@ namespace SEE.Net
                 messagingAvailable = manager.CustomMessagingManager != null;
                 voiceNetworkSuspended = voiceNetwork != null && !voiceNetwork.enabled;
             }
+        }
+
+        /// <summary>
+        /// Verifies server completion and cleanup of a fragmented transcript action sent by the local host.
+        /// Checks that a falsely claimed requester cannot cause the host to receive its own transcript again.
+        /// </summary>
+        /// <returns>An enumerator that completes after the fragments have been processed.</returns>
+        [UnityTest]
+        public IEnumerator TestFragmentedTranscriptCompletion()
+        {
+            yield return AssertHostReady();
+            NetworkManager manager = NetworkManager.Singleton;
+            ActionNetwork actionNetwork = Network.ActionNetworkInst;
+            string marker = System.Guid.NewGuid().ToString("N");
+            string text = marker + new string('x', Network.MaxPacketSize);
+            TranscriptNetAction action = new(new TranscriptEntry("IncorrectSpeaker", text,
+                System.DateTime.UtcNow, TranscriptEntryKind.Speech))
+            { Requester = ulong.MaxValue };
+            string serialized = ActionSerializer.Serialize(action);
+            List<string> fragments = Network.SplitString(serialized, Network.MaxPacketSize);
+            Assert.That(fragments.Count, Is.GreaterThan(1));
+
+            // Verify the exact serialization produced by the server's completion helper.
+            MethodInfo complete = typeof(ActionNetwork).GetMethod("CompleteOnServer",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(complete, Is.Not.Null);
+            object[] arguments = { ActionSerializer.Deserialize(serialized), manager.LocalClientId, serialized };
+            Assert.That(complete.Invoke(null, arguments), Is.EqualTo(ServerCompletion.Changed));
+            TranscriptNetAction corrected = (TranscriptNetAction)ActionSerializer.Deserialize((string)arguments[2]);
+            Assert.That(corrected.Requester, Is.EqualTo(manager.LocalClientId));
+            Assert.That(corrected.Speaker, Is.EqualTo(UserSetting.Instance.Player.PlayerName));
+            Assert.That(corrected.Text, Is.EqualTo(text));
+            Assert.That(corrected.Kind, Is.EqualTo(action.Kind));
+            Assert.That(corrected.TimeUtcTicks, Is.EqualTo(action.TimeUtcTicks));
+
+            // Send the original, uncorrected fragments through the production server RPC.
+            int entryCount = TranscriptLog.Entries.Count;
+            string packetId = System.Guid.NewGuid().ToString("N");
+            actionNetwork.BroadcastActionServerRpc(packetId, fragments.Count, 0, fragments[0], null);
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (!actionNetwork.fragmentsGatherer.ContainsKey(packetId) && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(actionNetwork.fragmentsGatherer.ContainsKey(packetId), Is.True);
+            Assert.That(actionNetwork.fragmentsGatherer[packetId].Count, Is.EqualTo(1));
+            Assert.That(TranscriptLog.Entries.Count, Is.EqualTo(entryCount));
+
+            for (int i = 1; i < fragments.Count; i++)
+            {
+                actionNetwork.BroadcastActionServerRpc(packetId, fragments.Count, i, fragments[i], null);
+            }
+            deadline = Time.realtimeSinceStartup + 10f;
+            while (actionNetwork.fragmentsGatherer.ContainsKey(packetId) && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(actionNetwork.fragmentsGatherer.ContainsKey(packetId), Is.False);
+            Assert.That(TranscriptLog.Entries.Count, Is.EqualTo(entryCount),
+                        "The host must not receive its own transcript again.");
+            Assert.That(Network.NetworkActionList.Exists(entry => entry.Contains(marker)), Is.False,
+                        "Transcript entries must not be stored for late-joining clients.");
         }
 
         /// <summary>
