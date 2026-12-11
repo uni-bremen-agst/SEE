@@ -7,6 +7,7 @@ using UnityEngine.Assertions;
 using SEE.Graphs;
 using SEE.Game.City;
 using SEE.Extensions;
+using SEE.Factories;
 using SEE.GraphElementRefs;
 using SEE.Layout;
 using SEE.SceneManipulation;
@@ -609,17 +610,65 @@ namespace SEE.Game.Operator
             }
         }
 
+        /// <summary>
+        /// Creates the operation animating the color of the node.
+        ///
+        /// The antenna of the node (see <see cref="AntennaFactory"/>) is animated along with
+        /// the node, but only its alpha value: when the node fades (e.g., via
+        /// <see cref="GraphElementOperator{C}.FadeTo"/>), its antenna fades to the same alpha,
+        /// while the antenna segments keep their own colors. Because the antenna tweens belong
+        /// to the same operation as the node's color tween, a new color animation stops all
+        /// of them before it starts.
+        /// </summary>
+        /// <returns>The operation animating the color of the node.</returns>
         protected override TweenOperation<Color> InitializeColorOperation()
         {
             return new TweenOperation<Color>(AnimateToColorAction, material.color);
 
             Tween[] AnimateToColorAction(Color color, float d)
             {
-                return new Tween[]
-                {
-                    material.DOColor(color, d).Play()
-                };
+                // The antenna is looked up anew for each animation, because it may have been
+                // replaced since the last one (see AntennaFactory.AddAntenna).
+                return FadeAntenna(gameObject, color.a, d).Prepend(material.DOColor(color, d).Play()).ToArray();
             }
+        }
+
+        /// <summary>
+        /// Returns the renderers of all segments of the antenna of <paramref name="gameNode"/>.
+        ///
+        /// Only the antenna that is an immediate child of <paramref name="gameNode"/> is
+        /// considered. Antennas of nested game nodes are not included, because those game
+        /// nodes are faded on their own. Other decorations (e.g., markers) are not included
+        /// either.
+        /// </summary>
+        /// <param name="gameNode">The game node whose antenna is requested.</param>
+        /// <returns>The renderers of the antenna segments; empty if there is no antenna.</returns>
+        internal static IEnumerable<Renderer> AntennaRenderers(GameObject gameNode)
+        {
+            return gameNode.transform.Cast<Transform>()
+                           .Where(AntennaFactory.IsAntenna)
+                           .SelectMany(antenna => antenna.GetComponentsInChildren<Renderer>(includeInactive: true));
+        }
+
+        /// <summary>
+        /// Starts tweens fading all antenna segments of <paramref name="gameNode"/> (see
+        /// <see cref="AntennaRenderers"/>) to the given <paramref name="alpha"/> value within
+        /// <paramref name="duration"/> seconds. Only the alpha value changes; the colors of
+        /// the segments are kept.
+        ///
+        /// Each segment gets its own material instance (<see cref="Renderer.material"/>), so
+        /// materials shared with other game objects are never changed.
+        /// </summary>
+        /// <param name="gameNode">The game node whose antenna is to be faded.</param>
+        /// <param name="alpha">The target alpha value in [0, 1].</param>
+        /// <param name="duration">The duration of the animation in seconds.</param>
+        /// <returns>The started tweens, one per antenna segment.</returns>
+        internal static IEnumerable<Tween> FadeAntenna(GameObject gameNode, float alpha, float duration)
+        {
+            return AntennaRenderers(gameNode).Select(segment => segment.material.DOFade(alpha, duration)
+                                                                       .SetLink(segment.gameObject)
+                                                                       .Play())
+                                             .ToList();
         }
 
         protected override Tween[] BlinkAction(int count, float duration)
