@@ -90,6 +90,11 @@ namespace SEE.Controls.Interactables
         private static readonly Dictionary<string, InteractableObject> idToInteractableObjectDict = new();
 
         /// <summary>
+        /// The name under which this component is registered for interaction lookup.
+        /// </summary>
+        private string registeredId;
+
+        /// <summary>
         /// The hovered objects.
         /// </summary>
         public static readonly HashSet<InteractableObject> HoveredObjects = new();
@@ -163,26 +168,55 @@ namespace SEE.Controls.Interactables
         /// </summary>
         public bool IsGrabbed { get; private set; }
 
+        /// <summary>
+        /// Initializes the interaction state and registers this component by its GameObject name.
+        /// A live component with the same name is not replaced because network IDs must be unique.
+        /// </summary>
         protected virtual void Awake()
         {
             hitColor = Color.green;
+            string id = gameObject.name;
+            if (idToInteractableObjectDict.TryGetValue(id, out InteractableObject registered) && registered != null)
+            {
+                Debug.LogWarning($"An interactable with ID '{id}' is already registered.\n");
+                return;
+            }
+
+            idToInteractableObjectDict[id] = this;
+            registeredId = id;
         }
 
+        /// <summary>
+        /// Releases active interaction states before removing this component from the interaction lookup.
+        /// Only removes the registration owned by this component, even if interaction cleanup fails.
+        /// </summary>
         protected virtual void OnDestroy()
         {
-            if (IsHovered)
+            try
             {
-                SetHoverFlags(0, true);
-            }
+                if (IsHovered)
+                {
+                    SetHoverFlags(0, true);
+                }
 
-            if (IsSelected)
-            {
-                SetSelect(false, true);
-            }
+                if (IsSelected)
+                {
+                    SetSelect(false, true);
+                }
 
-            if (IsGrabbed)
+                if (IsGrabbed)
+                {
+                    SetGrab(false, true);
+                }
+            }
+            finally
             {
-                SetGrab(false, true);
+                if (registeredId != null
+                    && idToInteractableObjectDict.TryGetValue(registeredId, out InteractableObject registered)
+                    && ReferenceEquals(registered, this))
+                {
+                    idToInteractableObjectDict.Remove(registeredId);
+                }
             }
         }
 

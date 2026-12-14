@@ -325,6 +325,58 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that a registered graph node can be resolved through the interaction lookup used by net actions.
+        /// </summary>
+        /// <returns>An enumerator waiting for city initialization.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RegisteredNodeCanBeResolvedAsInteractable()
+        {
+            EnsureCamera();
+            SEECity city = CreateCity("Interaction Lookup City");
+            yield return null;
+
+            Graph graph = new("InteractionLookupGraph");
+            AssignGraph(city, graph);
+            Node node = new() { ID = "InteractionLookupNode" };
+            graph.AddNode(node);
+            InteractableGraphElement interactable = CreateNode(city, node);
+            GameObject nodeObject = interactable.gameObject;
+
+            GraphElementIDMap.Add(nodeObject);
+            try
+            {
+                Assert.That(GraphElementIDMap.Find(node.ID), Is.SameAs(nodeObject));
+                Assert.That(InteractableObject.Get(node.ID), Is.SameAs(interactable));
+            }
+            finally
+            {
+                GraphElementIDMap.Remove(nodeObject);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that an author is registered independently of the graph element map and removed on destruction.
+        /// </summary>
+        /// <returns>An enumerator waiting for destruction of the author component.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator AuthorInteractionLookupIsClearedOnDestroy()
+        {
+            const string id = "InteractionLookupAuthor";
+            GameObject authorObject = new(id);
+            createdObjects.Add(authorObject);
+            InteractableAuthor author = authorObject.AddComponent<InteractableAuthor>();
+            Assert.That(InteractableObject.Get(id), Is.SameAs(author));
+
+            Object.Destroy(authorObject);
+            yield return null;
+
+            Assert.That(author == null, Is.True);
+            Assert.That(InteractableObject.Get(id), Is.Null);
+        }
+
+        /// <summary>
         /// Creates a city with a cursor component.
         /// </summary>
         /// <param name="name">The name of the city.</param>
