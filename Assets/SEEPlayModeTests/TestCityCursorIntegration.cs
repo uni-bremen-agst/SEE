@@ -216,6 +216,11 @@ namespace SEE.Gizmos
             InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
             yield return null;
 
+            if (interactable == null)
+            {
+                throw new AssertionException("The test node was not created.");
+            }
+
             const ulong disconnectedClient = ulong.MaxValue - 1;
             const ulong remainingClient = ulong.MaxValue - 2;
             Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False);
@@ -238,7 +243,10 @@ namespace SEE.Gizmos
 
                 Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False,
                             "The disconnected client retained its server-side grab registration.");
-                Assert.That(interactable != null, Is.True);
+                if (interactable == null)
+                {
+                    throw new AssertionException("The grabbed node was destroyed during disconnect.");
+                }
                 Assert.That(interactable.IsGrabbed, Is.False, "The disconnected client left the node grabbed.");
                 Assert.That(InteractableObject.GrabbedObjects.Contains(interactable), Is.False);
 
@@ -525,6 +533,11 @@ namespace SEE.Gizmos
             }
             GraphElementIDMap.Add(elementObject);
             InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            if (interactable == null)
+            {
+                throw new AssertionException("The test graph element was not created.");
+            }
+
             Assert.That(InteractableObject.Get(id), Is.SameAs(interactable));
 
             FieldInfo startField = typeof(CityCursor).GetField(

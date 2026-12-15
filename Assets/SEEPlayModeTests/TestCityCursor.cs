@@ -373,6 +373,11 @@ namespace SEE.Gizmos
             graph.AddNode(node);
 
             InteractableGraphElement original = CreateNode(city, node);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was not created.");
+            }
+
             GraphElementIDMap.Add(original.gameObject);
             try
             {
@@ -431,17 +436,30 @@ namespace SEE.Gizmos
             graph.AddNode(node);
 
             InteractableGraphElement original = CreateNode(city, node);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was not created.");
+            }
+
             Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
 
             LogAssert.Expect(LogType.Warning, $"An interactable with ID '{node.ID}' is already registered.\n");
             InteractableGraphElement duplicate = CreateNode(city, node);
+            if (duplicate == null)
+            {
+                throw new AssertionException("The duplicate node was not created.");
+            }
+
             Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
 
             Object.Destroy(duplicate.gameObject);
             yield return null;
 
             Assert.That(duplicate == null, Is.True);
-            Assert.That(original != null, Is.True);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was destroyed with the duplicate.");
+            }
             Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
 
             Object.Destroy(original.gameObject);
