@@ -12,8 +12,15 @@ using SEE.Game.Drawable;
 using SEE.Game.Drawable.Configurations;
 using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable.ValueHolders;
+using SEE.Net.Actions;
 using SEE.Net.Actions.Drawable;
 using System.Linq;
+using SEE.Extensions;
+using SEE.Game.Drawable.MindMap;
+using SEE.Game.Drawable.StickyNote;
+using SEE.Game.Drawable.Text;
+using TMPro;
+using System.IO;
 
 namespace SEE.Net
 {
@@ -202,6 +209,374 @@ namespace SEE.Net
             finally
             {
                 ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
+        /// Verifies that synchronization actions restore every populated page and preserve an empty trailing page.
+        /// Replays serialized actions on the same initially empty whiteboard to simulate a joining client.
+        /// </summary>
+        /// <returns>An enumerator waiting for the server and destruction of the original lines.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestDrawablePageSynchronization()
+        {
+            yield return AssertServerReady();
+            GameObject surface = GameObject.FindGameObjectsWithTag(Tags.Drawable)
+                .FirstOrDefault(candidate => candidate.GetComponent<DrawableHolder>() != null
+                    && !GameFinder.IsStickyNote(candidate)
+                    && DrawableConfigManager.GetDrawableConfig(candidate).GetAllDrawableTypes().Count == 0);
+            Assert.That(surface != null, Is.True, "No empty initialized whiteboard was found.");
+            DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+            int previousPage = holder.CurrentPage;
+            int previousPageCount = holder.MaxPageSize;
+            int previousOrder = holder.OrderInLayer;
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            string[] ids = new string[3];
+            Color[] colors = { Color.red, Color.green, Color.blue };
+            Vector3[] positions = { Vector3.zero, new(0.1f, 0f, 0f), new(0.1f, 0.1f, 0f) };
+
+            try
+            {
+                holder.MaxPageSize = 4;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 1);
+                for (int page = 0; page < ids.Length; page++)
+                {
+                    ids[page] = ValueHolder.LinePrefix + System.Guid.NewGuid().ToString("N");
+                    LineConf config = new()
+                    {
+                        ID = ids[page],
+                        Position = Vector3.zero,
+                        EulerAngles = Vector3.zero,
+                        Scale = Vector3.one,
+                        OrderInLayer = 1,
+                        AssociatedPage = page,
+                        RendererPositions = (Vector3[])positions.Clone(),
+                        OriginalStartAnchor = positions[0],
+                        OriginalEndAnchor = positions[2],
+                        ColorKind = ColorKind.Monochrome,
+                        PrimaryColor = colors[page],
+                        Thickness = 0.005f,
+                        LineKind = LineKind.Solid,
+                        Tiling = 1f,
+                        LineCapStart = LineCapConf.CreateNone(),
+                        LineCapEnd = LineCapConf.CreateNone()
+                    };
+                    GameObject line = GameLineDrawer.ReDrawLine(surface, config);
+                    Assert.That(line.activeSelf, Is.EqualTo(page == 1));
+                }
+
+                string[] serializedActions = DrawableSynchronizer.CreateSurfaceActions(surface)
+                    .Select(ActionSerializer.Serialize).ToArray();
+                foreach (string id in ids)
+                {
+                    Object.Destroy(GameFinder.FindAttachedOrLocalDescendant(surface, id));
+                }
+                yield return null;
+                foreach (string id in ids)
+                {
+                    Assert.That(GameFinder.FindAttachedOrLocalDescendant(surface, id), Is.Null);
+                }
+
+                holder.MaxPageSize = 1;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 0, true);
+                foreach (string serializedAction in serializedActions)
+                {
+                    ActionSerializer.Deserialize(serializedAction).ExecuteOnClient();
+                }
+
+                Assert.That(holder.CurrentPage, Is.EqualTo(1));
+                Assert.That(holder.MaxPageSize, Is.EqualTo(4));
+                for (int page = 0; page < ids.Length; page++)
+                {
+                    GameObject line = GameFinder.FindAttachedOrLocalDescendant(surface, ids[page]);
+                    Assert.That(line != null, Is.True, $"The line on page {page} was not synchronized.");
+                    LineConf restored = LineConf.GetLine(line);
+                    Assert.That(restored.AssociatedPage, Is.EqualTo(page));
+                    Assert.That(restored.PrimaryColor, Is.EqualTo(colors[page]));
+                    Assert.That(restored.RendererPositions, Is.EqualTo(positions));
+                    Assert.That(line.activeSelf, Is.EqualTo(page == 1));
+                }
+
+                for (int activePage = 0; activePage < 4; activePage++)
+                {
+                    GameDrawablePageManager.ChangeCurrentPage(surface, activePage);
+                    for (int page = 0; page < ids.Length; page++)
+                    {
+                        GameObject line = GameFinder.FindAttachedOrLocalDescendant(surface, ids[page]);
+                        Assert.That(line.activeSelf, Is.EqualTo(page == activePage));
+                    }
+                }
+            }
+            finally
+            {
+                foreach (string id in ids)
+                {
+                    if (id != null)
+                    {
+                        Object.Destroy(GameFinder.FindAttachedOrLocalDescendant(surface, id));
+                    }
+                }
+                holder.MaxPageSize = previousPageCount;
+                holder.CurrentPage = previousPage;
+                holder.OrderInLayer = previousOrder;
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a joining client restores a sticky note with text, an inactive Mind Map and an empty page.
+        /// Also verifies the restored Mind Map hierarchy and visibility after a page change.
+        /// </summary>
+        /// <returns>An enumerator waiting for server startup and destruction of the original sticky note.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestStickyNotePageSynchronization()
+        {
+            yield return AssertServerReady();
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            GameObject surface = null;
+            GameObject stickyNote = null;
+            DrawableConfig config = new()
+            {
+                ParentID = ValueHolder.StickyNotePrefix + "-" + System.Guid.NewGuid().ToString("N"),
+                Position = Vector3.zero,
+                Rotation = Vector3.zero,
+                Scale = ValueHolder.StickyNoteScale,
+                Color = Color.yellow,
+                Order = previousMaxOrder,
+                OrderInLayer = 1,
+                Description = "Page synchronization",
+                CurrentPage = 0,
+                MaxPageSize = 3,
+                Visibility = true
+            };
+
+            try
+            {
+                stickyNote = GameStickyNoteManager.Spawn(config);
+                surface = GameFinder.GetDrawableSurface(stickyNote);
+                Assert.That(surface != null, Is.True);
+                DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+                Vector3 position = surface.transform.position;
+                GameObject parent = GameMindMapNode.Create(surface, ValueHolder.MindMapThemePrefix, "Root", position);
+                GameObject child = GameMindMapNode.Create(surface, ValueHolder.MindMapSubthemePrefix,
+                    "Child", position + surface.transform.right * 0.1f);
+                GameObject branch = GameMindMapBranch.CreateBranchLine(child, parent);
+                string parentId = parent.name;
+                string childId = child.name;
+                string branchId = branch.name;
+
+                GameDrawablePageManager.ChangeCurrentPage(surface, 1);
+                GameObject text = GameTexter.WriteText(surface, "Page 1", position, Color.black, Color.black,
+                    false, 0f, 0.7f, holder.OrderInLayer, FontStyles.Normal);
+                string textId = text.name;
+                Assert.That(parent.activeSelf, Is.False);
+                Assert.That(child.activeSelf, Is.False);
+                Assert.That(branch.activeSelf, Is.False);
+                Assert.That(text.activeSelf, Is.True);
+
+                string surfaceId = surface.name;
+                string[] actions = DrawableSynchronizer.CreateSurfaceActions(surface)
+                    .Select(ActionSerializer.Serialize).ToArray();
+                Assert.That(ActionSerializer.Deserialize(actions[0]), Is.TypeOf<StickyNoteSpawnNetAction>());
+                Object.Destroy(surface.GetRootParent());
+                yield return null;
+                Assert.That(GameFinder.FindDrawableSurface(surfaceId, config.ParentID), Is.Null);
+
+                foreach (string action in actions)
+                {
+                    ActionSerializer.Deserialize(action).ExecuteOnClient();
+                }
+                yield return null;
+                surface = GameFinder.FindDrawableSurface(surfaceId, config.ParentID);
+                Assert.That(surface != null, Is.True);
+                holder = surface.GetComponent<DrawableHolder>();
+                Assert.That(holder.CurrentPage, Is.EqualTo(1));
+                Assert.That(holder.MaxPageSize, Is.EqualTo(3));
+                Assert.That(holder.Description, Is.EqualTo(config.Description));
+
+                parent = GameFinder.FindAttachedOrLocalDescendant(surface, parentId);
+                child = GameFinder.FindAttachedOrLocalDescendant(surface, childId);
+                branch = GameFinder.FindAttachedOrLocalDescendant(surface, branchId);
+                text = GameFinder.FindAttachedOrLocalDescendant(surface, textId);
+                Assert.That(parent != null && child != null && branch != null && text != null, Is.True);
+                MMNodeValueHolder childHolder = child.GetComponent<MMNodeValueHolder>();
+                Assert.That(childHolder.GetParent(), Is.SameAs(parent));
+                Assert.That(childHolder.GetParentBranchLine(), Is.SameAs(branch));
+                Assert.That(parent.GetComponent<MMNodeValueHolder>().GetChildren()[child], Is.SameAs(branch));
+                Assert.That(MindMapNodeConf.GetNodeConf(parent).TextConf.Text, Is.EqualTo("Root"));
+                Assert.That(MindMapNodeConf.GetNodeConf(child).TextConf.Text, Is.EqualTo("Child"));
+                Assert.That(TextConf.GetText(text).Text, Is.EqualTo("Page 1"));
+
+                GameObject[] objects = { parent, child, branch, text };
+                for (int i = 0; i < objects.Length; i++)
+                {
+                    Assert.That(objects[i].GetComponent<AssociatedPageHolder>().AssociatedPage,
+                        Is.EqualTo(i == 3 ? 1 : 0));
+                }
+                for (int page = 0; page < 3; page++)
+                {
+                    GameDrawablePageManager.ChangeCurrentPage(surface, page, true);
+                    Assert.That(parent.activeSelf, Is.EqualTo(page == 0));
+                    Assert.That(child.activeSelf, Is.EqualTo(page == 0));
+                    Assert.That(branch.activeSelf, Is.EqualTo(page == 0));
+                    Assert.That(text.activeSelf, Is.EqualTo(page == 1));
+                }
+            }
+            finally
+            {
+                if (surface != null)
+                {
+                    Object.Destroy(surface.GetRootParent());
+                }
+                else if (stickyNote != null)
+                {
+                    Object.Destroy(stickyNote.GetRootParent());
+                }
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
+        /// Verifies that destroying a surface awaiting its final name stops asynchronous initialization.
+        /// </summary>
+        /// <returns>An enumerator waiting for destruction and the pending initialization continuation.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestDestroyedDrawableSurfaceStopsInitialization()
+        {
+            yield return AssertServerReady();
+            GameObject surface = new("PendingDrawable(Clone)") { tag = Tags.Drawable };
+            try
+            {
+                DrawableSurface reference = new(surface);
+                Assert.That(reference.InitFinishIndicator, Is.False);
+                Assert.That(reference.InitializationAborted, Is.False);
+                Object.Destroy(surface);
+                yield return null;
+                yield return null;
+
+                Assert.That(surface == null, Is.True);
+                Assert.That(reference.InitFinishIndicator, Is.False);
+                Assert.That(reference.InitializationAborted, Is.True);
+                Assert.That(reference.CurrentObject, Is.Null);
+            }
+            finally
+            {
+                if (surface != null)
+                {
+                    Object.Destroy(surface);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that an image on an inactive page is restored from serialized synchronization actions.
+        /// Checks the image data, page assignment, visibility and trailing empty page.
+        /// </summary>
+        /// <returns>An enumerator waiting for server startup and removal of the original image.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestImagePageSynchronization()
+        {
+            yield return AssertServerReady();
+            GameObject surface = GameObject.FindGameObjectsWithTag(Tags.Drawable)
+                .FirstOrDefault(candidate => candidate.GetComponent<DrawableHolder>() != null
+                    && !GameFinder.IsStickyNote(candidate)
+                    && DrawableConfigManager.GetDrawableConfig(candidate).GetAllDrawableTypes().Count == 0);
+            Assert.That(surface != null, Is.True, "No empty initialized whiteboard was found.");
+            DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+            int previousPage = holder.CurrentPage;
+            int previousPageCount = holder.MaxPageSize;
+            int previousOrder = holder.OrderInLayer;
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            string id = ValueHolder.ImagePrefix + System.Guid.NewGuid().ToString("N");
+            string fileName = id + ".png";
+            string imagePath = ValueHolder.ImagePath + fileName;
+            Assert.That(File.Exists(imagePath), Is.False);
+            Texture2D texture = new(2, 2, TextureFormat.RGBA32, false);
+
+            try
+            {
+                texture.SetPixels(new Color[] { Color.red, Color.green, Color.blue, Color.white });
+                texture.Apply();
+                byte[] data = texture.EncodeToPNG();
+                holder.MaxPageSize = 3;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 1, true);
+                ImageConf config = new()
+                {
+                    ID = id,
+                    Path = fileName,
+                    URL = string.Empty,
+                    FileData = data,
+                    Position = Vector3.zero,
+                    EulerAngles = Vector3.zero,
+                    Scale = Vector3.one,
+                    OrderInLayer = 1,
+                    AssociatedPage = 0,
+                    ImageColor = Color.white
+                };
+                GameObject image = GameImage.RePlaceImage(surface, config);
+                Assert.That(image.activeSelf, Is.False);
+                string[] actions = DrawableSynchronizer.CreateSurfaceActions(surface)
+                    .Select(ActionSerializer.Serialize).ToArray();
+                DestroyTestImage(image);
+                yield return null;
+                Assert.That(GameFinder.FindAttachedOrLocalDescendant(surface, id), Is.Null);
+
+                // Ensure restoration uses the transmitted bytes rather than an existing image file.
+                File.Delete(imagePath);
+                holder.MaxPageSize = 1;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 0, true);
+                foreach (string action in actions)
+                {
+                    ActionSerializer.Deserialize(action).ExecuteOnClient();
+                }
+
+                image = GameFinder.FindAttachedOrLocalDescendant(surface, id);
+                Assert.That(image != null, Is.True);
+                ImageConf restored = ImageConf.GetImageConf(image);
+                Assert.That(restored.FileData, Is.EqualTo(data));
+                Assert.That(restored.AssociatedPage, Is.Zero);
+                Assert.That(restored.ImageColor, Is.EqualTo(config.ImageColor));
+                Assert.That(File.ReadAllBytes(imagePath), Is.EqualTo(data));
+                Sprite sprite = image.GetComponent<UnityEngine.UI.Image>().sprite;
+                Assert.That(sprite != null, Is.True);
+                Assert.That(sprite.texture.width, Is.EqualTo(2));
+                Assert.That(sprite.texture.height, Is.EqualTo(2));
+                Assert.That(holder.CurrentPage, Is.EqualTo(1));
+                Assert.That(holder.MaxPageSize, Is.EqualTo(3));
+                Assert.That(image.activeSelf, Is.False);
+
+                GameDrawablePageManager.ChangeCurrentPage(surface, 0);
+                Assert.That(image.activeSelf, Is.True);
+                GameDrawablePageManager.ChangeCurrentPage(surface, 2);
+                Assert.That(image.activeSelf, Is.False);
+            }
+            finally
+            {
+                DestroyTestImage(GameFinder.FindAttachedOrLocalDescendant(surface, id));
+                Object.Destroy(texture);
+                File.Delete(imagePath);
+                holder.MaxPageSize = previousPageCount;
+                holder.CurrentPage = previousPage;
+                holder.OrderInLayer = previousOrder;
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
+        /// Destroys a test image and its independently created sprite and texture.
+        /// </summary>
+        /// <param name="image">The test image to destroy, or null if it does not exist.</param>
+        private static void DestroyTestImage(GameObject image)
+        {
+            if (image != null)
+            {
+                Sprite sprite = image.GetComponent<UnityEngine.UI.Image>().sprite;
+                if (sprite != null)
+                {
+                    Object.Destroy(sprite.texture);
+                    Object.Destroy(sprite);
+                }
+                Object.Destroy(image);
             }
         }
 
