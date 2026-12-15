@@ -279,6 +279,89 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that shutting down the network clears server-side hover, selection, and grab registrations.
+        /// Sends real network actions from the host without setting local interaction flags.
+        /// </summary>
+        /// <returns>An enumerator waiting for network startup, action processing, and shutdown.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator ShutdownClearsServerInteractionRegistrations()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Interaction Shutdown Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            Graph graph = new("InteractionShutdownGraph");
+            Node node = new() { ID = "InteractionShutdownTest-" + System.Guid.NewGuid().ToString("N") };
+            graph.AddNode(node);
+
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = node.ID;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            elementObject.GetComponent<Renderer>().material =
+                MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+
+            Assert.That(interactable != null, Is.True);
+            Assert.That(InteractableObject.Get(node.ID), Is.SameAs(interactable));
+            ulong clientId = manager.LocalClientId;
+            try
+            {
+                new SetHoverNetAction(interactable, (uint)HoverFlag.World).Execute();
+                new SetSelectNetAction(interactable, true).Execute();
+                new SetGrabNetAction(interactable, true).Execute();
+
+                deadline = Time.realtimeSinceStartup + 10f;
+                while (Time.realtimeSinceStartup < deadline
+                       && (!SetHoverNetAction.HoveredObjects.ContainsKey(clientId)
+                           || !SetSelectNetAction.SelectedObjects.ContainsKey(clientId)
+                           || !SetGrabNetAction.GrabbedObjects.ContainsKey(clientId)))
+                {
+                    yield return null;
+                }
+
+                Assert.That(SetHoverNetAction.HoveredObjects.ContainsKey(clientId), Is.True);
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(clientId), Is.True);
+                Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(clientId), Is.True);
+                Assert.That(SetHoverNetAction.HoveredObjects[clientId], Does.Contain(interactable));
+                Assert.That(SetSelectNetAction.SelectedObjects[clientId], Does.Contain(interactable));
+                Assert.That(SetGrabNetAction.GrabbedObjects[clientId], Does.Contain(interactable));
+
+                manager.Shutdown();
+                deadline = Time.realtimeSinceStartup + 10f;
+                while (Time.realtimeSinceStartup < deadline && (manager.IsListening || manager.ShutdownInProgress))
+                {
+                    yield return null;
+                }
+
+                Assert.That(manager.IsListening || manager.ShutdownInProgress, Is.False);
+                Assert.That(ReferenceEquals(Network.ActionNetworkInst, null), Is.True);
+                Assert.That(SetHoverNetAction.HoveredObjects, Is.Empty, "Server hovers survived shutdown.");
+                Assert.That(SetSelectNetAction.SelectedObjects, Is.Empty, "Server selections survived shutdown.");
+                Assert.That(SetGrabNetAction.GrabbedObjects, Is.Empty, "Server grabs survived shutdown.");
+            }
+            finally
+            {
+                SetHoverNetAction.HoveredObjects.Remove(clientId);
+                SetSelectNetAction.SelectedObjects.Remove(clientId);
+                SetGrabNetAction.GrabbedObjects.Remove(clientId);
+            }
+        }
+
+        /// <summary>
         /// Verifies indefinite and finite node blinking, deselection, and animation cleanup on disable.
         /// Checks that disabling and re-enabling a blinking node preserves its original target color.
         /// </summary>

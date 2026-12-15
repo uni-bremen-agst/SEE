@@ -69,7 +69,7 @@ namespace SEE.Net
 
         /// <summary>
         /// Cancels synchronization tasks, unregisters this instance and clears its session state.
-        /// Clears action history and server-side grab registrations and stops file monitoring
+        /// Clears action history and server-side interaction registrations and stops file monitoring
         /// only if this is the registered action network.
         /// </summary>
         public override void OnNetworkDespawn()
@@ -85,6 +85,8 @@ namespace SEE.Net
                 FileWatcher.StopWatching();
                 Network.NetworkActionList.Clear();
                 SetGrabNetAction.GrabbedObjects.Clear();
+                SetHoverNetAction.HoveredObjects.Clear();
+                SetSelectNetAction.SelectedObjects.Clear();
             }
             fragmentsGatherer.Clear();
             synchronizingClients.Clear();
