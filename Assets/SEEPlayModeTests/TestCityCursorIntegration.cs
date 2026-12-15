@@ -280,8 +280,9 @@ namespace SEE.Gizmos
 
         /// <summary>
         /// Verifies indefinite and finite node blinking, deselection, and animation cleanup on disable.
+        /// Checks that disabling and re-enabling a blinking node preserves its original target color.
         /// </summary>
-        /// <returns>An enumerator waiting for the test node to initialize.</returns>
+        /// <returns>An enumerator waiting for the test node and its operator to initialize.</returns>
         [UnityTest, IsolatedBackendDirectory]
         public IEnumerator ReceivedSelectionStartsAndStopsBlinking()
         {
@@ -338,14 +339,33 @@ namespace SEE.Gizmos
                 Assert.That(DOTween.TweensByTarget(material), Is.Null);
                 Assert.That(material.color, Is.EqualTo(originalColor));
 
-                nodeOperator.Blink(-1);
+                ReplayInteractionAction(new SetSelectNetAction(interactable, true));
+                Assert.That(interactable.IsSelected, Is.True);
                 tweens = DOTween.TweensByTarget(material);
                 Assert.That(tweens, Is.Not.Null);
                 Tween pendingBlink = tweens.Find(tween => tween.IsActive() && tween.Loops() == -1);
                 Assert.That(pendingBlink, Is.Not.Null);
 
+                // Advance the animation deterministically to an intermediate color.
+                pendingBlink.Goto(pendingBlink.Duration(false) * 0.5f, false);
+                Assert.That(material.color, Is.Not.EqualTo(originalColor),
+                            "The blink must change the material color before disabling the operator.");
+
                 nodeOperator.enabled = false;
-                Assert.That(pendingBlink.IsActive(), Is.False);
+                bool blinkStopped = !pendingBlink.IsActive();
+                Color disabledColor = material.color;
+                yield return null;
+
+                nodeOperator.enabled = true;
+                yield return null;
+                ReplayInteractionAction(new SetSelectNetAction(interactable, false));
+
+                Assert.That(blinkStopped, Is.True);
+                Assert.That(interactable.IsSelected, Is.False);
+                Assert.That(disabledColor, Is.EqualTo(originalColor),
+                            "Disabling the operator did not restore the original target color.");
+                Assert.That(material.color, Is.EqualTo(originalColor),
+                            "Re-enabling and deselecting the node did not restore its original color.");
             }
             finally
             {

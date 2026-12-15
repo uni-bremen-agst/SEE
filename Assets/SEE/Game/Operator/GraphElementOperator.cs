@@ -578,10 +578,19 @@ namespace SEE.Game.Operator
 
         /// <summary>
         /// Stops active blinking, color, and glow animations when the operator is disabled.
+        /// Restores the target color if a blink is interrupted, before discarding the color operation.
         /// </summary>
         protected virtual void OnDisable()
         {
-            Blinking.KillAnimator();
+            if (Blinking.IsRunning)
+            {
+                Blink(0, 0f);
+            }
+            else
+            {
+                Blinking.KillAnimator();
+            }
+
             Color.KillAnimator();
             Color = null;
             Glow.KillAnimator();
