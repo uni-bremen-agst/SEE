@@ -165,9 +165,11 @@ namespace SEE.UI.Window.DrawableManagerWindow
         private void ExpandItem(GameObject item)
         {
             expandedItems.Add(item.name);
-            if (item.transform.Find("Foreground/Expand Icon").gameObject.TryGetComponentOrLog(out RectTransform rectTransform))
+            if (item.transform.Find("Foreground/Expand Icon").gameObject
+                .TryGetComponentOrLog(out RectTransform rectTransform))
             {
-                rectTransform.DORotate(new Vector3(0, 0, -180), duration: 0.5f);
+                rectTransform.DORotate(new Vector3(0, 0, -180), duration: 0.5f)
+                    .SetLink(rectTransform.gameObject);
             }
         }
 
@@ -179,9 +181,11 @@ namespace SEE.UI.Window.DrawableManagerWindow
         private void CollapseItem(GameObject item)
         {
             expandedItems.Remove(item.name);
-            if (item.transform.Find("Foreground/Expand Icon").gameObject.TryGetComponentOrLog(out RectTransform rectTransform))
+            if (item.transform.Find("Foreground/Expand Icon").gameObject
+                .TryGetComponentOrLog(out RectTransform rectTransform))
             {
-                rectTransform.DORotate(new Vector3(0, 0, -90), duration: 0.5f);
+                rectTransform.DORotate(new Vector3(0, 0, -90), duration: 0.5f)
+                    .SetLink(rectTransform.gameObject);
             }
         }
 
@@ -424,11 +428,13 @@ namespace SEE.UI.Window.DrawableManagerWindow
                 visibilityImage.color = foregroundColor;
             }
 
-            /// Expands the item by animating its scale.
+            /// <summary>
+            /// Expands the item by animating its scale until completion or destruction of the item.
+            /// </summary>
             void AnimateIn()
             {
                 item.transform.localScale = new Vector3(1, 0, 1);
-                item.transform.DOScaleY(1, duration: 0.5f);
+                item.transform.DOScaleY(1, duration: 0.5f).SetLink(item);
             }
 
             /// Registers a click handler for the item.
