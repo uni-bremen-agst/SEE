@@ -464,9 +464,10 @@ namespace SEE.Utils
         /// </summary>
         /// <param name="plane">The plane to raycast against.</param>
         /// <param name="hit">The hit point on the plane or <see cref="Vector3.positiveInfinity"/>,
-        /// if ray and plane are parallel.</param>
+        /// if ray and plane are parallel. Will be <see cref="Vector3.positiveInfinity"/> if
+        /// this method returns false.</param>
         /// <returns>Whether the plane was hit.</returns>
-        public static bool RaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
+        public static bool TryRaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
         {
             Ray ray = UserPointsTo();
             bool result = plane.Raycast(ray, out float enter);
