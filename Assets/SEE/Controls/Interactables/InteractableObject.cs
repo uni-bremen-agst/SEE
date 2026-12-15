@@ -1,14 +1,14 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using SEE.Utils;
-using UnityEngine;
-using UnityEngine.Assertions;
-using SEE.Net.Actions;
-using SEE.Audio;
+﻿using SEE.Audio;
 using SEE.Game;
 using SEE.Game.Avatars;
+using SEE.Net.Actions;
 using SEE.UserSettings;
+using SEE.Utils;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Assertions;
 
 namespace SEE.Controls.Interactables
 {
@@ -95,6 +95,11 @@ namespace SEE.Controls.Interactables
         private string registeredId;
 
         /// <summary>
+        /// Whether destruction of this component or its GameObject has been requested through Destroyer.
+        /// </summary>
+        private bool destructionScheduled;
+
+        /// <summary>
         /// The hovered objects.
         /// </summary>
         public static readonly HashSet<InteractableObject> HoveredObjects = new();
@@ -169,8 +174,17 @@ namespace SEE.Controls.Interactables
         public bool IsGrabbed { get; private set; }
 
         /// <summary>
+        /// Marks this component as scheduled for destruction, allowing a replacement with the same ID.
+        /// The current registration remains available until interaction cleanup or replacement.
+        /// </summary>
+        internal void MarkForDestruction()
+        {
+            destructionScheduled = true;
+        }
+
+        /// <summary>
         /// Initializes the interaction state and registers this component by its GameObject name.
-        /// A live component with the same name is not replaced because network IDs must be unique.
+        /// A live component with the same name is only replaced if its destruction has been scheduled.
         /// </summary>
         protected virtual void Awake()
         {
@@ -178,8 +192,21 @@ namespace SEE.Controls.Interactables
             string id = gameObject.name;
             if (idToInteractableObjectDict.TryGetValue(id, out InteractableObject registered) && registered != null)
             {
-                Debug.LogWarning($"An interactable with ID '{id}' is already registered.\n");
-                return;
+                if (!registered.destructionScheduled)
+                {
+                    Debug.LogWarning($"An interactable with ID '{id}' is already registered.\n");
+                    return;
+                }
+
+                // Release the predecessor's interactions while its ID still resolves to that component.
+                try
+                {
+                    registered.ReleaseInteractionsAndRegistration();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
+                }
             }
 
             idToInteractableObjectDict[id] = this;
@@ -187,10 +214,19 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Releases active interaction states before removing this component from the interaction lookup.
-        /// Only removes the registration owned by this component, even if interaction cleanup fails.
+        /// Releases active interactions and removes this component's registration on destruction.
         /// </summary>
         protected virtual void OnDestroy()
+        {
+            ReleaseInteractionsAndRegistration();
+        }
+
+        /// <summary>
+        /// Releases active interactions before removing this component from the interaction lookup.
+        /// Only removes the registration owned by this component, even if interaction cleanup fails.
+        /// May be called before deferred destruction to transfer the registration to a replacement.
+        /// </summary>
+        private void ReleaseInteractionsAndRegistration()
         {
             try
             {
@@ -217,6 +253,7 @@ namespace SEE.Controls.Interactables
                 {
                     idToInteractableObjectDict.Remove(registeredId);
                 }
+                registeredId = null;
             }
         }
 
