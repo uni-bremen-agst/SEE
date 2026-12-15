@@ -1,21 +1,22 @@
 ﻿using Cysharp.Threading.Tasks;
+using SEE.Cities;
+using SEE.Controls.Interactables;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.Game.Drawable;
+using SEE.Net.Actions;
+using SEE.Net.Actions.City;
+using SEE.Net.Actions.Table;
+using SEE.Net.Util;
+using SEE.UserSettings;
+using SEE.Utils;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
-using SEE.Cities;
-using SEE.Extensions;
-using SEE.Game.City;
-using SEE.Game.Drawable;
-using SEE.Game;
-using SEE.Net.Actions.City;
-using SEE.Net.Actions.Table;
-using SEE.Net.Actions;
-using SEE.Net.Util;
-using SEE.UserSettings;
-using SEE.Utils;
 
 namespace SEE.Net
 {
@@ -68,7 +69,8 @@ namespace SEE.Net
 
         /// <summary>
         /// Cancels synchronization tasks, unregisters this instance and clears its session state.
-        /// Clears the action history and stops file monitoring only if this is the registered action network.
+        /// Clears action history and server-side grab registrations and stops file monitoring
+        /// only if this is the registered action network.
         /// </summary>
         public override void OnNetworkDespawn()
         {
@@ -82,6 +84,7 @@ namespace SEE.Net
                 Network.ActionNetworkInst = null;
                 FileWatcher.StopWatching();
                 Network.NetworkActionList.Clear();
+                SetGrabNetAction.GrabbedObjects.Clear();
             }
             fragmentsGatherer.Clear();
             synchronizingClients.Clear();
@@ -365,6 +368,44 @@ namespace SEE.Net
         {
             return IsSessionActive(cancellationToken) && IsServer
                 && NetworkManager.ConnectedClients.ContainsKey(clientId);
+        }
+
+        /// <summary>
+        /// Releases the grabs of a disconnected client and informs the remaining clients.
+        /// Does not release objects that are still registered as grabbed by another client.
+        /// No actions are sent once the network session is shutting down.
+        /// </summary>
+        /// <param name="clientId">The network ID of the disconnected client.</param>
+        internal void ReleaseClientGrabs(ulong clientId)
+        {
+            if (!IsServer || sessionCancellation == null || !IsSessionActive(sessionCancellation.Token))
+            {
+                return;
+            }
+
+            if (!SetGrabNetAction.GrabbedObjects.TryGetValue(clientId, out HashSet<InteractableObject> grabbed))
+            {
+                return;
+            }
+
+            SetGrabNetAction.GrabbedObjects.Remove(clientId);
+            foreach (InteractableObject interactable in grabbed)
+            {
+                if (interactable == null || !ReferenceEquals(InteractableObject.Get(interactable.name), interactable)
+                    || SetGrabNetAction.GrabbedObjects.Values.Any(objects => objects.Contains(interactable)))
+                {
+                    continue;
+                }
+
+                SetGrabNetAction release = new(interactable, false) { Requester = ServerClientId };
+                ForwardToClients(ActionSerializer.Serialize(release), ServerClientId, null);
+
+                // Client RPCs are not executed on the host. Release its local state explicitly.
+                if (IsHost && interactable.IsGrabbed)
+                {
+                    interactable.SetGrab(false, false);
+                }
+            }
         }
 
         /// <summary>

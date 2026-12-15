@@ -1,10 +1,11 @@
 ﻿using Cysharp.Threading.Tasks;
-using SEE.Game.City;
 using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Graphs.Config;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
-using SEE.Utils;
 using SEE.UserSettings;
+using SEE.Utils;
 using Sirenix.OdinInspector;
 using System;
 using System.Collections.Generic;
@@ -18,7 +19,6 @@ using Unity.Netcode.Transports.UTP;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using SEE.Graphs.Config;
 
 namespace SEE.Net
 {
@@ -78,7 +78,7 @@ namespace SEE.Net
         /// then "http://localhost:8080" is returned.</example>
         public string BackendDomain
         {
-           get
+            get
             {
                 Uri uri = new(BackendServerAPI);
                 return uri.GetLeftPart(UriPartial.Authority);
@@ -748,11 +748,18 @@ namespace SEE.Net
 
         /// <summary>
         /// Callback called when a client has disconnected from the server.
+        /// Releases the client's grabs in the active network session.
         /// Displays a notification on the host and logs the disconnection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
         private void OnClientDisconnectCallbackForServer(ulong client)
         {
+            ActionNetwork actionNetwork = ActionNetworkInst;
+            if (actionNetwork != null)
+            {
+                actionNetwork.ReleaseClientGrabs(client);
+            }
+
             if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
             {
                 ShowNotification.Info("Connection", $"Client {client} has disconnected.");
@@ -1154,6 +1161,6 @@ namespace SEE.Net
             }
         }
 
-#endregion
+        #endregion
     }
 }

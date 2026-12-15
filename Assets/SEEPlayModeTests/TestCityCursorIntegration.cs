@@ -9,6 +9,7 @@ using SEE.GraphElementRefs;
 using SEE.Graphs;
 using SEE.Net;
 using SEE.Net.Actions;
+using SEE.UserSettings;
 using SEE.Utils;
 using System.Collections;
 using System.Collections.Generic;
@@ -170,6 +171,107 @@ namespace SEE.Gizmos
                     interactable.SetSelect(false, false);
                 }
                 if (interactable.IsGrabbed)
+                {
+                    interactable.SetGrab(false, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a remote client's disconnect releases its grabbed node and server-side registration.
+        /// Repeated disconnects are harmless, and grabs still owned by another client remain active.
+        /// Simulates server disconnect callbacks without starting additional client processes.
+        /// </summary>
+        /// <returns>An enumerator waiting for network and node initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DisconnectReleasesGrabbedNode()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1));
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Disconnect Grab Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            Graph graph = new("DisconnectGrabGraph");
+            Node node = new() { ID = "DisconnectGrabTest-" + System.Guid.NewGuid().ToString("N") };
+            graph.AddNode(node);
+
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = node.ID;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            elementObject.GetComponent<Renderer>().material =
+                MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+
+            const ulong disconnectedClient = ulong.MaxValue - 1;
+            const ulong remainingClient = ulong.MaxValue - 2;
+            Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False);
+            Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(remainingClient), Is.False);
+            try
+            {
+                SetGrabNetAction grab = new(interactable, true) { Requester = disconnectedClient };
+                ActionSerializer.Deserialize(ActionSerializer.Serialize(grab)).ExecuteOnServer();
+                ReplayInteractionAction(grab);
+
+                Assert.That(SetGrabNetAction.GrabbedObjects[disconnectedClient], Does.Contain(interactable));
+                Assert.That(interactable.IsGrabbed, Is.True);
+                Assert.That(interactable.IsInteractable(), Is.False);
+
+                MethodInfo disconnect = typeof(Network).GetMethod(
+                    "OnClientDisconnectCallbackForServer", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(disconnect, Is.Not.Null);
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                yield return null;
+
+                Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False,
+                            "The disconnected client retained its server-side grab registration.");
+                Assert.That(interactable != null, Is.True);
+                Assert.That(interactable.IsGrabbed, Is.False, "The disconnected client left the node grabbed.");
+                Assert.That(InteractableObject.GrabbedObjects.Contains(interactable), Is.False);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False);
+                Assert.That(interactable.IsGrabbed, Is.False);
+
+                // Simulate overlapping grab registrations before either client disconnects.
+                ActionSerializer.Deserialize(ActionSerializer.Serialize(grab)).ExecuteOnServer();
+                SetGrabNetAction remainingGrab = new(interactable, true) { Requester = remainingClient };
+                ActionSerializer.Deserialize(ActionSerializer.Serialize(remainingGrab)).ExecuteOnServer();
+                ReplayInteractionAction(grab);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                yield return null;
+
+                Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(disconnectedClient), Is.False);
+                Assert.That(SetGrabNetAction.GrabbedObjects[remainingClient], Does.Contain(interactable));
+                Assert.That(interactable.IsGrabbed, Is.True, "The remaining client's grab was released.");
+                Assert.That(interactable.IsInteractable(), Is.False);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { remainingClient });
+                yield return null;
+
+                Assert.That(SetGrabNetAction.GrabbedObjects.ContainsKey(remainingClient), Is.False);
+                Assert.That(interactable.IsGrabbed, Is.False, "The last client's grab was not released.");
+                Assert.That(InteractableObject.GrabbedObjects.Contains(interactable), Is.False);
+            }
+            finally
+            {
+                SetGrabNetAction.GrabbedObjects.Remove(disconnectedClient);
+                SetGrabNetAction.GrabbedObjects.Remove(remainingClient);
+                if (interactable != null && interactable.IsGrabbed)
                 {
                     interactable.SetGrab(false, false);
                 }
