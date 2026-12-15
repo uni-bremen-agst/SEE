@@ -164,14 +164,9 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 lastCodeWindow.MarkLine(0);
             }
-            if (selectedFrameCodeWindow)
-            {
-                if (selectedFrameCodeWindow != lastCodeWindow)
-                {
-                    selectedFrameCodeWindow.MarkLine(0);
-                }
-                selectedFrameCodeWindow = null;
-            }
+            // There is no stop position anymore that ClearSelectedFrameMark would need to restore.
+            lastCodeWindow = null;
+            ClearSelectedFrameMark();
         }
     }
 }

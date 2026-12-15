@@ -130,8 +130,23 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 return;
             }
+            ClearSelectedFrameMark();
             TryGetNodeAt(frame.Source.Path, frame.Line, out Node node);
             selectedFrameCodeWindow = ShowCode(frame.Source.Path, frame.Line, node, makeActive: true, scroll: true, highlightDuration: highlightDurationInitial);
+        }
+
+        /// <summary>
+        /// Clears the mark of the frame last selected in the call stack window, if any.
+        /// A code window marks only one line. Hence, if the frame is in the code window of the
+        /// stop position, its mark has replaced the one of the stop position, which is restored.
+        /// </summary>
+        private void ClearSelectedFrameMark()
+        {
+            if (selectedFrameCodeWindow)
+            {
+                selectedFrameCodeWindow.MarkLine(selectedFrameCodeWindow == lastCodeWindow ? lastCodeLine : 0);
+            }
+            selectedFrameCodeWindow = null;
         }
 
         /// <summary>
