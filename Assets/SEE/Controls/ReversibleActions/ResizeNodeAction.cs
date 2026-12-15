@@ -669,24 +669,17 @@ namespace SEE.Controls.ReversibleActions
             /// </summary>
             void UpdateSize()
             {
-                // Calculate new scale and position
-                Vector3 cursorMovement;
-                Vector3 newCursorPosition;
+                Plane plane = currentResizeStep.Up
+                    ? new(upDownHandleTransform.up, Vector3.Scale(upDownHandleTransform.up, currentResizeStep.InitialHitPoint))
+                    : new(Vector3.up, new Vector3(0, currentResizeStep.InitialHitPoint.y, 0));
 
-                if (currentResizeStep.Up)
+                if (!Raycasting.TryRaycastPlane(plane, out Vector3 newCursorPosition))
                 {
-                    Vector3 normalToCamera = upDownHandleTransform.up;
-                    Plane plane = new(normalToCamera, Vector3.Scale(normalToCamera, currentResizeStep.InitialHitPoint));
-                    Raycasting.RaycastPlane(plane, out Vector3 hit);
-                    newCursorPosition = hit;
+                    // In case no plane is hit, newCursorPosition would be infinite.
+                    return;
                 }
-                else
-                {
-                    Plane plane = new(Vector3.up, new Vector3(0, currentResizeStep.InitialHitPoint.y, 0));
-                    Raycasting.RaycastPlane(plane, out Vector3 hit);
-                    newCursorPosition = hit;
-                }
-                cursorMovement = Vector3.Scale(currentResizeStep.Direction, currentResizeStep.InitialHitPoint - newCursorPosition);
+
+                Vector3 cursorMovement = Vector3.Scale(currentResizeStep.Direction, currentResizeStep.InitialHitPoint - newCursorPosition);
 
                 Vector3 newLocalSize = currentResizeStep.InitialLocalSize - Vector3.Scale(currentResizeStep.LocalScaleFactor, cursorMovement);
                 Vector3 newLocalPosition = currentResizeStep.InitialLocalPosition
