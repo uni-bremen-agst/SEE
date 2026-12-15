@@ -6,6 +6,7 @@ using System;
 using System.Collections;
 using System.IO;
 using Unity.Netcode;
+using UnityEngine;
 using UnityEngine.TestTools;
 
 namespace SEE.Net
@@ -33,22 +34,61 @@ namespace SEE.Net
             yield break;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Cleans up the isolated multiplayer directory, even if the test's teardown was incomplete.
+        /// Reports the original teardown contract violations after releasing the directory.
+        /// </summary>
+        /// <param name="test">The completed test.</param>
+        /// <returns>An enumerator waiting for any remaining network manager to be shut down and destroyed.</returns>
         public IEnumerator AfterTest(ITest test)
         {
             if (directory == null)
             {
                 yield break;
             }
-            Assert.That(NetworkManager.Singleton == null, Is.True, "The network manager is still active.");
-            Assert.That(BackendSyncUtil.MultiplayerDataPathOverride, Is.EqualTo(directory));
-            FileWatcher.StopWatching();
+
             try
             {
+                NetworkManager manager = NetworkManager.Singleton;
+                bool managerRemained = manager != null;
+                bool overrideMatches = BackendSyncUtil.MultiplayerDataPathOverride == directory;
+                try
+                {
+                    if (manager != null)
+                    {
+                        if (manager.IsListening && !manager.ShutdownInProgress)
+                        {
+                            manager.Shutdown();
+                        }
+
+                        float deadline = Time.realtimeSinceStartup + 10f;
+                        while (manager != null && manager.ShutdownInProgress && Time.realtimeSinceStartup < deadline)
+                        {
+                            yield return null;
+                        }
+
+                        if (manager != null)
+                        {
+                            UnityEngine.Object.Destroy(manager.gameObject);
+                            yield return null;
+                        }
+                    }
+                }
+                finally
+                {
+                    FileWatcher.StopWatching();
+                }
+
+                Assert.That(manager == null && NetworkManager.Singleton == null, Is.True,
+                            $"Network cleanup failed. Retaining the temporary directory: {directory}");
+
                 if (Directory.Exists(directory))
                 {
                     Directory.Delete(directory, true);
                 }
+
+                Assert.That(managerRemained, Is.False, "The network manager is still active.");
+                Assert.That(overrideMatches, Is.True, "The multiplayer directory override was changed.");
             }
             finally
             {
