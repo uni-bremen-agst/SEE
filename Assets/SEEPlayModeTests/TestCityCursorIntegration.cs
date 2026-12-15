@@ -1,15 +1,18 @@
-﻿using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
+﻿using DG.Tweening;
 using NUnit.Framework;
 using SEE.Controls.Interactables;
+using SEE.Factories;
 using SEE.Game;
 using SEE.Game.City;
+using SEE.Game.Operator;
 using SEE.GraphElementRefs;
 using SEE.Graphs;
 using SEE.Net;
 using SEE.Net.Actions;
 using SEE.Utils;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -90,6 +93,174 @@ namespace SEE.Gizmos
         public IEnumerator DestroyRemovedHoveredEdge()
         {
             yield return VerifyHoverCleanup(true, true);
+        }
+
+        /// <summary>
+        /// Verifies that serialized interaction actions resolve a real graph node and update its client-side state.
+        /// Replays received actions on an isolated host without requiring a second client or mouse input.
+        /// </summary>
+        /// <returns>An enumerator waiting for the test city cursor to initialize.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator ApplySerializedInteractionActions()
+        {
+            cityObject = new GameObject("Interaction Network Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            city.BaseAnimationDuration = 0f;
+            Graph graph = new("InteractionNetworkGraph");
+            FieldInfo loadedGraph = typeof(SEECity).GetField(
+                "loadedGraph", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(loadedGraph, Is.Not.Null);
+            loadedGraph.SetValue(city, graph);
+            CityCursor cursor = cityObject.AddComponent<CityCursor>();
+
+            Node node = new() { ID = "InteractionNetworkTest-" + System.Guid.NewGuid().ToString("N") };
+            graph.AddNode(node);
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = node.ID;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            elementObject.GetComponent<Renderer>().material =
+                MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+            Assert.That(cursor.Cursor, Is.Not.Null);
+            Assert.That(InteractableObject.Get(node.ID), Is.SameAs(interactable));
+
+            try
+            {
+                ReplayInteractionAction(new SetHoverNetAction(interactable, (uint)HoverFlag.World));
+                Assert.That(interactable.IsHoverFlagSet(HoverFlag.World), Is.True);
+                Assert.That(InteractableObject.HoveredObjects, Does.Contain(interactable));
+                Assert.That(cursor.Cursor.GetFocusses(), Does.Contain(interactable));
+
+                ReplayInteractionAction(new SetHoverNetAction(interactable, 0));
+                Assert.That(interactable.IsHovered, Is.False);
+                Assert.That(InteractableObject.HoveredObjects.Contains(interactable), Is.False);
+                Assert.That(cursor.Cursor.GetFocusses(), Is.Empty);
+
+                ReplayInteractionAction(new SetSelectNetAction(interactable, true));
+                Assert.That(interactable.IsSelected, Is.True);
+                Assert.That(InteractableObject.SelectedObjects, Does.Contain(interactable));
+
+                ReplayInteractionAction(new SetSelectNetAction(interactable, false));
+                Assert.That(interactable.IsSelected, Is.False);
+                Assert.That(InteractableObject.SelectedObjects.Contains(interactable), Is.False);
+
+                ReplayInteractionAction(new SetGrabNetAction(interactable, true));
+                Assert.That(interactable.IsGrabbed, Is.True);
+                Assert.That(InteractableObject.GrabbedObjects, Does.Contain(interactable));
+                Assert.That(interactable.IsInteractable(), Is.False);
+
+                ReplayInteractionAction(new SetGrabNetAction(interactable, false));
+                Assert.That(interactable.IsGrabbed, Is.False);
+                Assert.That(InteractableObject.GrabbedObjects.Contains(interactable), Is.False);
+            }
+            finally
+            {
+                if (interactable.IsHovered)
+                {
+                    interactable.SetHoverFlags(0, false);
+                }
+                if (interactable.IsSelected)
+                {
+                    interactable.SetSelect(false, false);
+                }
+                if (interactable.IsGrabbed)
+                {
+                    interactable.SetGrab(false, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies indefinite and finite node blinking, deselection, and animation cleanup on disable.
+        /// </summary>
+        /// <returns>An enumerator waiting for the test node to initialize.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator ReceivedSelectionStartsAndStopsBlinking()
+        {
+            cityObject = new GameObject("Selection Animation Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            city.BaseAnimationDuration = 1f;
+
+            Graph graph = new("SelectionAnimationGraph");
+            Node node = new() { ID = "SelectionAnimationTest-" + System.Guid.NewGuid().ToString("N") };
+            graph.AddNode(node);
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = node.ID;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            Renderer renderer = elementObject.GetComponent<Renderer>();
+            renderer.material = MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+
+            Material material = renderer.material;
+            Color originalColor = material.color;
+            try
+            {
+                ReplayInteractionAction(new SetSelectNetAction(interactable, true));
+                Assert.That(interactable.IsSelected, Is.True);
+
+                List<Tween> tweens = DOTween.TweensByTarget(material);
+                Assert.That(tweens, Is.Not.Null, "Selection did not start a material animation.");
+                Tween blink = tweens.Find(tween => tween.IsActive() && tween.Loops() == -1);
+                Assert.That(blink, Is.Not.Null, "Selection did not start an indefinite blink.");
+
+                ReplayInteractionAction(new SetSelectNetAction(interactable, false));
+                Assert.That(interactable.IsSelected, Is.False);
+                Assert.That(blink.IsActive(), Is.False);
+                Assert.That(material.color, Is.EqualTo(originalColor));
+
+                NodeOperator nodeOperator = elementObject.GetComponent<NodeOperator>();
+                Assert.That(nodeOperator, Is.Not.Null);
+                nodeOperator.Blink(3);
+                tweens = DOTween.TweensByTarget(material);
+                Assert.That(tweens, Is.Not.Null);
+                Tween finiteBlink = tweens.Find(tween => tween.IsActive() && tween.Loops() == 6);
+                Assert.That(finiteBlink, Is.Not.Null, "Three blinks must use six color transitions.");
+
+                nodeOperator.Blink(0);
+                Assert.That(finiteBlink.IsActive(), Is.False);
+                Assert.That(material.color, Is.EqualTo(originalColor));
+
+                nodeOperator.Blink(-1, 0f);
+                Assert.That(DOTween.TweensByTarget(material), Is.Null);
+                Assert.That(material.color, Is.EqualTo(originalColor));
+
+                nodeOperator.Blink(-1);
+                tweens = DOTween.TweensByTarget(material);
+                Assert.That(tweens, Is.Not.Null);
+                Tween pendingBlink = tweens.Find(tween => tween.IsActive() && tween.Loops() == -1);
+                Assert.That(pendingBlink, Is.Not.Null);
+
+                nodeOperator.enabled = false;
+                Assert.That(pendingBlink.IsActive(), Is.False);
+            }
+            finally
+            {
+                if (interactable.IsSelected)
+                {
+                    interactable.SetSelect(false, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Simulates receipt of a serialized interaction action without broadcasting it.
+        /// </summary>
+        /// <param name="action">The interaction action to replay on the receiving client.</param>
+        private static void ReplayInteractionAction(AbstractNetAction action)
+        {
+            ActionSerializer.Deserialize(ActionSerializer.Serialize(action)).ExecuteOnClient();
         }
 
         /// <summary>

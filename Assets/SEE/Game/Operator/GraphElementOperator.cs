@@ -1,9 +1,11 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using HighlightPlus;
-using SEE.Game.City;
 using SEE.Extensions;
 using SEE.Factories;
+using SEE.Game.City;
+using SEE.GraphElementRefs;
+using SEE.Graphs.Events;
 using SEE.UI.Notification;
 using SEE.Utils;
 using System;
@@ -13,8 +15,6 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Assertions;
 using ArgumentException = System.ArgumentException;
-using SEE.GraphElementRefs;
-using SEE.Graphs.Events;
 
 namespace SEE.Game.Operator
 {
@@ -576,8 +576,12 @@ namespace SEE.Game.Operator
             return effect;
         }
 
+        /// <summary>
+        /// Stops active blinking, color, and glow animations when the operator is disabled.
+        /// </summary>
         protected virtual void OnDisable()
         {
+            Blinking.KillAnimator();
             Color.KillAnimator();
             Color = null;
             Glow.KillAnimator();
