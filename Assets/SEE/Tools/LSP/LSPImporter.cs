@@ -260,6 +260,10 @@ namespace SEE.Tools.LSP
                                  + "hence, some diagnostics might be missing.\n");
             }
 
+            // Pulled diagnostics can only be attached to nodes once the range trees exist,
+            // which in turn requires all documents to be loaded. Hence, we keep them until then.
+            List<(string path, IEnumerable<Diagnostic> diagnostics)> pulledDiagnostics = new();
+
             int documentCount;
             for (documentCount = 0; documentCount < relevantDocuments.Count; documentCount++)
             {
@@ -287,7 +291,7 @@ namespace SEE.Tools.LSP
                             IEnumerable<Diagnostic> diagnostics = await Handler.PullDocumentDiagnosticsAsync(path);
                             if (diagnostics != null)
                             {
-                                HandleDiagnostics(diagnostics, path);
+                                pulledDiagnostics.Add((path, diagnostics));
                             }
                         }
                     }
@@ -336,6 +340,11 @@ namespace SEE.Tools.LSP
                                                                               .ToDictionary(x => x.Key, x => x.ToList(), PathComparer);
             rangeTrees = relevantNodesByPath.ToDictionary(x => x.Key, x => new KDIntervalTree<Node>(x.Value, node => node.SourceRange),
                                                           PathComparer);
+
+            foreach ((string path, IEnumerable<Diagnostic> diagnostics) in pulledDiagnostics)
+            {
+                HandleDiagnostics(diagnostics, path);
+            }
 
             int i = 0;
             foreach ((string path, List<Node> nodes) in relevantNodesByPath)
