@@ -150,7 +150,7 @@ namespace SEE.Tools.LSP
     /// <param name="AvoidSelfReferences">If true, no self-references will be created.</param>
     /// <param name="AvoidParentReferences">If true, no edges to parent nodes will be created.</param>
     public record LSPImporter(
-        LSPHandler Handler,
+        ILSPHandler Handler,
         IList<string> SourcePaths,
         IList<string> ExcludedPaths,
         NodeKind IncludeNodeTypes = NodeKind.All,
@@ -775,7 +775,6 @@ namespace SEE.Tools.LSP
                 }
             }
         }
-
 
         /// <summary>
         /// Adds an edge between the given <paramref name="source"/> and <paramref name="target"/> nodes
