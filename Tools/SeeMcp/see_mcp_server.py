@@ -223,8 +223,11 @@ TOOLS = [
     {
         "name": "debug_start",
         "description": "Start a debug session of a built .NET program in SEE's debugger (netcoredbg), instead of "
-                       "asking the user to fill the launch configuration and press Run. Set breakpoints first; "
-                       "they are sent when the session starts. Returns at once; then call debug_status.",
+                       "asking the user to fill the launch configuration and press Run. SEE first shows the user "
+                       "the program, its arguments and working directory; it starts only if the user presses Run "
+                       f"(within {probe.CONFIRM_TIMEOUT_S} s), and then runs with the user's rights. If the user "
+                       "declines, do not retry. Set breakpoints first; they are sent when the session starts. "
+                       "Returns once the session is starting; then call debug_status.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -294,7 +297,9 @@ def log(message):
 REQUEST_TIMEOUT_S = 20
 """How long to wait for SEE's answer to a command."""
 CONFIRM_REQUEST_TIMEOUT_S = probe.CONFIRM_TIMEOUT_S + 30
-"""How long to wait for the answer to confirm_run: the user's time plus SEE's own waiting."""
+"""How long to wait for the answer to a command that asks the user first: their time plus SEE's own waiting."""
+ASKING_TOOLS = ("confirm_run", "debug_start")
+"""Commands whose answer waits until the user has answered a dialog in SEE."""
 
 
 def call_see(tool, args):
@@ -304,7 +309,7 @@ def call_see(tool, args):
         SEE_URL, data=body, method="POST",
         headers={"Content-Type": "application/json", "X-SEE-Agent": "1"},
     )
-    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool == "confirm_run" else REQUEST_TIMEOUT_S
+    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool in ASKING_TOOLS else REQUEST_TIMEOUT_S
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = response.read().decode("utf-8")

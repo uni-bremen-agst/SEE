@@ -29,6 +29,8 @@ namespace SEE.Tools.AI
     /// chooses. It runs that command only after the user has confirmed it in a dialog in SEE
     /// (see <see cref="RunConfirmation"/>), and then with the user's rights: its working
     /// directory is a disposable copy, but the command itself can reach any file the user can.
+    /// <c>debug_start</c> likewise starts a .NET program under the debugger only after the user
+    /// has allowed it in SEE.
     /// Claude may read the repository and the source code directories of the loaded cities.
     /// Follow-up questions continue the same conversation until "New conversation" is pressed.
     ///
@@ -95,8 +97,10 @@ namespace SEE.Tools.AI
             // The debugger: only the session the user started in SEE.
             "debug_status", "debug_stack", "debug_variables", "set_breakpoint", "remove_breakpoint",
             "debug_continue", "debug_step",
-            // Starts a program, but only after the user has confirmed the exact command in SEE.
-            "probe_run"
+            // Start a program, but only after the user has confirmed the exact command in SEE.
+            "probe_run", "debug_start",
+            // Installs netcoredbg, but only after the user has agreed in SEE.
+            "debug_install_adapter"
         };
 
         /// <summary>Name of the question text field, for keyboard focus.</summary>

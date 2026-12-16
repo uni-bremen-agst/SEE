@@ -153,7 +153,10 @@ namespace SEE.Tools.AI
         /// <summary>
         /// Fills the launch configuration of the .NET debug adapter (netcoredbg) and starts a
         /// debug session, like the user would with the launch dialog and the Run button.
-        /// Returns once the session is created; it initializes during the next frames.
+        /// The program is started only after the user has allowed it in SEE's dialog (see
+        /// <see cref="RunConfirmation"/>), which shows the program, its arguments and its working
+        /// directory. Returns once the session is created; it initializes during the next frames.
+        /// Must run on the main thread.
         /// </summary>
         /// <param name="adapterName">Name of the debug adapter; only "Netcore" (the default) can be
         /// configured by the agent.</param>
@@ -162,7 +165,8 @@ namespace SEE.Tools.AI
         /// <param name="arguments">The program arguments.</param>
         /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
         /// <returns>The JSON answer.</returns>
-        internal JObject Start(string adapterName, string program, string cwd, IList<string> arguments, bool stopAtEntry)
+        internal async UniTask<JObject> StartAsync(string adapterName, string program, string cwd,
+                                                   IList<string> arguments, bool stopAtEntry)
         {
             NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
             if (!string.IsNullOrWhiteSpace(adapterName)
@@ -216,6 +220,30 @@ namespace SEE.Tools.AI
             {
                 return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}. "
                                                 + "Call debug_install_adapter; SEE then asks the user for consent.");
+            }
+
+            RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
+                "debug_start: the debugger netcoredbg starts this .NET program",
+                CommandLine(programPath, arguments), workingDirectory, null, RunConfirmation.DefaultTimeoutSeconds);
+            if (answer != RunConfirmation.Answer.Run)
+            {
+                (string name, string reason) = answer switch
+                {
+                    RunConfirmation.Answer.Cancelled => ("cancelled", "The user cancelled in SEE, so the program was not "
+                                                                      + "started. Do not start it again unless the user asks."),
+                    RunConfirmation.Answer.NoAnswer => ("no_answer", "The user did not answer SEE's dialog in time, so "
+                                                                     + "the program was not started."),
+                    _ => ("stopped", "The question was stopped while SEE asked the user; the program was not started.")
+                };
+                JObject refused = AgentCommandServer.Error(reason);
+                refused["run"] = false;
+                refused["answer"] = name;
+                return refused;
+            }
+            // The user may have started a session with the Run button while the dialog was open.
+            if (DebugAdapterProtocolManager.ActiveSession != null)
+            {
+                return AgentCommandServer.Error("A debug session was started while SEE asked the user; use debug_status.");
             }
 
             adapter.ConfigureLaunch(programPath, workingDirectory, arguments, stopAtEntry);
@@ -275,6 +303,23 @@ namespace SEE.Tools.AI
                 ["install_state"] = DebugAdapterInstaller.State.ToString(),
                 ["install_message"] = DebugAdapterInstaller.Message
             };
+        }
+
+        /// <summary>
+        /// The program and its arguments as one line for the confirmation dialog; arguments with
+        /// blanks or quotes are quoted, so the user sees where each one ends.
+        /// </summary>
+        /// <param name="programPath">The program.</param>
+        /// <param name="arguments">The arguments, or null.</param>
+        /// <returns>The line.</returns>
+        internal static string CommandLine(string programPath, IList<string> arguments)
+        {
+            return string.Join(" ", new[] { programPath }.Concat(arguments ?? new List<string>()).Select(Quote));
+
+            static string Quote(string part) =>
+                part.Length > 0 && !part.Any(c => char.IsWhiteSpace(c) || c == '"')
+                    ? part
+                    : "\"" + part.Replace("\"", "\\\"") + "\"";
         }
 
         /// <summary>The city whose source code directory contains <paramref name="path"/>, or null.</summary>
