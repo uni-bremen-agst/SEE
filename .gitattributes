@@ -24,6 +24,12 @@
 # Denote all files that are truly binary and should not be modified.
 *.png binary
 *.jpg binary
+# We want to see textual diffs only for these Git LFS files:
+Assets/Plugins/**/*.cs      diff=lfstext
+Assets/Plugins/**/*.shader  diff=lfstext
+Assets/Plugins/**/*.hlsl    diff=lfstext
+Assets/Plugins/**/*.asset   diff=lfstext
+Assets/Plugins/**/*.meta    diff=lfstext
 # These should not show up in diffs or language statistics.
 # We exclude Assets by default, then whitelist all SEE-specific stuff.
 /Assets/** linguist-generated=true
