@@ -30,6 +30,7 @@ namespace SEE.UI.DebugAdapterProtocol
 
             actions.Enqueue(() =>
             {
+                AddCallStackButton();
                 Dictionary<string, (Action, string)> listeners = new()
                 {
                     { "Continue", (OnContinue, "Continue") },
@@ -43,6 +44,7 @@ namespace SEE.UI.DebugAdapterProtocol
                     { "Stop", (OnStop, "Stop") },
                     { "Console", (() => OpenConsole(), "Console") },
                     { "Variables", (OpenVariables, "Variables") },
+                    { callStackButtonName, (OpenCallStack, "Call Stack") },
                     { "CodePosition", (() => ShowCodePosition(true, true, highlightDurationInitial), "Code Position") }
                 };
                 foreach (var (name, (action, description)) in listeners)
