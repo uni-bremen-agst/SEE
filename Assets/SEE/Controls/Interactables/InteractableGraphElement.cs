@@ -1,5 +1,5 @@
-﻿using SEE.Game.Operator;
-using SEE.Extensions;
+﻿using SEE.Extensions;
+using SEE.Game.Operator;
 using SEE.GraphElementRefs;
 using UnityEngine;
 
@@ -56,11 +56,16 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Stop blinking.
+        /// Stops the selection effects if the graph element still has an active operator.
         /// </summary>
         protected override void Unhighlight()
         {
-            GraphElementOperator op = gameObject.Operator();
+            // During destruction, the operator may already have released its animation state.
+            if (!TryGetComponent(out GraphElementOperator op) || !op.isActiveAndEnabled)
+            {
+                return;
+            }
+
             op.Blink(0);
             if (op is EdgeOperator eop)
             {
