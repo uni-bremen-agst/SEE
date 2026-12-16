@@ -1,19 +1,21 @@
-﻿using Cysharp.Threading.Tasks;
-using Dissonance;
+﻿using Dissonance;
 using Dissonance.Networking;
 using NUnit.Framework;
 using SEE.Game.Avatars;
+using SEE.Net.Actions;
 using SEE.Net.Actions.Table;
+using SEE.Tools.MeetingSecretary;
 using SEE.UserSettings;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
 using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
-using SEE.Net.Actions;
-using SEE.Tools.MeetingSecretary;
 
 namespace SEE.Net
 {
@@ -102,6 +104,68 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Cancels a queued client start while its previous host is still shutting down.
+        /// </summary>
+        /// <returns>An enumerator waiting for shutdown and the cancelled continuation.</returns>
+        [UnityTest, Order(3)]
+        public IEnumerator CancellingDuringShutdownDoesNotStartClient()
+        {
+            Network network = UserSetting.Instance.Network;
+            NetworkManager manager = NetworkManager.Singleton;
+            int callbacks = 0;
+            network.StartClient((success, _) =>
+            {
+                callbacks++;
+                Assert.That(success, Is.False);
+            });
+            network.CancelStartup();
+            float deadline = Time.realtimeSinceStartup + 10;
+            while (manager.ShutdownInProgress && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            yield return null;
+            Assert.That(callbacks, Is.EqualTo(1));
+            Assert.That(manager.IsClient || manager.IsServer || manager.ShutdownInProgress, Is.False);
+        }
+
+        /// <summary>
+        /// Cancels an actual client transport retry and encodes its password as UTF-8.
+        /// </summary>
+        /// <returns>An enumerator waiting for the client attempt and cancellation shutdown.</returns>
+        [UnityTest, Order(4)]
+        public IEnumerator CancellingPendingClientStopsTransport()
+        {
+            Network network = UserSetting.Instance.Network;
+            NetworkManager manager = NetworkManager.Singleton;
+            network.ServerPort = 9;
+            network.RoomPassword = "Grüße 🔒";
+            int callbacks = 0;
+            network.StartClient((success, _) =>
+            {
+                callbacks++;
+                Assert.That(success, Is.False);
+            });
+            float deadline = Time.realtimeSinceStartup + 10;
+            while ((!manager.IsClient || manager.IsServer || manager.ShutdownInProgress)
+                   && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(manager.IsClient && !manager.IsServer, Is.True);
+            Assert.That(Encoding.UTF8.GetString(manager.NetworkConfig.ConnectionData),
+                        Is.EqualTo(network.RoomPassword));
+            network.CancelStartup();
+            while (manager.ShutdownInProgress && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            yield return null;
+            Assert.That(callbacks, Is.EqualTo(1));
+            Assert.That(manager.IsClient || manager.ShutdownInProgress, Is.False);
+        }
+
+        /// <summary>
         /// Verifies that a host shutdown and restart raise the session notifications exactly once and in order.
         /// </summary>
         /// <returns>An enumerator that completes when the session notifications have been verified.</returns>
@@ -161,7 +225,7 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Verifies that a startup attempt which returns without starting the network ends its session.
+        /// Verifies that cancelling startup before transport initialization ends its session.
         /// </summary>
         /// <returns>An enumerator that completes after checking cleanup and a subsequent restart.</returns>
         [UnityTest]
@@ -181,45 +245,67 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Exercises the production shutdown and startup wrapper with a controlled unsuccessful startup callback.
+        /// Exercises the production startup path with a controlled cancellation or startup exception.
         /// Verifies the event sequence, callback cleanup and the ability to start a new session afterwards.
         /// </summary>
-        /// <param name="throwException">Whether the simulated startup callback throws an exception.</param>
+        /// <param name="throwException">Whether startup throws an exception instead of being cancelled.</param>
         /// <returns>An enumerator that completes after checking both sessions and restarting the host.</returns>
         private IEnumerator VerifyUnsuccessfulStartup(bool throwException)
         {
             yield return AssertHostReady();
             Network network = UserSetting.Instance.Network;
             NetworkManager manager = NetworkManager.Singleton;
-            MethodInfo shutdown = typeof(Network).GetMethod("ShutdownNetworkAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic);
             FieldInfo registeredManager = typeof(Network).GetField("registeredNetworkManager",
                 BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.That(shutdown, Is.Not.Null);
             Assert.That(registeredManager, Is.Not.Null);
             List<string> notifications = new();
             int startupCalls = 0;
-            System.Exception failure = null;
-            System.Action startup = SimulateUnsuccessfulStartup;
-            System.Delegate callback = System.Delegate.CreateDelegate(shutdown.GetParameters()[0].ParameterType,
-                startup.Target, startup.Method);
+            int callbacks = 0;
+            bool? startupSucceeded = null;
+            string failureMessage = null;
 
             Network.OnSessionStarting += RecordStarting;
             Network.OnSessionEnded += RecordEnded;
+            if (throwException)
+            {
+                manager.OnServerStarted += SimulateUnsuccessfulStartup;
+                LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: Simulated startup failure"));
+                LogAssert.Expect(LogType.Exception, new Regex("CannotStartServer: Could not start at"));
+            }
+            else
+            {
+                Network.OnSessionStarting += SimulateUnsuccessfulStartup;
+            }
+
             try
             {
-                UniTask task = (UniTask)shutdown.Invoke(network, new object[] { callback });
-                yield return task.ToCoroutine(exception => failure = exception);
+                network.StartHost((success, message) =>
+                {
+                    callbacks++;
+                    startupSucceeded = success;
+                    failureMessage = message;
+                });
 
-                Assert.That(startupCalls, Is.EqualTo(1), "The startup callback must run exactly once.");
+                float deadline = Time.realtimeSinceStartup + 10f;
+                while ((callbacks == 0 || manager.ShutdownInProgress) && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+                yield return null;
+
+                manager.OnServerStarted -= SimulateUnsuccessfulStartup;
+                Network.OnSessionStarting -= SimulateUnsuccessfulStartup;
+
+                Assert.That(startupCalls, Is.EqualTo(1), "The simulated startup must run exactly once.");
+                Assert.That(callbacks, Is.EqualTo(1), "The startup callback must run exactly once.");
+                Assert.That(startupSucceeded, Is.False);
                 if (throwException)
                 {
-                    Assert.That(failure, Is.TypeOf<System.InvalidOperationException>());
-                    Assert.That(failure.Message, Is.EqualTo("Simulated startup failure."));
+                    Assert.That(failureMessage, Does.StartWith("Could not start at "));
                 }
                 else
                 {
-                    Assert.That(failure, Is.Null);
+                    Assert.That(failureMessage, Is.EqualTo("Connection cancelled."));
                 }
                 string[] expected =
                 {
@@ -249,13 +335,16 @@ namespace SEE.Net
             }
             finally
             {
+                manager.OnServerStarted -= SimulateUnsuccessfulStartup;
+                Network.OnSessionStarting -= SimulateUnsuccessfulStartup;
                 Network.OnSessionStarting -= RecordStarting;
                 Network.OnSessionEnded -= RecordEnded;
             }
 
             /// <summary>
-            /// Simulates an unsuccessful startup without starting the underlying transport.
+            /// Cancels startup before starting the transport or throws during Netcode's server startup.
             /// </summary>
+            /// <exception cref="System.InvalidOperationException">The simulated startup failure.</exception>
             void SimulateUnsuccessfulStartup()
             {
                 startupCalls++;
@@ -263,6 +352,7 @@ namespace SEE.Net
                 {
                     throw new System.InvalidOperationException("Simulated startup failure.");
                 }
+                network.CancelStartup();
             }
 
             /// <summary>
@@ -420,6 +510,10 @@ namespace SEE.Net
 
             Assert.That(manager.IsHost && manager.IsListening && !manager.ShutdownInProgress, Is.True,
                         "The host is not ready.");
+            Assert.That(UserSetting.Instance.Network.ServerPort, Is.Zero,
+                        "Starting the host ignored the runtime port override.");
+            Assert.That(manager.GetComponent<UnityTransport>().ConnectionData.ServerListenAddress,
+                        Is.EqualTo("0.0.0.0"));
             Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1), "The test requires an isolated host.");
             NetworkObject player = manager.LocalClient.PlayerObject;
             Assert.That(player != null, Is.True, "The local player was not spawned.");

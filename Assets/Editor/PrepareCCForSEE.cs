@@ -16,7 +16,7 @@ namespace SEEEditor
     /// <summary>
     /// Adds a menu item "SEE/Prepare CC5 Avatar" to the Unity Editor to
     /// prepare an avatar imported from Reallusion Character Creator (CC)
-    /// to be used in SEE. It adds and wires the necessary components.
+    /// to be used in SEE. It adds and wires the necessary components and configures texture import settings.
     ///
     /// The following components are already attached to the BaseAvatar and
     /// will be inherited from it (the ones that need configuration are marked
@@ -76,6 +76,7 @@ namespace SEEEditor
                 PrepareAnimator(avatar);
                 PrepareFACSnimator(avatar);
                 PrepareForHandAnimations(avatar);
+                PrepareTextureStreaming(avatar);
 
                 // Mark the scene as dirty so the change is saved.
                 // EditorUtility.SetDirty(avatar);
@@ -99,6 +100,33 @@ namespace SEEEditor
                 // 3. (Optional) Force an immediate save to disk
                 // Use this if you want the *.prefab file to update immediately
                 AssetDatabase.SaveAssets();
+            }
+        }
+
+        /// <summary>
+        /// Enables mipmap streaming for imported, mipmapped textures used by the avatar's materials.
+        /// </summary>
+        /// <param name="avatar">The root game object representing the avatar.</param>
+        private static void PrepareTextureStreaming(GameObject avatar)
+        {
+            // Collect the paths before reimporting, which can reload referenced assets.
+            string[] paths = avatar.GetComponentsInChildren<Renderer>(true)
+                .SelectMany(renderer => renderer.sharedMaterials)
+                .Where(material => material != null)
+                .SelectMany(material => material.GetTexturePropertyNames().Select(material.GetTexture))
+                .OfType<Texture2D>()
+                .Select(AssetDatabase.GetAssetPath)
+                .Where(path => !string.IsNullOrEmpty(path))
+                .Distinct()
+                .ToArray();
+            foreach (string path in paths)
+            {
+                if (AssetImporter.GetAtPath(path) is TextureImporter importer
+                    && importer.mipmapEnabled && !importer.streamingMipmaps)
+                {
+                    importer.streamingMipmaps = true;
+                    importer.SaveAndReimport();
+                }
             }
         }
 

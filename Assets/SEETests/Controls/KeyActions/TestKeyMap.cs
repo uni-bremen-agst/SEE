@@ -29,6 +29,56 @@ namespace SEE.Controls.KeyActions
             AreEqual(expected, actual);
         }
 
+        /// <summary>Several actions can be unbound and their released keys assigned again.</summary>
+        [Test]
+        public void TestUnbindAndRebind()
+        {
+            KeyMap map = new();
+            KeyActionDescriptor help = NewDescriptor("Help", "<Keyboard>/h");
+            KeyActionDescriptor menu = NewDescriptor("Menu", "<Keyboard>/space");
+            map.Bind(KeyAction.Help, help);
+            map.Bind(KeyAction.ToggleMenu, menu);
+
+            map.ResetBinding(help, string.Empty);
+            map.ResetBinding(menu, string.Empty);
+            Assert.That(help.BindingPath, Is.Empty);
+            Assert.That(menu.BindingPath, Is.Empty);
+
+            map.ResetBinding(menu, "<Keyboard>/h");
+            Assert.That(menu.BindingPath, Is.EqualTo("<Keyboard>/h"));
+            Assert.Throws<KeyMap.KeyBindingsExistsException>(() => map.ResetBinding(help, "<Keyboard>/h"));
+            map.ResetBinding(help, "<Keyboard>/space");
+            Assert.That(help.BindingPath, Is.EqualTo("<Keyboard>/space"));
+        }
+
+        /// <summary>Explicitly empty imported paths remain unbound without replacing other defaults.</summary>
+        [Test]
+        public void TestLoadUnboundActions()
+        {
+            string filename = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(filename, "[{\"ActionName\":\"Help\",\"BindingPath\":\"\"},"
+                                            + "{\"ActionName\":\"Menu\",\"BindingPath\":\"\"}]");
+                KeyMap map = new();
+                map.Bind(KeyAction.Help, NewDescriptor("Help", "<Keyboard>/h"));
+                map.Bind(KeyAction.ToggleMenu, NewDescriptor("Menu", "<Keyboard>/space"));
+                map.Bind(KeyAction.Snap, NewDescriptor("Snap", "<Keyboard>/leftAlt"));
+                map.Load(filename);
+
+                Assert.That(map.TryGetValue(KeyAction.Help, out KeyActionDescriptor help), Is.True);
+                Assert.That(map.TryGetValue(KeyAction.ToggleMenu, out KeyActionDescriptor menu), Is.True);
+                Assert.That(map.TryGetValue(KeyAction.Snap, out KeyActionDescriptor snap), Is.True);
+                Assert.That(help.BindingPath, Is.Empty);
+                Assert.That(menu.BindingPath, Is.Empty);
+                Assert.That(snap.BindingPath, Is.EqualTo("<Keyboard>/leftAlt"));
+            }
+            finally
+            {
+                FileIO.DeleteIfExists(filename);
+            }
+        }
+
         /// <summary>
         /// Checks whether <paramref name="expected"/> and <paramref name="actual"/> are the same.
         /// </summary>
