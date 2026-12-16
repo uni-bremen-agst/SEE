@@ -1,10 +1,20 @@
-﻿using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
-using NUnit.Framework;
+﻿using NUnit.Framework;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.Game.CityRendering;
+using SEE.Game.Operator;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.Net;
 using SEE.ReversibleActionHistory;
 using SEE.UI;
+using SEE.Utils;
 using SEE.XR;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -371,6 +381,105 @@ namespace SEE.Controls.ReversibleActions
             MoveNode(move, node.transform.position + Vector3.right, parent.transform);
             Assert.That(history.NextRedoAction, Is.Null);
             yield return null;
+        }
+
+        /// <summary>
+        /// Verifies that Redo moves a recreated node to the recorded position and parent.
+        /// </summary>
+        /// <returns>An enumerator waiting for destruction and movement.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RedoMovesRecreatedNode()
+        {
+            node.name = System.Guid.NewGuid().ToString();
+            Vector3 originalPosition = node.transform.position;
+            Vector3 targetPosition = originalPosition + Vector3.right;
+            string nodeID = node.name;
+
+            MoveAction move = PrepareMove();
+            MoveNode(move, targetPosition, otherParent.transform);
+            Assert.That(FinishMovement(move), Is.True);
+
+            GameObject cityObject = null;
+            GameObject networkManagerObject = null;
+            try
+            {
+                UnityEngine.Object.Destroy(node);
+                yield return null;
+                Assert.That(node == null, Is.True);
+
+                const string nodeType = "Class";
+                cityObject = new GameObject("Move redo test city") { tag = Tags.CodeCity };
+                SEECity city = cityObject.AddComponent<SEECity>();
+                city.NodeTypes[nodeType] = new VisualNodeAttributes();
+                city.EdgeLayoutSettings.Kind = EdgeLayoutKind.None;
+                city.BaseAnimationDuration = 0.1f;
+                yield return null;
+
+                Graph graph = new("", "Move redo test graph");
+                Node root = new() { ID = System.Guid.NewGuid().ToString(), Type = Graph.RootType };
+                Node source = new() { ID = parent.name, Type = nodeType };
+                Node target = new() { ID = otherParent.name, Type = nodeType };
+                Node recreated = new() { ID = nodeID, Type = nodeType, SourceName = "Recreated node" };
+                graph.AddNode(root);
+                graph.AddNode(source);
+                graph.AddNode(target);
+                graph.AddNode(recreated);
+                root.AddChild(source);
+                root.AddChild(target);
+                source.AddChild(recreated);
+                graph.FinalizeNodeHierarchy();
+
+                parent.tag = Tags.Node;
+                parent.AddComponent<NodeRef>().Value = source;
+                parent.transform.SetParent(cityObject.transform, false);
+                otherParent.tag = Tags.Node;
+                otherParent.AddComponent<NodeRef>().Value = target;
+                otherParent.transform.SetParent(cityObject.transform, false);
+
+                GraphRenderer renderer = new(city, graph);
+                node = renderer.DrawNode(recreated);
+                node.transform.SetParent(parent.transform, false);
+                node.transform.position = originalPosition;
+                Portal.SetInfinitePortal(node);
+                yield return null;
+
+                if (NetworkManager.Singleton == null)
+                {
+                    networkManagerObject = new GameObject("NetworkManager");
+                    networkManagerObject.AddComponent<NetworkManager>();
+                }
+
+                // On master, an offline action may log an expected error when broadcasting.
+                if (!Network.ActionNetworkInst.IsValueCreated)
+                {
+                    LogAssert.Expect(LogType.Error, new Regex("There is no game object named Server"));
+                }
+                else if (Network.ActionNetworkInst.Value != null)
+                {
+                    const string message = "Rpc methods can only be invoked after starting the NetworkManager!";
+                    LogAssert.Expect(LogType.Error, message);
+                    LogAssert.Expect(LogType.Error, message);
+                }
+
+                move.Redo();
+
+                Assert.That(node.GetComponent<NodeOperator>().TargetPosition, Is.EqualTo(targetPosition));
+                Assert.That(node.transform.parent, Is.SameAs(otherParent.transform));
+                Assert.That(recreated.Parent, Is.SameAs(target));
+                yield return new WaitForSeconds(0.3f);
+                Assert.That(Vector3.Distance(node.transform.position, targetPosition), Is.LessThan(0.001f));
+            }
+            finally
+            {
+                if (node != null)
+                {
+                    Destroyer.Destroy(node);
+                    node = null;
+                }
+                UnityEngine.Object.Destroy(cityObject);
+                UnityEngine.Object.Destroy(networkManagerObject);
+            }
         }
 
         /// <summary>
