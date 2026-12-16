@@ -12,7 +12,9 @@ Environment variables:
 
 import json
 import os
+import queue
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -42,6 +44,8 @@ and use its focus_id with focus or show_path.
 
 For runtime questions ("which code runs, in which order, with which values?") use probe_run:
 it adds temporary log statements in a copy of the project, runs a command and shows the path.
+SEE asks the user to allow each command first; it runs only then, with the user's rights.
+Use a plain build-and-run command for the copy; if the user declines, do not retry it.
 For runtime questions about the loaded project, take the project folder from status (not the
 SEE repo the CLI runs in), infer how to build and run it from the files there (build scripts,
 .csproj, package.json, Makefile, pyproject.toml), then use probe_run. If you omit root,
@@ -248,6 +252,12 @@ def log(message):
     print(f"[see-mcp] {message}", file=sys.stderr, flush=True)
 
 
+REQUEST_TIMEOUT_S = 20
+"""How long to wait for SEE's answer to a command."""
+CONFIRM_REQUEST_TIMEOUT_S = probe.CONFIRM_TIMEOUT_S + 30
+"""How long to wait for the answer to confirm_run: the user's time plus SEE's own waiting."""
+
+
 def call_see(tool, args):
     """Sends one command to SEE and returns (is_error, text for Claude)."""
     body = json.dumps({"tool": tool, "args": args}).encode("utf-8")
@@ -255,8 +265,9 @@ def call_see(tool, args):
         SEE_URL, data=body, method="POST",
         headers={"Content-Type": "application/json", "X-SEE-Agent": "1"},
     )
+    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool == "confirm_run" else REQUEST_TIMEOUT_S
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         payload = error.read().decode("utf-8", errors="replace")
@@ -313,12 +324,26 @@ def error_response(msg_id, code, text):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": text}}
 
 
+def read_input(lines):
+    """Puts each line of stdin into the queue lines, then None.
+
+    Runs in its own thread, so the end of the input is noticed while a tool runs: then the
+    client (Claude Code) is gone, e.g. because Ask SEE stopped it, and a running probe is killed.
+    """
+    for line in sys.stdin:
+        lines.put(line)
+    lines.put(None)
+    probe.stop_all()
+
+
 def main():
     """Reads one JSON-RPC message per line from stdin and answers on stdout."""
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     log(f"started, forwarding to {SEE_URL}")
-    for line in sys.stdin:
+    lines = queue.Queue()
+    threading.Thread(target=read_input, args=(lines,), daemon=True, name="stdin").start()
+    for line in iter(lines.get, None):
         line = line.strip()
         if not line:
             continue
@@ -333,8 +358,11 @@ def main():
                 log(f"error: {error!r}")
                 response = error_response(message.get("id"), -32603, str(error))
         if response is not None:
-            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            try:
+                sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+            except OSError:
+                break  # the client is gone
 
 
 if __name__ == "__main__":

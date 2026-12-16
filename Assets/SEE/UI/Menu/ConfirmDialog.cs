@@ -44,6 +44,8 @@ namespace SEE.UI.Menu
     /// <param name="NoIcon">The icon of the cancel button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
     /// <param name="YesColor">The color of the confirm button. Note that the text will be white, so choose a dark color.</param>
     /// <param name="ShowCloseButton">Whether the dialog's close button should be shown.</param>
+    /// <param name="Size">The size of the dialog, for descriptions longer than three lines; null
+    /// keeps the size of the prefab. With a size, the description may also use a smaller font.</param>
     public record ConfirmConfiguration(
         string Description,
         string Title = "Are you sure?",
@@ -53,7 +55,8 @@ namespace SEE.UI.Menu
         char NoIcon = 'X',
         Color? YesColor = null,
         Color? NoColor = null,
-        bool ShowCloseButton = true)
+        bool ShowCloseButton = true,
+        Vector2? Size = null)
     {
         /// <summary>
         /// A pre-made configuration for a delete dialog.
@@ -230,6 +233,17 @@ namespace SEE.UI.Menu
         /// <param name="configuration">The configuration for the dialog.</param>
         private void ShowMenu(ConfirmConfiguration configuration)
         {
+            // Show texts as they are: TextMeshPro would otherwise turn a backslash followed by
+            // n or t (e.g. in the path C:\SEE\Adapters\netcoredbg) into a line break or tab.
+            // Real line breaks in the texts are not affected.
+            Title.parseCtrlCharacters = false;
+            Description.parseCtrlCharacters = false;
+            if (configuration.Size.HasValue)
+            {
+                // The content below the title bar stretches with the dialog.
+                ((RectTransform)Dialog.transform).sizeDelta = configuration.Size.Value;
+                Description.fontSizeMin = Mathf.Min(Description.fontSizeMin, 12);
+            }
             Title.text = configuration.Title;
             Description.text = configuration.Description;
             YesButton.buttonText = configuration.YesText;
@@ -289,13 +303,45 @@ namespace SEE.UI.Menu
         /// </summary>
         /// <param name="configuration">The configuration for the dialog.</param>
         /// <returns>The user's choice.</returns>
-        public static async UniTask<ConfirmResult> ConfirmWithResultAsync(ConfirmConfiguration configuration)
+        public static UniTask<ConfirmResult> ConfirmWithResultAsync(ConfirmConfiguration configuration)
+        {
+            return ConfirmWithResultAsync(configuration, CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Shows a confirmation dialog with the given <paramref name="configuration"/>
+        /// and waits for the user to make a choice, or until <paramref name="cancellationToken"/>
+        /// is cancelled; then the dialog is closed as if its close button had been pressed.
+        /// </summary>
+        /// <param name="configuration">The configuration for the dialog.</param>
+        /// <param name="cancellationToken">Closes the dialog without a choice. It must be
+        /// cancelled on the main thread (e.g. with <c>CancelAfterSlim</c>).</param>
+        /// <returns>The user's choice, or <see cref="ConfirmResult.Closed"/> if cancelled.</returns>
+        public static async UniTask<ConfirmResult> ConfirmWithResultAsync(ConfirmConfiguration configuration,
+                                                                          CancellationToken cancellationToken)
         {
             ConfirmDialog dialog = DialogGameObject.Value.AddComponent<ConfirmDialog>();
             dialog.oneTime = true;
-            await UniTask.WaitUntil(() => dialog.Dialog != null); // May need to wait for initialization.
+            try
+            {
+                // May need to wait for initialization.
+                await UniTask.WaitUntil(() => dialog.Dialog != null, cancellationToken: cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Destroyer.Destroy(dialog);
+                return ConfirmResult.Closed;
+            }
             dialog.ShowMenu(configuration);
-            return await dialog.OnChoiceMade.OnInvokeAsync(CancellationToken.None);
+            try
+            {
+                return await dialog.OnChoiceMade.OnInvokeAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                dialog.CloseMenu();
+                return ConfirmResult.Closed;
+            }
         }
     }
 }

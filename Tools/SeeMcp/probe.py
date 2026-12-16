@@ -1,14 +1,18 @@
 """Temporary logs ("probes") that answer runtime questions: the probe_run tool of the SEE MCP server.
 
 A probe is a source location plus expressions: "log sum and i before line 25 of Program.cs".
-probe_run never touches the user's files. It works in a disposable copy of the project:
+probe_run inserts the probes into a disposable copy of the project, never into the user's files:
 
 1. Copy: a git worktree if the project is in a git repository (plus the uncommitted and
    untracked changes, so the run uses the code the user sees), otherwise a plain directory copy.
 2. Instrument: insert one log statement before each probed line, writing a marker line to stderr.
-3. Run the user's command in the copy (with a timeout) and collect the marker lines in order.
-4. Map each probed location to a SEE node with node_at and show the execution path with show_path.
-5. Delete the copy.
+3. Confirm: SEE shows the user the exact command and the folder (confirm_run); without SEE, a
+   Cancel or an answer in time, nothing runs.
+4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
+   The command runs with the user's rights: only its working directory is the copy, so it could
+   still change other files; that is why the user must allow it.
+5. Map each probed location to a SEE node with node_at and show the execution path with show_path.
+6. Delete the copy.
 
 This is source-level instrumentation; it needs no debugger, so it works for every MCP client.
 Only the Python standard library is used.
@@ -31,7 +35,14 @@ import tokenize
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
 
-DEFAULT_TIMEOUT_S = 120
+ASK_SEE_LIMIT_S = 240
+"""Ask SEE stops a question after this many seconds (AskSeeWindow.TimeoutSeconds)."""
+CONFIRM_TIMEOUT_S = 60
+"""How long the user has to allow a command in SEE's dialog."""
+MAX_TIMEOUT_S = 120
+"""Upper bound for timeout_s: the dialog and the run together (180 s) leave Claude a minute of the
+Ask SEE limit for reading the code and answering."""
+DEFAULT_TIMEOUT_S = 60
 DEFAULT_MAX_HITS = 200
 MAX_VALUE_LENGTH = 200
 OUTPUT_TAIL_LINES = 40
@@ -308,7 +319,10 @@ def instrument(text, insertions, language):
 def git(directory, *args, input_bytes=None, check=True):
     """Runs git in directory and returns its completed process (stdout as bytes)."""
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
-    result = subprocess.run(["git", "-C", directory, *args], input=input_bytes, capture_output=True, env=env)
+    # Without input, stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads,
+    # blocks starting the process on Windows.
+    result = subprocess.run(["git", "-C", directory, *args], input=input_bytes, capture_output=True, env=env,
+                            **({} if input_bytes is not None else {"stdin": subprocess.DEVNULL}))
     if check and result.returncode != 0:
         raise ProbeError(f"git {' '.join(args)} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result
@@ -352,15 +366,73 @@ def is_inside(path, folder):
     return common == os.path.normcase(folder)
 
 
+OWNER_FILE = "see-probe-owner.txt"
+"""Holds the id of the process that made a copy, in the copy's temporary folder."""
+
+
+def process_alive(pid):
+    """Whether a process with the id pid exists (a reused id counts as alive)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)  # (on Windows, os.kill would terminate the process)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def remove_abandoned_copies():
+    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE).
+
+    Only folders see-probe-* in the temporary folder that contain OWNER_FILE are considered,
+    so other folders, and copies of a running MCP server, are left alone.
+    """
+    temp_root = tempfile.gettempdir()
+    try:
+        names = os.listdir(temp_root)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith("see-probe-"):
+            continue
+        folder = os.path.join(temp_root, name)
+        try:
+            with open(os.path.join(folder, OWNER_FILE), encoding="utf-8") as stream:
+                owner = int(stream.read().strip())
+        except (OSError, ValueError):
+            continue  # not a copy, a copy of an older version, or one being made
+        if owner != os.getpid() and not process_alive(owner):
+            remove_tree(folder)
+
+
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
     root is the copied project folder inside the copy; kind is "git worktree" or "directory copy".
+    Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
     def __init__(self, project_root):
         self.project_root = os.path.normpath(os.path.abspath(project_root))
+        remove_abandoned_copies()
         self.temp = tempfile.mkdtemp(prefix="see-probe-")
+        with open(os.path.join(self.temp, OWNER_FILE), "w", encoding="utf-8") as stream:
+            stream.write(str(os.getpid()))
         self.top = repository_top(self.project_root)
         try:
             if self.top:
@@ -475,11 +547,32 @@ def kill_tree(process):
     """Kills process and all processes it started (e.g. a build started by a shell)."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
+                           stdin=subprocess.DEVNULL)
         else:
             os.killpg(process.pid, signal.SIGKILL)
     except OSError:
         process.kill()
+
+
+_running = set()
+"""The commands running at the moment (Popen objects), so that stop_all can kill them."""
+_running_lock = threading.Lock()
+_stopped = threading.Event()
+"""Set by stop_all: no further command is started."""
+
+
+def stop_all():
+    """Kills the running commands and starts no new ones, e.g. because the MCP client is gone.
+
+    Called by the MCP server when its input ends: Ask SEE then has stopped Claude Code (time limit
+    or Stop), and nobody is waiting for the result any more. The copies are still deleted.
+    """
+    _stopped.set()
+    with _running_lock:
+        processes = list(_running)
+    for process in processes:
+        kill_tree(process)
 
 
 class OutputCollector:
@@ -558,13 +651,19 @@ def run_command(command, directory, timeout_s, collector):
 
     stdout and stderr are merged, so the marker lines keep their order relative to the program
     output. The output is passed to collector while the command runs.
+    Raises ProbeError if stop_all was called before; a command running when stop_all is
+    called is killed.
     """
-    process = subprocess.Popen(
-        command, shell=True, cwd=directory,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
-        start_new_session=os.name != "nt",
-    )
+    with _running_lock:
+        if _stopped.is_set():
+            raise ProbeError("The MCP client has closed the connection; the command was not run.")
+        process = subprocess.Popen(
+            command, shell=True, cwd=directory,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
+            start_new_session=os.name != "nt",
+        )
+        _running.add(process)
     reader = threading.Thread(target=collector.read, args=(process.stdout,), daemon=True)
     reader.start()
     try:
@@ -574,6 +673,9 @@ def run_command(command, directory, timeout_s, collector):
         kill_tree(process)
         process.wait()
         timed_out = True
+    finally:
+        with _running_lock:
+            _running.discard(process)
     # A process the command left running in the background may keep the output open;
     # its output is not waited for.
     reader.join(READER_GRACE_S)
@@ -732,11 +834,46 @@ def positive_int(arguments, name, default):
     return number
 
 
+CONFIRMATION_MESSAGES = {
+    "cancelled": "The user cancelled the command in SEE, so it was not run. Do not run it again unless the user "
+                 "asks; tell the user what you wanted to run and why.",
+    "no_answer": f"The user did not answer SEE's dialog within {CONFIRM_TIMEOUT_S} s, so the command was not run. "
+                 "Tell the user what you wanted to run; they can ask again.",
+    "stopped": "The question was stopped while SEE asked the user, so the command was not run.",
+}
+"""What the agent is told when the user did not allow a command, by the answer of confirm_run."""
+
+
+def confirm(see, command, copy, project_root):
+    """Asks the user in SEE whether command may run in the copy; returns (allowed, answer, message).
+
+    Without SEE (not running, or too old for confirm_run), nothing may run: SEE is the only
+    place where the user can see and allow the exact command.
+    """
+    is_error, text = see("confirm_run", {"command": command, "working_directory": copy.root, "copy_of": project_root,
+                                         "requested_by": "probe_run", "timeout_s": CONFIRM_TIMEOUT_S})
+    try:
+        answer = json.loads(text)
+    except json.JSONDecodeError:
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    if not is_error and answer.get("run") is True:
+        return True, "run", None
+    name = answer.get("answer")
+    if not is_error and name in CONFIRMATION_MESSAGES:
+        return False, name, CONFIRMATION_MESSAGES[name]
+    return False, "unavailable", (f"SEE could not ask the user to allow the command, so it was not run: "
+                                  f"{answer.get('message', text)} probe_run needs SEE in Play mode, because the "
+                                  "user must confirm each command there.")
+
+
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
-    Returns the answer as a dict; ok is false if the probes could not run or the command failed
-    without reaching any probe.
+    The command runs only after the user has allowed it in SEE (see confirm). Returns the answer
+    as a dict; ok is false if the probes could not run, the user did not allow the command, or the
+    command failed without reaching any probe.
     """
     command = arguments.get("command")
     if not isinstance(command, str) or not command.strip():
@@ -746,12 +883,17 @@ def run_probes(arguments, see):
     project_root = os.path.abspath(arguments.get("root") or project_root_from_see(probes, see))
     if not os.path.isdir(project_root):
         raise ProbeError(f"Project folder not found: {project_root}")
-    timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+    requested_timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+    timeout_s = min(requested_timeout_s, MAX_TIMEOUT_S)
     max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
 
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
+        allowed, confirmation, refusal = confirm(see, command, copy, project_root)
+        if not allowed:
+            return {"ok": False, "run": False, "confirmation": confirmation, "message": refusal,
+                    "command": command, "root": project_root}
         collector = OutputCollector(probes, max_hits)
         exit_code, timed_out = run_command(command, copy.root, timeout_s, collector)
     finally:
@@ -787,6 +929,9 @@ def run_probes(arguments, see):
         "path": path,
         "see": see_message,
     }
+    if timeout_s < requested_timeout_s:
+        answer["timeout_note"] = (f"timeout_s was lowered from {requested_timeout_s} to {MAX_TIMEOUT_S} s, the most "
+                                  "that fits Ask SEE's time limit.")
     if failed or total == 0 or exit_code != 0:
         answer["output_tail"] = collector.tail_text()
     return answer
@@ -807,8 +952,12 @@ TOOL = {
     "name": "probe_run",
     "description": (
         "Answer runtime questions (which code runs, in which order, with which values) by adding temporary "
-        "log statements and running the program. Works in a disposable copy of the project (git worktree, "
-        "or a folder copy outside git); the user's files are never changed. Each probe logs its expressions "
+        "log statements and running the program. The probes are inserted into a disposable copy of the project "
+        "(git worktree, or a folder copy outside git), and the command runs in that copy. SEE first shows the "
+        "user the exact command and folder; the command runs only if the user presses Run (within "
+        f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
+        "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
+        "do not retry the same command. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
         "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
@@ -840,7 +989,11 @@ TOOL = {
                     "required": ["file", "line"],
                 },
             },
-            "timeout_s": {"type": "integer", "description": f"Time limit in seconds (default {DEFAULT_TIMEOUT_S})."},
+            "timeout_s": {"type": "integer",
+                          "description": f"Time limit of the command in seconds (default {DEFAULT_TIMEOUT_S}, at most "
+                                         f"{MAX_TIMEOUT_S}; larger values are lowered, because Ask SEE stops a "
+                                         f"question after {ASK_SEE_LIMIT_S} s and the user may take up to "
+                                         f"{CONFIRM_TIMEOUT_S} s to confirm)."},
             "max_hits": {"type": "integer", "description": f"Maximum hits returned (default {DEFAULT_MAX_HITS}, "
                                                                 f"at most {MAX_HITS_LIMIT}); further hits are only counted."},
             "show_path": {"type": "boolean", "description": "Show the execution path in SEE (default true)."},
@@ -851,5 +1004,10 @@ TOOL = {
 
 
 if __name__ == "__main__":
-    # Manual use: python probe.py '<arguments as JSON>' (without SEE).
-    print(run_tool(json.loads(sys.argv[1]), lambda tool, args: (True, "SEE is not used from the command line."))[1])
+    # Manual use: python probe.py '<arguments as JSON>' (without SEE). The person typing the
+    # command line has chosen the command, so it counts as confirmed.
+    def without_see(tool, args):
+        if tool == "confirm_run":
+            return False, json.dumps({"ok": True, "run": True, "answer": "run"})
+        return True, "SEE is not used from the command line."
+    print(run_tool(json.loads(sys.argv[1]), without_see)[1])
