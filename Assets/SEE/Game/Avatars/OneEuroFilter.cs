@@ -32,13 +32,13 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// The minimum possible value for the <see cref="cutoffFrequency"/>.
         /// </summary>
-        private static readonly Vector3 minimumCutOffFrequency = new Vector3(0.07f, 0.07f, 0.07f);
+        private static readonly Vector3 minimumCutOffFrequency = new Vector3(0.03f, 0.03f, 0.03f);
 
         /// <summary>
         /// Filter speed coefficient used to compute the new value of the
         /// <see cref="cutoffFrequency"/>.
         /// </summary>
-        private const float beta = 0.9f;
+        private const float beta = 0.8f;
 
         /// <summary>
         /// Stores the previous output of the filter.

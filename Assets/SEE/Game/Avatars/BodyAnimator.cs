@@ -216,6 +216,11 @@ namespace SEE.Game.Avatars
         private bool isWebcamTextureReadbackPending = false;
 
         /// <summary>
+        /// Indicates whether new webcamera texture was read into <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isNewWebcamTextureAvailable = false;
+
+        /// <summary>
         /// Tracks the number of frames in which no pose landmarks are detected by MediaPipe.
         /// </summary>
         private int poseLandmarksLostFrames = 0;
@@ -321,31 +326,34 @@ namespace SEE.Game.Avatars
                             StartCoroutine(ReadWebcamTexture());
                         }
 
-                        Mediapipe.Image poseLandmarkerImage = currentTextureFrame.BuildCPUImage();
-                        poseLandmarker.DetectAsync(poseLandmarkerImage, stopwatch.ElapsedMilliseconds);
-
-                        // Create a stable copy of the MediaPipe result data at one specific moment in time.
-                        // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
-                        // be available when the snapshot is taken. This can occasionally result in
-                        // processing the previous frame's result. During testing, new results were
-                        // available almost every frame, making stale data rare. We therefore reuse
-                        // the most recent available result instead of introducing additional result
-                        // flags or a callback queue, allowing animation to continue smoothly while
-                        // consuming new results as soon as they become available.
-                        lock (_lock)
+                        if (isNewWebcamTextureAvailable)
                         {
-                            resultPoseLandmarker.CloneTo(ref snapshotResultPoseLandmarker);
-                            // Sampling times are updated whenever a new result arrives. If no new result
-                            // is available, the most recent result is reused and the same sampling time
-                            // may be added again. Since the One Euro Filter runs every frame, this allows
-                            // the filter to recognize that the animation is still using the same input
-                            // data and prevents unnecessary hard smoothing of repeated frames.
-                            if (samplingTimesPoseLandmarker.Count > 0)
+                            Mediapipe.Image poseLandmarkerImage = currentTextureFrame.BuildCPUImage();
+                            poseLandmarker.DetectAsync(poseLandmarkerImage, stopwatch.ElapsedMilliseconds);
+
+                            // Create a stable copy of the MediaPipe result data at one specific moment in time.
+                            // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
+                            // be available when the snapshot is taken. This can occasionally result in
+                            // processing the previous frame's result. During testing, new results were
+                            // available almost every frame, making stale data rare. We therefore reuse
+                            // the most recent available result instead of introducing additional result
+                            // flags or a callback queue, allowing animation to continue smoothly while
+                            // consuming new results as soon as they become available.
+                            lock (_lock)
                             {
-                                samplingTimesPoseLandmarkerSnapshot.Add(samplingTimesPoseLandmarker.Last() / 100); // Scale the sampling time for the One Euro Filter.
-                                if (samplingTimesPoseLandmarkerSnapshot.Count > 2)
+                                resultPoseLandmarker.CloneTo(ref snapshotResultPoseLandmarker);
+                                // Sampling times are updated whenever a new result arrives. If no new result
+                                // is available, the most recent result is reused and the same sampling time
+                                // may be added again. Since the One Euro Filter runs every frame, this allows
+                                // the filter to recognize that the animation is still using the same input
+                                // data and prevents unnecessary hard smoothing of repeated frames.
+                                if (samplingTimesPoseLandmarker.Count > 0)
                                 {
-                                    samplingTimesPoseLandmarkerSnapshot.RemoveAt(0);
+                                    samplingTimesPoseLandmarkerSnapshot.Add(samplingTimesPoseLandmarker.Last() / 100); // Scale the sampling time for the One Euro Filter.
+                                    if (samplingTimesPoseLandmarkerSnapshot.Count > 2)
+                                    {
+                                        samplingTimesPoseLandmarkerSnapshot.RemoveAt(0);
+                                    }
                                 }
                             }
                         }
@@ -404,31 +412,36 @@ namespace SEE.Game.Avatars
                             // Changing positions of the hands.
                             HandsAnimator.SolveHandsPositions(snapshotResultPoseLandmarker, samplingTimesPoseLandmarkerSnapshot);
 
-                            Mediapipe.Image imageForGestureRecognizer = currentTextureFrame.BuildCPUImage();
-                            gestureRecognizer.RecognizeAsync(imageForGestureRecognizer, stopwatch.ElapsedMilliseconds);
-
-                            // Create a stable copy of the MediaPipe result data at one specific moment in time.
-                            // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
-                            // be available when the snapshot is taken. This can occasionally result in
-                            // processing the previous frame's result. During testing, new results were
-                            // available almost every frame, making stale data rare. We therefore reuse
-                            // the most recent available result instead of introducing additional result
-                            // flags or a callback queue, allowing animation to continue smoothly while
-                            // consuming new results as soon as they become available.
-                            lock (_lock)
+                            if (isNewWebcamTextureAvailable)
                             {
-                                resultGestureRecognizer.CloneTo(ref snapshotResultGestureRecognizer);
-                                // Sampling times are updated whenever a new result arrives. If no new result
-                                // is available, the most recent result is reused and the same sampling time
-                                // may be added again. Since the One Euro Filter runs every frame, this allows
-                                // the filter to recognize that the animation is still using the same input
-                                // data and prevents unnecessary hard smoothing of repeated frames.
-                                if (samplingTimesGestureRecognizer.Count > 0)
+                                isNewWebcamTextureAvailable = false;
+
+                                Mediapipe.Image imageForGestureRecognizer = currentTextureFrame.BuildCPUImage();
+                                gestureRecognizer.RecognizeAsync(imageForGestureRecognizer, stopwatch.ElapsedMilliseconds);
+
+                                // Create a stable copy of the MediaPipe result data at one specific moment in time.
+                                // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
+                                // be available when the snapshot is taken. This can occasionally result in
+                                // processing the previous frame's result. During testing, new results were
+                                // available almost every frame, making stale data rare. We therefore reuse
+                                // the most recent available result instead of introducing additional result
+                                // flags or a callback queue, allowing animation to continue smoothly while
+                                // consuming new results as soon as they become available.
+                                lock (_lock)
                                 {
-                                    samplingTimesGestureRecognizerSnapshot.Add(samplingTimesGestureRecognizer.Last() / 100); // Scale the sampling time for the One Euro Filter.
-                                    if (samplingTimesGestureRecognizerSnapshot.Count > 2)
+                                    resultGestureRecognizer.CloneTo(ref snapshotResultGestureRecognizer);
+                                    // Sampling times are updated whenever a new result arrives. If no new result
+                                    // is available, the most recent result is reused and the same sampling time
+                                    // may be added again. Since the One Euro Filter runs every frame, this allows
+                                    // the filter to recognize that the animation is still using the same input
+                                    // data and prevents unnecessary hard smoothing of repeated frames.
+                                    if (samplingTimesGestureRecognizer.Count > 0)
                                     {
-                                        samplingTimesGestureRecognizerSnapshot.RemoveAt(0);
+                                        samplingTimesGestureRecognizerSnapshot.Add(samplingTimesGestureRecognizer.Last() / 100); // Scale the sampling time for the One Euro Filter.
+                                        if (samplingTimesGestureRecognizerSnapshot.Count > 2)
+                                        {
+                                            samplingTimesGestureRecognizerSnapshot.RemoveAt(0);
+                                        }
                                     }
                                 }
                             }
@@ -509,6 +522,7 @@ namespace SEE.Game.Avatars
 
             (nextTextureFrame, currentTextureFrame) = (currentTextureFrame, nextTextureFrame);
             isWebcamTextureReadbackPending = false;
+            isNewWebcamTextureAvailable = true;
         }
 
         /// <summary>
