@@ -719,18 +719,16 @@ namespace SEE.Tools.LSP
                 directoryPath = directoryPath[..^1];
             }
             // The node for the directory does not yet exist, so we create it.
+            string relativePath = Path.GetRelativePath(Handler.ProjectPath, directoryPath);
             node = new Node
             {
-                ID = Path.GetRelativePath(Handler.ProjectPath, directoryPath) + '/',
+                // For the project's root directory, the relative path would be just ".",
+                // so we use the more descriptive directory name instead.
+                ID = relativePath == "." ? Path.GetFileName(directoryPath) : relativePath + '/',
                 SourceName = Path.GetFileName(directoryPath),
                 Directory = directoryPath,
                 Type = "Directory"
             };
-            if (node.ID == ".")
-            {
-                // In case the project path is the root directory, we make the ID a bit more descriptive.
-                node.ID = Path.GetFileName(Handler.ProjectPath);
-            }
             nodeAtDirectory[directoryPath] = node;
             graph.AddNode(node);
 

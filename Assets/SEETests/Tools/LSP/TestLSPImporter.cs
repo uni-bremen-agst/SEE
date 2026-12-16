@@ -270,6 +270,18 @@ namespace SEE.Tools.LSP
             });
 
         [UnityTest]
+        public IEnumerator DirectoryNodesAreIdentifiedByRelativePath() =>
+            UniTask.ToCoroutine(async () =>
+            {
+                Graph graph = await ImportAsync();
+
+                // The project's root is named after its directory instead of ".".
+                Assert.AreEqual(Path.GetFileName(projectPath), Find(graph, Path.GetFileName(projectPath), "Directory").ID);
+                Assert.AreEqual("src/", Find(graph, "src", "Directory").ID);
+                Assert.AreEqual(Path.Combine("src", "sub") + "/", Find(graph, "sub", "Directory").ID);
+            });
+
+        [UnityTest]
         public IEnumerator SymbolNodesCarrySourceLocation() =>
             UniTask.ToCoroutine(async () =>
             {
