@@ -23,11 +23,14 @@ namespace SEE.Tools.AI
     /// from <c>.mcp.json</c>. Claude searches the code and calls the SEE tools, so the
     /// buildings light up while it works; its answer then appears in the box.
     ///
-    /// Claude may only read code (Read, Grep, Glob) and use the SEE tools; it cannot edit
-    /// files or run commands itself. The SEE tool <c>probe_run</c> builds and runs the loaded
-    /// project, but only in a disposable copy. Claude may read the repository and the source
-    /// code directories of the loaded cities. Follow-up questions continue the same
-    /// conversation until "New conversation" is pressed.
+    /// Claude may only read code (Read, Grep, Glob) and use the SEE tools listed in
+    /// <see cref="allowedSeeTools"/>; it cannot edit files or run shell commands itself.
+    /// The SEE tool <c>probe_run</c> builds and runs the loaded project with a command Claude
+    /// chooses. It runs that command only after the user has confirmed it in a dialog in SEE
+    /// (see <see cref="RunConfirmation"/>), and then with the user's rights: its working
+    /// directory is a disposable copy, but the command itself can reach any file the user can.
+    /// Claude may read the repository and the source code directories of the loaded cities.
+    /// Follow-up questions continue the same conversation until "New conversation" is pressed.
     ///
     /// Requires the Claude Code command-line tool, signed in once with <c>claude</c> → <c>/login</c>.
     /// Only compiled into the Editor and development builds, like <see cref="AgentCommandServer"/>.
@@ -77,6 +80,24 @@ namespace SEE.Tools.AI
             + "'why' or 'explain' questions, explain clearly in up to about fifteen sentences or a "
             + "short list (lines starting with '- '), citing files and lines. Use plain text: no "
             + "Markdown headings, bold, tables or code blocks, because the reply is shown as plain text.";
+
+        /// <summary>
+        /// The tools of the see MCP server that Claude may use without asking. Listed one by one
+        /// instead of <c>mcp__see__*</c>, so that a tool added to the server later is not allowed
+        /// before someone decides it here. Headless Claude Code cannot ask the user, so a tool
+        /// missing here is refused.
+        /// </summary>
+        private static readonly string[] allowedSeeTools =
+        {
+            // Read-only queries and visual effects in the city.
+            "status", "find_symbol", "neighbors", "node_at", "focus", "focus_camera", "highlight", "show_path",
+            "show_neighbors", "search_trail", "open_code", "reset",
+            // The debugger: only the session the user started in SEE.
+            "debug_status", "debug_stack", "debug_variables", "set_breakpoint", "remove_breakpoint",
+            "debug_continue", "debug_step",
+            // Starts a program, but only after the user has confirmed the exact command in SEE.
+            "probe_run"
+        };
 
         /// <summary>Name of the question text field, for keyboard focus.</summary>
         private const string fieldName = "AskSeeQuestion";
@@ -388,12 +409,14 @@ namespace SEE.Tools.AI
             {
                 "-p", "--output-format", "stream-json", "--verbose",
                 "--mcp-config", Quote(mcpConfig), "--strict-mcp-config",
-                // The wildcard allows every tool of the see server, including tools added later
-                // (node_at, probe_run, the debugger tools, ...).
-                "--allowedTools", Quote("mcp__see__*"), "Read", "Grep", "Glob",
+                "--allowedTools", "Read", "Grep", "Glob"
+            };
+            arguments.AddRange(allowedSeeTools.Select(tool => "mcp__see__" + tool));
+            arguments.AddRange(new[]
+            {
                 "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
                 "--append-system-prompt", Quote(systemPrompt)
-            };
+            });
             // The loaded project may lie outside the repository (e.g. a city of another program);
             // without this, Claude could not read its files and build scripts.
             foreach (string directory in LoadedSourceDirectories(repository))
@@ -551,14 +574,32 @@ namespace SEE.Tools.AI
             scroll.y = float.MaxValue;
         }
 
-        /// <summary>Kills the running Claude Code process, if any.</summary>
+        /// <summary>
+        /// Kills the running Claude Code process, if any, with the processes it started, and
+        /// closes open dialogs asking to run a program.
+        /// </summary>
+        /// <remarks>
+        /// When Claude Code is killed, the see MCP server notices that its input ends, stops a
+        /// running probe and deletes the probe's copy. But on Windows, Claude Code may run inside
+        /// cmd.exe (see <see cref="ExecutableLocator.CommandLineFor"/>), and killing only that would
+        /// leave Claude, the MCP server and the probe running; then the whole process tree is
+        /// killed, and the next probe deletes the copy left behind.
+        /// </remarks>
         private void StopProcess()
         {
+            RunConfirmation.StopAll();
             try
             {
                 if (process is { HasExited: false })
                 {
-                    process.Kill();
+                    if (Path.GetFileName(process.StartInfo.FileName).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        KillTreeOnWindows(process.Id);
+                    }
+                    if (!process.HasExited)
+                    {
+                        process.Kill();
+                    }
                 }
             }
             catch (Exception)
@@ -566,6 +607,28 @@ namespace SEE.Tools.AI
                 // already gone
             }
             DisposeProcess();
+        }
+
+        /// <summary>Kills the process <paramref name="id"/> and all processes it started (Windows only).</summary>
+        /// <param name="id">The process id.</param>
+        private static void KillTreeOnWindows(int id)
+        {
+            try
+            {
+                string taskkillPath = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                using Process taskkill = Process.Start(new ProcessStartInfo(taskkillPath, $"/PID {id} /T /F")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                taskkill?.WaitForExit(5000);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[{nameof(AskSeeWindow)}] Could not stop the processes of Claude Code: {e.Message}\n");
+            }
         }
 
         /// <summary>Releases the process object.</summary>

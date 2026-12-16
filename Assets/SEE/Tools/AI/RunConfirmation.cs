@@ -1,0 +1,271 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Cysharp.Threading.Tasks;
+using SEE.UI.Menu;
+using UnityEngine;
+
+namespace SEE.Tools.AI
+{
+    /// <summary>
+    /// Asks the user in SEE whether a program that an AI agent wants to start may run, for the
+    /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>).
+    ///
+    /// The dialog shows the exact command and its working directory. Parts of the command that
+    /// may reach outside the working directory or the computer are shown in red: absolute paths
+    /// outside the working directory, "..", git, download commands and the operators that chain
+    /// commands. The highlighting is only a hint; the user decides on the whole command.
+    /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
+    /// is not run.
+    /// </summary>
+    internal static class RunConfirmation
+    {
+        /// <summary>How the user answered.</summary>
+        internal enum Answer
+        {
+            /// <summary>The user pressed Run.</summary>
+            Run,
+
+            /// <summary>The user pressed Cancel or closed the dialog.</summary>
+            Cancelled,
+
+            /// <summary>The user did not answer within the time limit.</summary>
+            NoAnswer,
+
+            /// <summary>The agent was stopped (see <see cref="StopAll"/>) while the dialog was open.</summary>
+            Stopped
+        }
+
+        /// <summary>The time limit for an answer if the request names none, in seconds.</summary>
+        internal const int DefaultTimeoutSeconds = 60;
+
+        /// <summary>The longest time limit a request may ask for, in seconds.</summary>
+        internal const int MaxTimeoutSeconds = 120;
+
+        /// <summary>Color of the risky parts of the command.</summary>
+        private const string riskColor = "#FF5050";
+
+        /// <summary>The size of the dialog; the prefab's size fits only three short lines.</summary>
+        private static readonly Vector2 dialogSize = new(760, 460);
+
+        /// <summary>Cancels the open dialogs; used on the main thread only.</summary>
+        private static readonly List<CancellationTokenSource> open = new();
+
+        /// <summary>
+        /// An operator that chains or connects commands, a line break (a command separator for
+        /// sh), a word (an argument or path), or any other character.
+        /// </summary>
+        private static readonly Regex part =
+            new(@"(?<op>&&|\|\||[|;&]|\r?\n|\r)|(?<word>[^\s""'|&;<>]+)|(?<other>[\s\S])", RegexOptions.Compiled);
+
+        /// <summary>Programs that change a repository or reach the network.</summary>
+        private static readonly HashSet<string> riskyPrograms = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "git", "curl", "wget", "Invoke-WebRequest", "Invoke-RestMethod", "iwr", "irm"
+        };
+
+        /// <summary>Shows the dialog and waits for the answer; must run on the main thread.</summary>
+        /// <param name="requestedBy">What wants to run the command, e.g. "probe_run".</param>
+        /// <param name="command">The exact command.</param>
+        /// <param name="workingDirectory">The folder the command runs in.</param>
+        /// <param name="copyOf">The project folder <paramref name="workingDirectory"/> is a
+        /// disposable copy of, or null.</param>
+        /// <param name="timeoutSeconds">The time limit for an answer; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
+        /// <returns>The answer.</returns>
+        internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
+                                                       string copyOf, int timeoutSeconds)
+        {
+            timeoutSeconds = Math.Clamp(timeoutSeconds, 1, MaxTimeoutSeconds);
+            using CancellationTokenSource stop = new();
+            using CancellationTokenSource timeout = new();
+            using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, timeout.Token);
+            // CancelAfterSlim counts on the main thread, so the dialog is closed there.
+            // Disposed before timeout, so it cannot fire on a disposed source.
+            using IDisposable timer = timeout.CancelAfterSlim(TimeSpan.FromSeconds(timeoutSeconds), DelayType.Realtime);
+            open.Add(stop);
+            try
+            {
+                ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
+                    Describe(requestedBy, command, workingDirectory, copyOf, timeoutSeconds, IsWindows),
+                    Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
+                if (result == ConfirmResult.Confirmed)
+                {
+                    return Answer.Run;
+                }
+                return stop.IsCancellationRequested ? Answer.Stopped
+                    : timeout.IsCancellationRequested ? Answer.NoAnswer
+                    : Answer.Cancelled;
+            }
+            finally
+            {
+                open.Remove(stop);
+            }
+        }
+
+        /// <summary>
+        /// Closes all open dialogs without running their commands, e.g. because Ask SEE stopped
+        /// the agent. Must be called on the main thread.
+        /// </summary>
+        internal static void StopAll()
+        {
+            foreach (CancellationTokenSource source in open.ToArray())
+            {
+                source.Cancel();
+            }
+        }
+
+        /// <summary>Whether SEE runs on Windows, where "/x" is usually an option and not a path.</summary>
+        private static bool IsWindows => Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer;
+
+        /// <summary>The text of the dialog (TextMeshPro rich text).</summary>
+        /// <param name="requestedBy">What wants to run the command.</param>
+        /// <param name="command">The exact command.</param>
+        /// <param name="workingDirectory">The folder the command runs in.</param>
+        /// <param name="copyOf">The project folder that <paramref name="workingDirectory"/> is a copy of, or null.</param>
+        /// <param name="timeoutSeconds">The time limit for an answer.</param>
+        /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <returns>The rich text.</returns>
+        internal static string Describe(string requestedBy, string command, string workingDirectory, string copyOf,
+                                        int timeoutSeconds, bool windows)
+        {
+            StringBuilder text = new();
+            text.Append("The AI agent (").Append(Plain(requestedBy))
+                .Append(") wants to run this command with your user rights:\n\n<b>")
+                .Append(Highlight(command, workingDirectory, windows, out bool risky))
+                .Append("</b>\n\nin ").Append(Plain(workingDirectory));
+            if (!string.IsNullOrEmpty(copyOf))
+            {
+                text.Append("\n(a disposable copy of ").Append(Plain(copyOf)).Append(')');
+            }
+            text.Append("\n\n");
+            if (risky)
+            {
+                text.Append($"<color={riskColor}>Red parts may reach outside this folder, change a repository, "
+                            + "use the network or run further commands.</color> ");
+            }
+            text.Append($"Without an answer within {timeoutSeconds} s, nothing is run.");
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// <paramref name="command"/> as rich text with its risky parts in red; see the class comment.
+        /// </summary>
+        /// <param name="command">The command.</param>
+        /// <param name="workingDirectory">The folder the command runs in; paths inside it are not risky.</param>
+        /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <param name="risky">Whether any part is red.</param>
+        /// <returns>The rich text; everything but the color tags is shown literally.</returns>
+        internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky)
+        {
+            StringBuilder result = new();
+            StringBuilder plain = new();
+            risky = false;
+            foreach (Match match in part.Matches(command ?? ""))
+            {
+                bool isRisky = match.Groups["op"].Success
+                               || (match.Groups["word"].Success && IsRiskyWord(match.Value, workingDirectory, windows));
+                if (!isRisky)
+                {
+                    plain.Append(match.Value);
+                    continue;
+                }
+                risky = true;
+                result.Append(Plain(plain.ToString()));
+                plain.Clear();
+                // A line break is shown as a visible mark: it separates commands like ';'.
+                string shown = match.Value.Contains('\n') || match.Value.Contains('\r') ? " [line break] " : match.Value;
+                result.Append($"<color={riskColor}>").Append(Plain(shown)).Append("</color>");
+            }
+            result.Append(Plain(plain.ToString()));
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Whether <paramref name="word"/> (a part of a command without blanks, quotes or
+        /// operators) is a risky program or a path that may lead outside <paramref name="workingDirectory"/>.
+        /// </summary>
+        /// <param name="word">The word.</param>
+        /// <param name="workingDirectory">The folder the command runs in.</param>
+        /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <returns>Whether the word is risky.</returns>
+        internal static bool IsRiskyWord(string word, string workingDirectory, bool windows)
+        {
+            string program = word.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? word[..^4] : word;
+            if (riskyPrograms.Contains(program))
+            {
+                return true;
+            }
+            if (Regex.IsMatch(word, @"(^|[\\/=:])\.\.([\\/]|$)"))
+            {
+                return true; // leads to a parent folder
+            }
+            // A path may also follow an option, as in --output=C:\x or -o:/x.
+            int separator = word.IndexOfAny(new[] { '=', ':' }, 1);
+            string[] candidates = separator > 0 && !Regex.IsMatch(word, "^[A-Za-z]:")
+                ? new[] { word, word[(separator + 1)..] }
+                : new[] { word };
+            foreach (string candidate in candidates)
+            {
+                if (IsAbsolutePath(candidate, windows) && !IsInside(candidate, workingDirectory, windows))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Whether <paramref name="path"/> is absolute (or starts at the home folder).</summary>
+        /// <param name="path">The path.</param>
+        /// <param name="windows">Whether the command runs on Windows: there "/x" without a further
+        /// separator is an option of a program (e.g. "dir /s"), not a path.</param>
+        /// <returns>Whether it is absolute.</returns>
+        private static bool IsAbsolutePath(string path, bool windows)
+        {
+            if (Regex.IsMatch(path, @"^([A-Za-z]:[\\/]|\\\\|~([\\/]|$)|\$HOME|%USERPROFILE%|\$env:)", RegexOptions.IgnoreCase))
+            {
+                return true;
+            }
+            return path.StartsWith("/") && (!windows || path.IndexOf('/', 1) > 0);
+        }
+
+        /// <summary>Whether the absolute <paramref name="path"/> lies inside <paramref name="folder"/>.</summary>
+        /// <param name="path">An absolute path.</param>
+        /// <param name="folder">An absolute folder, or null.</param>
+        /// <param name="windows">Whether paths are compared without case.</param>
+        /// <returns>Whether it lies inside; false if either cannot be resolved.</returns>
+        private static bool IsInside(string path, string folder, bool windows)
+        {
+            if (string.IsNullOrEmpty(folder) || path.StartsWith("~") || path.Contains("$") || path.Contains("%"))
+            {
+                return false;
+            }
+            try
+            {
+                string full = Normalize(Path.GetFullPath(path));
+                string root = Normalize(Path.GetFullPath(folder)).TrimEnd('/') + "/";
+                StringComparison comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                return (full + "/").StartsWith(root, comparison);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+
+            static string Normalize(string p) => p.Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// <paramref name="text"/> for TextMeshPro, shown literally: inside a noparse tag, whose
+        /// end cannot be faked, because a zero-width space is put between each '&lt;' and '/'.
+        /// </summary>
+        /// <param name="text">Any text.</param>
+        /// <returns>The rich text.</returns>
+        internal static string Plain(string text) =>
+            string.IsNullOrEmpty(text) ? "" : "<noparse>" + text.Replace("</", "<\u200B/") + "</noparse>";
+    }
+}
+#endif

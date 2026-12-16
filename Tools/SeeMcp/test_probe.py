@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 import unittest.mock
@@ -35,21 +36,33 @@ def no_see(tool, args):
     return True, "SEE is not reachable."
 
 
+def confirms_only(tool, args):
+    """Stands in for SEE that lets the user allow commands, but has no city."""
+    if tool == "confirm_run":
+        return False, json.dumps({"ok": True, "run": True, "answer": "run", "message": "allowed"})
+    return no_see(tool, args)
+
+
 class FakeSee:
     """Records the commands sent to SEE and maps every location to the node 'n<line>'.
 
     directories maps a file name to the source directory of the city that knows it;
     files not in it are unknown. Without directories, every file is known (directory None).
+    answer is the user's answer to confirm_run: run, cancelled, no_answer or stopped.
     """
 
-    def __init__(self, directories=None):
+    def __init__(self, directories=None, answer="run"):
         self.calls = []
         self.directories = directories
+        self.answer = answer
 
     def __call__(self, tool, args):
         self.calls.append((tool, args))
         if tool == "logpoints_set":
             return True, json.dumps({"ok": False, "supported": False, "message": "No debug session runs."})
+        if tool == "confirm_run":
+            return False, json.dumps({"ok": True, "run": self.answer == "run", "answer": self.answer,
+                                      "message": f"answer: {self.answer}"})
         if tool == "node_at":
             located = [self.locate(loc) for loc in args["locations"]]
             return False, json.dumps({"ok": any(l["ok"] for l in located), "locations": located})
@@ -82,7 +95,7 @@ class InstrumentTest(unittest.TestCase):
 
     def test_blank_line_takes_indentation_from_above(self):
         result = probe.instrument("class A\n{\n    void M()\n    {\n\n    }\n}\n", [(5, 0, [])], "csharp").splitlines()
-        self.assertTrue(result[4].startswith("    System.Console.Error.WriteLine("))
+        self.assertTrue(result[4].startswith("    global::System.Console.Error.WriteLine("))
 
     def test_crlf_is_kept(self):
         result = probe.instrument("a = 1\r\nb = 2\r\n", [(2, 0, ["a"])], "python")
@@ -90,9 +103,86 @@ class InstrumentTest(unittest.TestCase):
 
     def test_csharp_statement_uses_invariant_culture(self):
         text = probe.statement("csharp", 3, ["sum", "values[i]"])
-        self.assertTrue(text.startswith('System.Console.Error.WriteLine("@@SEE-PROBE@@\\t3"'))
-        self.assertIn("System.Convert.ToString(values[i], System.Globalization.CultureInfo.InvariantCulture)", text)
+        self.assertTrue(text.startswith('global::System.Console.Error.WriteLine("@@SEE-PROBE@@\\t3"'))
+        self.assertIn('global::System.Convert.ToString((object)(values[i]) ?? "null", '
+                      "global::System.Globalization.CultureInfo.InvariantCulture)", text)
         self.assertTrue(text.endswith(");"))
+
+    def test_csharp_statement_does_not_depend_on_the_projects_names(self):
+        text = probe.statement("csharp", 0, ["x"])
+        self.assertNotRegex(text, r"(?<!global::)System\.")
+
+    def test_csharp_null_is_logged_as_null(self):
+        # Convert.ToString(object, provider) gives "" for null; the value must be replaced before.
+        text = probe.statement("csharp", 0, ["name"])
+        self.assertIn('ToString((object)(name) ?? "null",', text)
+
+    def test_form_feed_does_not_shift_lines(self):
+        text = "a = 1\n\fb = 2\nc = 3\x1c\nd = 4\n"
+        result = probe.instrument(text, [(4, 0, [])], "python").split("\n")
+        self.assertIn("@@SEE-PROBE@@", result[3])
+        self.assertEqual(result[4], "d = 4")
+        self.assertEqual(probe.split_lines("a\r\nb\rc\n\fd"), ["a\r\n", "b\r", "c\n", "\fd"])
+
+    def test_trailing_and_multi_line_block_comments_do_not_hide_the_header(self):
+        cases = {
+            "if (a) /* why */\n    Foo();\n": 2,
+            "if (a) /* one */ /* two */\n    Foo();\n": 2,
+            "while (a)\n/* a long\n   explanation */\n    Foo();\n": 4,
+            "if (a)\n    /*\n     * star comment\n     */\n    Foo();\n": 5,
+            'if (a /* ) */)\n    Foo();\n': 2,
+            "else /* none */\n    Foo();\n": 2,
+        }
+        for text, line in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "csharp")
+                self.assertIn("body of an", str(raised.exception))
+
+    def test_comment_markers_in_strings_are_not_comments(self):
+        text = 'var s = "/*";\nFoo();\nvar t = @"*/";\nBar();\n'
+        result = probe.instrument(text, [(2, 0, []), (4, 1, [])], "csharp").split("\n")
+        self.assertIn("@@SEE-PROBE@@", result[1])
+        self.assertIn("@@SEE-PROBE@@", result[4])
+
+    def test_probe_inside_multi_line_csharp_string_is_rejected(self):
+        cases = {
+            'var s = @"first\nsecond";\nFoo();\n': 2,
+            'var s = $@"first {x}\nsecond ""quoted""\nthird";\nFoo();\n': 3,
+            'var s = """\n    raw\n    """;\nFoo();\n': 3,
+            'var s = $$"""\n    {{x}}\n    """;\nFoo();\n': 2,
+        }
+        for text, line in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "csharp")
+                self.assertIn("string literal", str(raised.exception))
+                # The line after the string is fine.
+                after = text.count("\n")
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(text, [(after, 0, [])], "csharp"))
+
+    def test_probe_inside_csharp_block_comment_is_rejected(self):
+        with self.assertRaises(probe.ProbeError) as raised:
+            probe.instrument("/*\nFoo();\n*/\nBar();\n", [(2, 0, [])], "csharp")
+        self.assertIn("comment", str(raised.exception))
+
+    def test_probe_inside_python_multi_line_string_is_rejected(self):
+        text = textwrap.dedent('''\
+            def f(x):
+                """Docstring
+                over lines."""
+                s = f"""a {x}
+            b"""
+                return s
+        ''')
+        for line in (3, 5):
+            with self.subTest(line=line):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "python")
+                self.assertIn("string literal", str(raised.exception))
+        for line in (2, 4, 6):
+            with self.subTest(line=line):
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(text, [(line, 0, [])], "python"))
 
     UNBRACED = textwrap.dedent("""\
         void M(bool enabled, int[] values)
@@ -259,7 +349,7 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "extra.py"), "w", encoding="utf-8") as stream:
             stream.write("X = 1\n")  # untracked file
 
-        answer = probe.run_probes(self.arguments(command=self.command + " && " + f'"{sys.executable}" extra.py'), no_see)
+        answer = probe.run_probes(self.arguments(command=self.command + " && " + f'"{sys.executable}" extra.py'), confirms_only)
         self.assertTrue(answer["ok"], answer)
         self.assertEqual(answer["copy"], "git worktree")
         self.assertEqual(answer["hits_total"], 3)
@@ -267,9 +357,53 @@ class RunTest(unittest.TestCase):
         worktrees = subprocess.run(["git", "-C", self.folder, "worktree", "list"], capture_output=True, text=True).stdout
         self.assertEqual(len(worktrees.strip().splitlines()), 1)  # the temporary worktree is gone
 
+    def make_repository(self):
+        """Makes self.folder a git repository with app.py committed; returns a function running git there."""
+        def run_git(*args):
+            return subprocess.run(["git", "-C", self.folder, *args], check=True, capture_output=True, text=True).stdout
+        run_git("init", "-q")
+        run_git("add", "app.py")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "initial")
+        return run_git
+
+    def test_users_diff_configuration_does_not_change_the_copy(self):
+        run_git = self.make_repository()
+        for key, value in [("diff.external", "echo"), ("diff.noprefix", "true"), ("color.ui", "always"),
+                           ("diff.mnemonicPrefix", "true")]:
+            run_git("config", key, value)
+        with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(PROGRAM.replace("total = 0", "total = 1000"))  # uncommitted change
+
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["hits"][-1]["values"], {"total": "1183"})
+
+    def test_only_the_probes_own_worktrees_are_removed(self):
+        run_git = self.make_repository()
+        # A worktree of the user that is missing at the moment (e.g. on an unplugged drive).
+        users = tempfile.mkdtemp(prefix="user-worktree-")
+        moved = users + "-moved"
+        self.addCleanup(probe.remove_tree, moved)
+        run_git("worktree", "add", "--detach", os.path.join(users, "wt"), "HEAD")
+        os.rename(users, moved)
+        # A probe worktree left over by a run that crashed.
+        crashed = tempfile.mkdtemp(prefix="see-probe-")
+        run_git("worktree", "add", "--detach", os.path.join(crashed, "worktree"), "HEAD")
+        probe.remove_tree(crashed)
+
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        listed = run_git("worktree", "list", "--porcelain")
+        self.assertIn("user-worktree-", listed)  # still known, so it works again once it is back
+        self.assertNotIn(os.path.basename(crashed), listed)
+        os.rename(moved, users)
+        self.assertEqual(subprocess.run(["git", "-C", os.path.join(users, "wt"), "status"], capture_output=True).returncode, 0)
+        run_git("worktree", "remove", "--force", os.path.join(users, "wt"))
+        probe.remove_tree(users)
+
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),
-                                  no_see)
+                                  confirms_only)
         self.assertFalse(answer["ok"])
         self.assertIn("NameError", answer["output_tail"])
 
@@ -277,7 +411,7 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "hot.py"), "w", encoding="utf-8") as stream:
             stream.write("for i in range(200000):\n    pass\n")
         answer = probe.run_probes(self.arguments(command=f'"{sys.executable}" hot.py', max_hits=5,
-                                                 probes=[{"file": "hot.py", "line": 2, "expressions": ["i"]}]), no_see)
+                                                 probes=[{"file": "hot.py", "line": 2, "expressions": ["i"]}]), confirms_only)
         self.assertTrue(answer["ok"], answer["message"])
         self.assertEqual(len(answer["hits"]), 5)
         self.assertEqual(answer["hits"][-1]["values"], {"i": "4"})
@@ -303,7 +437,7 @@ class RunTest(unittest.TestCase):
         started = time.monotonic()
         answer = probe.run_probes(self.arguments(command=self.python("hang.py"), timeout_s=60, max_hits=20,
                                                  probes=[{"file": "hang.py", "line": 4,
-                                                          "expressions": ["key", "len(built)"]}]), no_see)
+                                                          "expressions": ["key", "len(built)"]}]), confirms_only)
         self.assertLess(time.monotonic() - started, 30)  # not the timeout of 60 s
         self.assertTrue(answer["ok"], answer["message"])
         self.assertTrue(answer["stopped_at_hit_limit"])
@@ -320,7 +454,7 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
             stream.write("import time\nprint('start')\ntime.sleep(30)\n")
         answer = probe.run_probes(self.arguments(command=f'"{sys.executable}" slow.py', timeout_s=2,
-                                                 probes=[{"file": "slow.py", "line": 3, "expressions": []}]), no_see)
+                                                 probes=[{"file": "slow.py", "line": 3, "expressions": []}]), confirms_only)
         self.assertTrue(answer["timed_out"])
         self.assertEqual(answer["hits_total"], 1)
 
@@ -400,6 +534,132 @@ class RunTest(unittest.TestCase):
                 is_error, text = probe.run_tool(self.arguments(**{name: value}), no_see)
                 self.assertTrue(is_error)
                 self.assertIn(name, json.loads(text)["message"])
+
+    def test_user_is_asked_with_the_exact_command_and_folder(self):
+        see = FakeSee()
+        answer = probe.run_probes(self.arguments(), see)
+        self.assertTrue(answer["ok"], answer)
+        confirmations = [args for tool, args in see.calls if tool == "confirm_run"]
+        self.assertEqual(len(confirmations), 1)
+        asked = confirmations[0]
+        self.assertEqual(asked["command"], self.arguments()["command"])
+        self.assertEqual(asked["copy_of"], os.path.abspath(self.folder))
+        self.assertTrue(os.path.basename(os.path.dirname(asked["working_directory"])).startswith("see-probe-"))
+        self.assertEqual(asked["timeout_s"], probe.CONFIRM_TIMEOUT_S)
+
+    def test_command_does_not_run_without_the_users_consent(self):
+        marker = os.path.join(self.folder, "ran.txt")
+        command = f'"{sys.executable}" -c "open(r\'{marker}\', \'w\').close()"'
+        for see, expected in [(FakeSee(answer="cancelled"), "cancelled"), (FakeSee(answer="no_answer"), "no_answer"),
+                              (FakeSee(answer="stopped"), "stopped"), (no_see, "unavailable")]:
+            with self.subTest(expected=expected):
+                is_error, text = probe.run_tool(self.arguments(command=command), see)
+                answer = json.loads(text)
+                self.assertTrue(is_error)
+                self.assertFalse(answer["run"])
+                self.assertEqual(answer["confirmation"], expected)
+                self.assertIn("not run", answer["message"])
+                self.assertFalse(os.path.exists(marker), "the command ran without consent")
+        self.assertEqual([n for n in os.listdir(self.folder)], ["app.py"])  # nothing left behind
+
+    def test_timeout_is_capped(self):
+        answer = probe.run_probes(self.arguments(timeout_s=10_000), confirms_only)
+        self.assertIn(f"to {probe.MAX_TIMEOUT_S} s", answer["timeout_note"])
+        self.assertNotIn("timeout_note", probe.run_probes(self.arguments(timeout_s=30), confirms_only))
+        self.assertIn(f"at most {probe.MAX_TIMEOUT_S}", probe.TOOL["inputSchema"]["properties"]["timeout_s"]["description"])
+        # The dialog and the longest run fit into Ask SEE's limit, with time left for Claude.
+        self.assertLessEqual(probe.CONFIRM_TIMEOUT_S + probe.MAX_TIMEOUT_S, probe.ASK_SEE_LIMIT_S - 60)
+
+    def test_stop_all_kills_the_running_command_and_blocks_new_ones(self):
+        with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
+            stream.write("import time\nprint('start')\ntime.sleep(60)\n")
+        arguments = self.arguments(command=self.python("slow.py"), timeout_s=100,
+                                   probes=[{"file": "slow.py", "line": 3, "expressions": []}])
+        timer = threading.Timer(2, probe.stop_all)
+        timer.start()
+        try:
+            started = time.monotonic()
+            answer = probe.run_probes(arguments, confirms_only)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertFalse(answer["timed_out"])
+            self.assertEqual(answer["hits_total"], 1)
+            is_error, text = probe.run_tool(arguments, confirms_only)
+            self.assertTrue(is_error)
+            self.assertIn("not run", json.loads(text)["message"])
+        finally:
+            timer.cancel()
+            timer.join()  # it must not set the flag after it was cleared
+            probe._stopped.clear()
+
+    def test_mcp_server_stops_the_probe_when_its_client_is_gone(self):
+        # As when Ask SEE stops Claude Code: the MCP server's input ends while a probe runs.
+        import http.server
+        import see_mcp_server
+
+        class FakeSeeServer(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                tool = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["tool"]
+                data = json.dumps({"ok": True, "run": True, "answer": "run"} if tool == "confirm_run"
+                                  else {"ok": False, "message": "no city"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), FakeSeeServer)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        pid_file = os.path.join(tempfile.gettempdir(), f"see-probe-test-pid-{os.getpid()}.txt")
+        self.addCleanup(lambda: os.path.exists(pid_file) and os.remove(pid_file))
+        with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
+            stream.write(f"import os, time\nopen({pid_file!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
+        server = subprocess.Popen([sys.executable, see_mcp_server.__file__], stdin=subprocess.PIPE,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
+                                  env=dict(os.environ, SEE_AGENT_PORT=str(httpd.server_port)))
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "probe_run", "arguments": {
+            "root": self.folder, "command": f'"{sys.executable}" slow.py', "probes": [{"file": "slow.py", "line": 3}]}}}
+        server.stdin.write(json.dumps(call) + "\n")
+        server.stdin.flush()
+        deadline = time.monotonic() + 30
+        while not (os.path.exists(pid_file) and os.path.getsize(pid_file)) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(pid_file), "the probe did not start")
+        with open(pid_file, encoding="utf-8") as stream:
+            pid = int(stream.read())
+        server.stdin.close()
+        server.wait(timeout=30)
+        if os.name == "nt":
+            alive = str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+        else:
+            try:
+                os.kill(pid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        self.assertFalse(alive, "the probe's program is still running")
+
+    def test_copies_of_ended_processes_are_deleted(self):
+        ended = subprocess.Popen([sys.executable, "-c", "pass"])
+        ended.wait()
+        abandoned = tempfile.mkdtemp(prefix="see-probe-")
+        running = tempfile.mkdtemp(prefix="see-probe-")
+        foreign = tempfile.mkdtemp(prefix="see-probe-")  # no owner file: not a copy of this version
+        self.addCleanup(probe.remove_tree, running)
+        self.addCleanup(probe.remove_tree, foreign)
+        for folder, pid in [(abandoned, ended.pid), (running, os.getppid() or os.getpid())]:
+            with open(os.path.join(folder, probe.OWNER_FILE), "w", encoding="utf-8") as stream:
+                stream.write(str(pid))
+        self.assertFalse(probe.process_alive(ended.pid))
+        self.assertTrue(probe.process_alive(os.getpid()))
+
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertFalse(os.path.exists(abandoned))
+        self.assertTrue(os.path.exists(running))
+        self.assertTrue(os.path.exists(foreign))
 
     def test_file_outside_project(self):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
@@ -667,7 +927,7 @@ class DockerRunTest(RunTest):
                          "    reached = True\nexcept OSError:\n    reached = False\nprint(reached)\n")
         answer = probe.run_probes(self.arguments(command="python net.py",
                                                  probes=[{"file": "net.py", "line": 7, "expressions": ["reached"]}]),
-                                  no_see)
+                                  confirms_only)
         self.assertEqual([h["values"] for h in answer["hits"]], [{"reached": "False"}])
 
     def test_container_sees_only_the_copy(self):
@@ -675,7 +935,7 @@ class DockerRunTest(RunTest):
             stream.write("import os\nfound = sorted(os.listdir('.'))\nprint(found)\n")
         answer = probe.run_probes(self.arguments(command="python look.py",
                                                  probes=[{"file": "look.py", "line": 3, "expressions": ["os.getcwd()"]}]),
-                                  no_see)
+                                  confirms_only)
         self.assertEqual(answer["hits"][0]["values"], {"os.getcwd()": "'/work'"})
 
     def test_timeout(self):
@@ -683,7 +943,7 @@ class DockerRunTest(RunTest):
             stream.write("import time\nprint('start')\ntime.sleep(60)\n")
         runner_arguments = self.arguments(command="python slow.py", timeout_s=5,
                                           probes=[{"file": "slow.py", "line": 3, "expressions": []}])
-        answer = probe.run_probes(runner_arguments, no_see)
+        answer = probe.run_probes(runner_arguments, confirms_only)
         self.assertTrue(answer["timed_out"])
         self.assertEqual(answer["hits_total"], 1)
         running = subprocess.run(["docker", "ps", "--all", "--filter", "name=see-probe-", "--format", "{{.Names}}"],

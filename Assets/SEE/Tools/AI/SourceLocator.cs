@@ -84,8 +84,10 @@ namespace SEE.Tools.AI
         /// The file of a city is identified by its absolute path: its node path resolved against
         /// the city's source code directory. An absolute <paramref name="file"/> must equal that
         /// path; a relative one must match its end at a directory boundary, and the longest such
-        /// match is used. Only if no file matches this way, node paths are matched as given
-        /// (e.g. an absolute path of another checkout ending with a node path).</param>
+        /// match is used. Only if no file matches this way, node paths of a relative
+        /// <paramref name="file"/> are matched as given. An absolute path outside every city's
+        /// source code directory (e.g. of another checkout ending with a node path) matches
+        /// nothing; <paramref name="problem"/> then names the files with that node path.</param>
         /// <param name="line">The line (1-based).</param>
         /// <param name="cityName">Name of the only city to search, or null for all cities.</param>
         /// <param name="node">The node found, or null.</param>
@@ -112,8 +114,9 @@ namespace SEE.Tools.AI
                 return false;
             }
 
-            string wanted = System.IO.Path.IsPathRooted(file.Trim()) ? FullPath(file.Trim()) ?? Normalize(file) : Normalize(file);
-            List<(int score, int fallbackScore, SourceFile file, AbstractSEECity city)> all = new();
+            string absolute = System.IO.Path.IsPathRooted(file.Trim()) ? FullPath(file.Trim()) : null;
+            string wanted = absolute ?? Normalize(file);
+            List<(int score, int fallbackScore, (SourceFile file, AbstractSEECity city) item)> all = new();
             foreach (AbstractSEECity candidateCity in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(FindObjectsSortMode.None))
             {
                 if (cityName != null && !string.Equals(candidateCity.name, cityName, StringComparison.OrdinalIgnoreCase))
@@ -128,21 +131,26 @@ namespace SEE.Tools.AI
                     int fallbackScore = Score(wanted, sourceFile.Path, exactIsBest: false);
                     if (score > 0 || fallbackScore > 0)
                     {
-                        all.Add((score, fallbackScore, sourceFile, candidateCity));
+                        all.Add((score, fallbackScore, (sourceFile, candidateCity)));
                     }
                 }
             }
-            // Matches of the qualified paths first; the node paths only if there are none.
             List<(int score, SourceFile file, AbstractSEECity city)> candidates =
-                all.Where(c => c.score > 0).Select(c => (c.score, c.file, c.city)).ToList();
-            if (candidates.Count == 0)
-            {
-                candidates = all.Where(c => c.fallbackScore > 0).Select(c => (c.fallbackScore, c.file, c.city)).ToList();
-            }
+                Candidates<(SourceFile file, AbstractSEECity city)>(all, absolute != null, out var elsewhere)
+                    .Select(c => (c.score, c.item.file, c.item.city)).ToList();
 
             if (candidates.Count == 0)
             {
                 problem = $"No node of {(cityName != null ? $"city '{cityName}'" : "any city")} is declared in '{file}'.";
+                if (elsewhere.Count > 0)
+                {
+                    // Another checkout or copy of a project: guessing would show the wrong project's
+                    // node, or let probe_run run the wrong project.
+                    problem += " It lies outside the source code directory of every city. These files of loaded cities "
+                               + "have the same relative path: "
+                               + string.Join(", ", elsewhere.Select(c => c.file.Identity).Distinct(StringComparer.OrdinalIgnoreCase))
+                               + ". Use one of them if it is the same file.";
+                }
                 return false;
             }
             int best = candidates.Max(c => c.score);
@@ -174,6 +182,44 @@ namespace SEE.Tools.AI
             city = bestCandidates.Select(c => c.city).FirstOrDefault(c => c.LoadedGraph == graph);
             problem = null;
             return true;
+        }
+
+        /// <summary>
+        /// The files that may be the requested one, with the score of their match.
+        /// </summary>
+        /// <remarks>
+        /// Matches of the qualified paths come first; the node paths are used only if there are none.
+        /// For an absolute request, matching a node path means that the request lies outside the
+        /// source code directory of the city (e.g. in another checkout of a project with the same
+        /// layout). That is no match: such a file is returned in <paramref name="elsewhere"/> only.
+        /// </remarks>
+        /// <typeparam name="T">The type of the files.</typeparam>
+        /// <param name="all">Each file with its <see cref="Score"/> against the qualified path
+        /// (or the node path if there is none) and against the node path.</param>
+        /// <param name="wantedIsAbsolute">Whether the requested file is an absolute path.</param>
+        /// <param name="elsewhere">The files whose node path matches an absolute request that lies
+        /// outside their city's source code directory; empty if there are candidates.</param>
+        /// <returns>The candidates with their score; empty if no file matches.</returns>
+        internal static List<(int score, T item)> Candidates<T>(IEnumerable<(int score, int fallbackScore, T item)> all,
+                                                              bool wantedIsAbsolute, out List<T> elsewhere)
+        {
+            List<(int score, int fallbackScore, T item)> list = all.ToList();
+            List<(int score, T item)> result = list.Where(c => c.score > 0).Select(c => (c.score, c.item)).ToList();
+            elsewhere = new();
+            if (result.Count == 0)
+            {
+                List<(int score, T item)> byNodePath =
+                    list.Where(c => c.fallbackScore > 0).Select(c => (c.fallbackScore, c.item)).ToList();
+                if (wantedIsAbsolute)
+                {
+                    elsewhere = byNodePath.Select(c => c.item).ToList();
+                }
+                else
+                {
+                    result = byNodePath;
+                }
+            }
+            return result;
         }
 
         /// <summary>

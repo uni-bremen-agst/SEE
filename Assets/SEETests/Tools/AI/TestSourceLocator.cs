@@ -1,4 +1,5 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 
@@ -49,6 +50,49 @@ namespace SEE.Tools.AI
             Assert.IsNull(SourceLocator.Qualify(null, "src/Program.cs"));
             Assert.AreEqual(SourceLocator.Score("src/Program.cs", ProgramIn(projectA), exactIsBest: true),
                             SourceLocator.Score("src/Program.cs", "src/Program.cs", exactIsBest: false));
+        }
+
+        /// <summary>
+        /// An absolute request outside every city's source code directory (project B, not loaded)
+        /// does not fall back to project A's file with the same node path.
+        /// </summary>
+        [Test]
+        public void AbsoluteRequestDoesNotFallBackToAnotherProject()
+        {
+            string wanted = ProgramIn(projectB);
+            const string relative = "src/Program.cs";
+            (int, int, string)[] all =
+            {
+                (SourceLocator.Score(wanted, ProgramIn(projectA), exactIsBest: true),
+                 SourceLocator.Score(wanted, relative, exactIsBest: false), "A")
+            };
+            Assert.AreEqual(0, all[0].Item1);
+            Assert.Greater(all[0].Item2, 0);
+
+            Assert.IsEmpty(SourceLocator.Candidates(all, wantedIsAbsolute: true, out List<string> elsewhere));
+            CollectionAssert.AreEqual(new[] { "A" }, elsewhere);
+        }
+
+        /// <summary>A relative request still falls back to the node paths.</summary>
+        [Test]
+        public void RelativeRequestFallsBackToNodePaths()
+        {
+            (int, int, string)[] all = { (0, 5, "A") };
+            List<(int score, string item)> candidates =
+                SourceLocator.Candidates(all, wantedIsAbsolute: false, out List<string> elsewhere);
+            CollectionAssert.AreEqual(new[] { (5, "A") }, candidates);
+            Assert.IsEmpty(elsewhere);
+        }
+
+        /// <summary>A match of a qualified path wins over matches of node paths.</summary>
+        [Test]
+        public void QualifiedMatchesComeFirst()
+        {
+            (int, int, string)[] all = { (int.MaxValue, 14, "B"), (0, 14, "A") };
+            List<(int score, string item)> candidates =
+                SourceLocator.Candidates(all, wantedIsAbsolute: true, out List<string> elsewhere);
+            CollectionAssert.AreEqual(new[] { (int.MaxValue, "B") }, candidates);
+            Assert.IsEmpty(elsewhere);
         }
 
         /// <summary>Qualified paths use '/' and resolve "..".</summary>

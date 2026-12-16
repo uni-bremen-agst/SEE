@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
+using Cysharp.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using SEE.Controls.Players;
@@ -208,6 +209,8 @@ namespace SEE.Tools.AI
                 pending.Response = Error("SEE is shutting down.");
                 pending.Done.Set();
             }
+            // Open run confirmations answer "stopped"; nothing is run.
+            RunConfirmation.StopAll();
         }
 
         /// <summary>Stops listening.</summary>
@@ -334,6 +337,12 @@ namespace SEE.Tools.AI
                     // The request timed out and was answered with a failure; do not run it now.
                     continue;
                 }
+                if ((string)pending.Request["tool"] == "confirm_run")
+                {
+                    // Waits for the user; the request thread waits until the answer is set.
+                    ConfirmRunAsync(pending).Forget();
+                    continue;
+                }
                 try
                 {
                     pending.Response = Execute(pending.Request);
@@ -347,6 +356,58 @@ namespace SEE.Tools.AI
                 {
                     pending.Done.Set();
                 }
+            }
+        }
+
+        /// <summary>
+        /// The command <c>confirm_run</c>: asks the user whether a program may run (see
+        /// <see cref="RunConfirmation"/>) and sets the answer of <paramref name="pending"/>.
+        /// Arguments: <c>command</c>, <c>working_directory</c>, optionally <c>copy_of</c>,
+        /// <c>requested_by</c> and <c>timeout_s</c>. The answer has <c>run</c> (true only if
+        /// the user pressed Run) and <c>answer</c>: run, cancelled, no_answer or stopped.
+        /// </summary>
+        /// <param name="pending">The command, already claimed by the main thread.</param>
+        private async UniTaskVoid ConfirmRunAsync(PendingCommand pending)
+        {
+            try
+            {
+                JObject args = pending.Request["args"] as JObject ?? new();
+                string command = StringArgument(args, "command");
+                string directory = StringArgument(args, "working_directory");
+                if (string.IsNullOrWhiteSpace(command) || string.IsNullOrWhiteSpace(directory))
+                {
+                    pending.Response = Error("confirm_run needs command and working_directory.");
+                    return;
+                }
+                string requestedBy = StringArgument(args, "requested_by") ?? "an agent tool";
+                int timeout = IntArgument(args, "timeout_s") ?? RunConfirmation.DefaultTimeoutSeconds;
+                Debug.Log($"[{nameof(AgentCommandServer)}] confirm_run: asking the user to run '{command}' in {directory}\n");
+                RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
+                    requestedBy, command, directory, StringArgument(args, "copy_of"), timeout);
+                (string name, string message) = answer switch
+                {
+                    RunConfirmation.Answer.Run => ("run", "The user allowed the command to run."),
+                    RunConfirmation.Answer.Cancelled => ("cancelled", "The user cancelled; the command was not run."),
+                    RunConfirmation.Answer.NoAnswer => ("no_answer", "The user did not answer in time; the command was not run."),
+                    _ => ("stopped", "The agent was stopped; the command was not run.")
+                };
+                Debug.Log($"[{nameof(AgentCommandServer)}] confirm_run -> {name}\n");
+                pending.Response = new JObject
+                {
+                    ["ok"] = true,
+                    ["run"] = answer == RunConfirmation.Answer.Run,
+                    ["answer"] = name,
+                    ["message"] = message
+                };
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                pending.Response = Error($"The confirmation could not be shown, so the command was not run: {e.Message}");
+            }
+            finally
+            {
+                pending.Done.Set();
             }
         }
 

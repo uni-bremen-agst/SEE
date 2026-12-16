@@ -1,20 +1,25 @@
 """Temporary logs ("probes") that answer runtime questions: the probe_run tool of the SEE MCP server.
 
 A probe is a source location plus expressions: "log sum and i before line 25 of Program.cs".
-probe_run never touches the user's files. It works in a disposable copy of the project:
+probe_run inserts the probes into a disposable copy of the project, never into the user's files:
 
 1. Copy: a git worktree if the project is in a git repository (plus the uncommitted and
    untracked changes, so the run uses the code the user sees), otherwise a plain directory copy.
 2. Instrument: insert one log statement before each probed line, writing a marker line to stderr.
-3. Run the user's command in the copy (with a timeout) and collect the marker lines in order.
-4. Map each probed location to a SEE node with node_at and show the execution path with show_path.
-5. Delete the copy.
+3. Confirm: SEE shows the user the exact command and the folder (confirm_run); without SEE, a
+   Cancel or an answer in time, nothing runs.
+4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
+   The command runs with the user's rights: only its working directory is the copy, so it could
+   still change other files; that is why the user must allow it.
+5. Map each probed location to a SEE node with node_at and show the execution path with show_path.
+6. Delete the copy.
 
 This is source-level instrumentation; it needs no debugger, so it works for every MCP client.
 Only the Python standard library is used.
 """
 
 import collections
+import io
 import json
 import os
 import re
@@ -26,12 +31,20 @@ import sys
 import tempfile
 import threading
 import time
+import tokenize
 import uuid
 
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
 
-DEFAULT_TIMEOUT_S = 120
+ASK_SEE_LIMIT_S = 240
+"""Ask SEE stops a question after this many seconds (AskSeeWindow.TimeoutSeconds)."""
+CONFIRM_TIMEOUT_S = 60
+"""How long the user has to allow a command in SEE's dialog."""
+MAX_TIMEOUT_S = 120
+"""Upper bound for timeout_s: the dialog and the run together (180 s) leave Claude a minute of the
+Ask SEE limit for reading the code and answering."""
+DEFAULT_TIMEOUT_S = 60
 DEFAULT_MAX_HITS = 200
 MAX_VALUE_LENGTH = 200
 OUTPUT_TAIL_LINES = 40
@@ -66,17 +79,38 @@ class ProbeError(Exception):
 # Instrumentation
 # ---------------------------------------------------------------------------
 
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
+"""A line break. str.splitlines() would also split at form feeds and other separators, which
+would shift the line numbers against those of the compiler and the editor."""
+
+
+def split_lines(text):
+    """The lines of text, each with its line break; only CR LF, CR and LF end a line."""
+    lines = []
+    start = 0
+    for line_break in LINE_BREAK.finditer(text):
+        lines.append(text[start:line_break.end()])
+        start = line_break.end()
+    if start < len(text):
+        lines.append(text[start:])
+    return lines
+
+
 def statement(language, probe_id, expressions):
     """The statement that logs the values of expressions for the probe with the given id."""
     if language == "csharp":
+        # global::System: a type or namespace "System" of the project must not hide the real one.
         parts = [f'"{MARKER}\\t{probe_id}"']
         for expression in expressions:
             # Invariant culture: 64.6 must not become "64,6" on a German system.
+            # Convert.ToString returns "" for null, so null is replaced by "null" first;
+            # the cast to object evaluates the expression only once.
             # Tabs and line breaks would break the marker line.
-            value = (f"(System.Convert.ToString({expression}, System.Globalization.CultureInfo.InvariantCulture)"
+            value = (f'(global::System.Convert.ToString((object)({expression}) ?? "null", '
+                     "global::System.Globalization.CultureInfo.InvariantCulture)"
                      f' ?? "null").Replace(\'\\t\', \' \').Replace(\'\\r\', \' \').Replace(\'\\n\', \' \')')
             parts.append(f'"\\t" + {value}')
-        return f"System.Console.Error.WriteLine({' + '.join(parts)});"
+        return f"global::System.Console.Error.WriteLine({' + '.join(parts)});"
     if language == "python":
         values = "".join(f' + "\\t" + repr({expression}).replace("\\t", " ")' for expression in expressions)
         return f'print("{MARKER}\\t{probe_id}"{values}, file=__import__("sys").stderr, flush=True)'
@@ -93,26 +127,128 @@ MAX_HEADER_LINES = 50
 """How many lines above a probe are searched for the start of a parenthesized statement header."""
 
 
+CSHARP_CHAR = re.compile(r"'(?:\\.|[^'\\\r\n])+'")
+"""A C# character literal."""
+
+
+def csharp_lines(lines):
+    """The code of each C# line and whether the line starts inside a comment or a string.
+
+    Returns one (code, inside) per line. code is the line without comments, with string and
+    character literals replaced by empty quotes, stripped. inside is None if the line starts
+    in code, "comment" if it starts inside a /* */ comment, and "string" if it starts inside
+    a verbatim (@"...") or raw (\"\"\"...\"\"\") string literal that spans several lines.
+    Interpolation holes are treated as part of their string.
+    """
+    result = []
+    state = None  # None, "comment", "verbatim" or the number of quotes closing a raw string
+    for line in lines:
+        inside = None if state is None else ("comment" if state == "comment" else "string")
+        code = []
+        i = 0
+        length = len(line)
+        while i < length:
+            if state == "comment":
+                end = line.find("*/", i)
+                if end < 0:
+                    break
+                i = end + 2
+                state = None
+            elif state == "verbatim":
+                end = line.find('"', i)
+                while end >= 0 and line.startswith('""', end):
+                    end = line.find('"', end + 2)  # "" is an escaped quote
+                if end < 0:
+                    break
+                code.append('""')
+                i = end + 1
+                state = None
+            elif isinstance(state, int):
+                end = line.find('"' * state, i)
+                if end < 0:
+                    break
+                code.append('""')
+                i = end + state
+                while i < length and line[i] == '"':
+                    i += 1
+                state = None
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                state = "comment"
+                i += 2
+            else:
+                prefix = re.match(r'\$*@\$*"|\$*"{3,}|\$?"', line[i:])
+                if prefix:
+                    token = prefix.group(0)
+                    i += len(token)
+                    quotes = token.count('"')
+                    if "@" in token:
+                        state = "verbatim"
+                    elif quotes >= 3:
+                        state = quotes
+                    else:  # a regular string ends at its closing quote or, if unterminated, the line
+                        while i < length and line[i] not in '"\r\n':
+                            i += 2 if line[i] == "\\" else 1
+                        i += 1
+                        code.append('""')
+                    continue
+                char = CSHARP_CHAR.match(line, i) if line[i] == "'" else None
+                if char:
+                    code.append("''")
+                    i = char.end()
+                else:
+                    code.append(line[i])
+                    i += 1
+        result.append(("".join(code).strip(), inside))
+    return result
+
+
 def csharp_code(line):
-    """line without string and character literals (kept as empty quotes) and without a // comment."""
-    line = re.sub(r'@"(?:""|[^"])*"', '""', line)
-    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
-    line = re.sub(r"'(?:\\.|[^'\\])+'", "''", line)
-    comment = line.find("//")
-    return (line if comment < 0 else line[:comment]).strip()
+    """line without string and character literals (kept as empty quotes) and without comments."""
+    return csharp_lines([line])[0][0]
 
 
-def unbraced_header(lines, index):
+def python_string_lines(text):
+    """The numbers (1-based) of the lines of the Python source text that start inside a string.
+
+    These are the lines after the first of a string literal spanning several lines (e.g. a
+    docstring). If the source cannot be tokenized, the lines found up to the error are returned.
+    """
+    starts = {tokenize.STRING: None}
+    for name in ("FSTRING", "TSTRING"):  # Python 3.12 and 3.14 split f- and t-strings into tokens
+        if hasattr(tokenize, name + "_START"):
+            starts[getattr(tokenize, name + "_START")] = getattr(tokenize, name + "_END")
+    ends = {end: start for start, end in starts.items() if end is not None}
+    inside = set()
+    open_strings = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text, newline="").readline):
+            if token.type == tokenize.STRING:
+                inside.update(range(token.start[0] + 1, token.end[0] + 1))
+            elif token.type in starts:
+                open_strings.append(token.start[0])
+            elif token.type in ends and open_strings:
+                inside.update(range(open_strings.pop() + 1, token.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError):
+        pass  # the compiler will report the error when the program runs
+    return inside
+
+
+def unbraced_header(lines, index, code_lines=None):
     """The keyword of the C# statement whose unbraced body begins at lines[index], or None.
 
     A statement inserted there would become the body instead, and the original body would no
     longer be controlled by the statement (e.g. it would run unconditionally after an if).
-    Blank lines, comment lines and preprocessor lines above the probe are skipped.
+    Blank lines, comments and preprocessor lines above the probe are skipped.
+    code_lines: csharp_lines(lines), if already computed.
     """
+    if code_lines is None:
+        code_lines = csharp_lines(lines)
     code = []  # the code of the lines above, nearest first
     for candidate in range(index - 1, max(-1, index - 1 - MAX_HEADER_LINES), -1):
-        text = csharp_code(lines[candidate])
-        if not text or text.startswith(("/*", "*", "#")):
+        text = code_lines[candidate][0]
+        if not text or text.startswith("#"):
             continue
         code.append(text)
     if not code:
@@ -151,14 +287,24 @@ def instrument(text, insertions, language):
 
     A C# line that is the unbraced body of if, else, for, foreach, while, do, using, lock or
     fixed is rejected: the inserted statement would take the place of the body and change
-    what the program does.
+    what the program does. So is a line that starts inside a string literal spanning several
+    lines (the statement would become part of the string) or inside a C# block comment.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.splitlines(keepends=True)
+    lines = split_lines(text)
+    code_lines = csharp_lines(lines) if language == "csharp" else None
+    string_lines = python_string_lines(text) if language == "python" else set()
     for line, _, _ in insertions:
         if not 1 <= line <= len(lines):
             raise ProbeError(f"Line {line} is outside the file (1..{len(lines)}).")
-        keyword = unbraced_header(lines, line - 1) if language == "csharp" else None
+        inside = code_lines[line - 1][1] if code_lines else ("string" if line in string_lines else None)
+        if inside == "string":
+            raise ProbeError(f"Line {line} lies inside a string literal that spans several lines; a probe there "
+                             "would become part of the string and never run. Probe a line before or after it.")
+        if inside == "comment":
+            raise ProbeError(f"Line {line} lies inside a /* */ comment; a probe there would never run. "
+                             "Probe a line with code.")
+        keyword = unbraced_header(lines, line - 1, code_lines) if language == "csharp" else None
         if keyword:
             raise ProbeError(f"Line {line} is where the body of an '{keyword}' starts; a probe there would become "
                              f"that body and change what the program does. Probe the line of the '{keyword}' "
@@ -181,7 +327,10 @@ def instrument(text, insertions, language):
 def git(directory, *args, input_bytes=None, check=True):
     """Runs git in directory and returns its completed process (stdout as bytes)."""
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
-    result = subprocess.run(["git", "-C", directory, *args], input=input_bytes, capture_output=True, env=env)
+    # Without input, stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads,
+    # blocks starting the process on Windows.
+    result = subprocess.run(["git", "-C", directory, *args], input=input_bytes, capture_output=True, env=env,
+                            **({} if input_bytes is not None else {"stdin": subprocess.DEVNULL}))
     if check and result.returncode != 0:
         raise ProbeError(f"git {' '.join(args)} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result
@@ -225,15 +374,73 @@ def is_inside(path, folder):
     return common == os.path.normcase(folder)
 
 
+OWNER_FILE = "see-probe-owner.txt"
+"""Holds the id of the process that made a copy, in the copy's temporary folder."""
+
+
+def process_alive(pid):
+    """Whether a process with the id pid exists (a reused id counts as alive)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)  # (on Windows, os.kill would terminate the process)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def remove_abandoned_copies():
+    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE).
+
+    Only folders see-probe-* in the temporary folder that contain OWNER_FILE are considered,
+    so other folders, and copies of a running MCP server, are left alone.
+    """
+    temp_root = tempfile.gettempdir()
+    try:
+        names = os.listdir(temp_root)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith("see-probe-"):
+            continue
+        folder = os.path.join(temp_root, name)
+        try:
+            with open(os.path.join(folder, OWNER_FILE), encoding="utf-8") as stream:
+                owner = int(stream.read().strip())
+        except (OSError, ValueError):
+            continue  # not a copy, a copy of an older version, or one being made
+        if owner != os.getpid() and not process_alive(owner):
+            remove_tree(folder)
+
+
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
     root is the copied project folder inside the copy; kind is "git worktree" or "directory copy".
+    Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
     def __init__(self, project_root):
         self.project_root = os.path.normpath(os.path.abspath(project_root))
+        remove_abandoned_copies()
         self.temp = tempfile.mkdtemp(prefix="see-probe-")
+        with open(os.path.join(self.temp, OWNER_FILE), "w", encoding="utf-8") as stream:
+            stream.write(str(os.getpid()))
         self.top = repository_top(self.project_root)
         try:
             if self.top:
@@ -249,12 +456,21 @@ class DisposableCopy:
 
     def _make_worktree(self):
         """Creates a detached worktree of HEAD and copies the uncommitted and untracked changes into it."""
-        git(self.top, "worktree", "prune", check=False)  # left over from runs that crashed
+        self._remove_stale_probe_worktrees()
         self.worktree = os.path.join(self.temp, "worktree")
         git(self.top, "worktree", "add", "--detach", self.worktree, "HEAD")
-        self.root = os.path.join(self.worktree, os.path.relpath(self.project_root, self.top))
+        # The administrative folder of the worktree in the repository (.git/worktrees/<name>).
+        self.admin = os.path.join(self.worktree, git(self.worktree, "rev-parse", "--git-dir").stdout.decode("utf-8").strip())
+        # git gives top with links resolved (e.g. /private/var instead of /var on macOS), so
+        # project_root must be resolved as well, or the relative path leads out of the worktree.
+        self.root = os.path.join(self.worktree,
+                                 os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top)))
 
-        changes = git(self.top, "diff", "HEAD", "--binary").stdout
+        # The options override the user's configuration (diff.external, textconv filters,
+        # color.ui=always, diff.noprefix, diff.mnemonicPrefix), which would make the patch
+        # unusable or describe something else than the changes of the files.
+        changes = git(self.top, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
+                      "--src-prefix=a/", "--dst-prefix=b/").stdout
         if changes.strip():
             git(self.worktree, "apply", "--whitespace=nowarn", input_bytes=changes)
         untracked = git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
@@ -262,6 +478,36 @@ class DisposableCopy:
             target = os.path.join(self.worktree, name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copy2(os.path.join(self.top, name), target)
+
+    def _remove_stale_probe_worktrees(self):
+        """Removes the entries of probe worktrees that earlier runs left in the repository when they crashed.
+
+        Only an entry whose worktree was the folder "worktree" in a see-probe-* folder of the
+        temporary folder, and no longer exists, is removed. git worktree prune is not used:
+        it would also remove the entries of the user's own worktrees that are missing at the
+        moment (e.g. on an unplugged drive), which makes these worktrees unusable.
+        """
+        common = git(self.top, "rev-parse", "--git-common-dir", check=False)
+        if common.returncode != 0:
+            return
+        admin_root = os.path.join(self.top, common.stdout.decode("utf-8").strip(), "worktrees")
+        temp_root = os.path.realpath(tempfile.gettempdir())
+        try:
+            names = os.listdir(admin_root)
+        except OSError:
+            return  # no worktrees
+        for name in names:
+            admin = os.path.join(admin_root, name)
+            try:
+                with open(os.path.join(admin, "gitdir"), encoding="utf-8") as stream:
+                    worktree = os.path.dirname(os.path.normpath(stream.read().strip()))  # gitdir names <worktree>/.git
+            except (OSError, UnicodeDecodeError):
+                continue
+            folder = os.path.dirname(worktree)
+            if (os.path.basename(worktree) == "worktree" and os.path.basename(folder).startswith("see-probe-")
+                    and is_inside(os.path.realpath(folder), temp_root) and not os.path.exists(worktree)
+                    and not os.path.exists(os.path.join(admin, "locked"))):
+                remove_tree(admin)
 
     def path_in_copy(self, file):
         """The copy of file, which is absolute or relative to the project folder and must lie inside it.
@@ -290,6 +536,15 @@ class DisposableCopy:
             remove_tree(self.temp)
         except OSError:
             pass  # e.g. a file still opened by a process that outlived the timeout
+        # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
+        # removed here once the folder is gone; otherwise a later run removes it.
+        admin = getattr(self, "admin", None)
+        if (admin and os.path.basename(os.path.dirname(os.path.normpath(admin))) == "worktrees"
+                and os.path.isdir(admin) and not os.path.exists(self.worktree)):
+            try:
+                remove_tree(admin)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -300,11 +555,32 @@ def kill_tree(process):
     """Kills process and all processes it started (e.g. a build started by a shell)."""
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True,
+                           stdin=subprocess.DEVNULL)
         else:
             os.killpg(process.pid, signal.SIGKILL)
     except OSError:
         process.kill()
+
+
+_running = set()
+"""The commands running at the moment (Popen objects), so that stop_all can kill them."""
+_running_lock = threading.Lock()
+_stopped = threading.Event()
+"""Set by stop_all: no further command is started."""
+
+
+def stop_all():
+    """Kills the running commands and starts no new ones, e.g. because the MCP client is gone.
+
+    Called by the MCP server when its input ends: Ask SEE then has stopped Claude Code (time limit
+    or Stop), and nobody is waiting for the result any more. The copies are still deleted.
+    """
+    _stopped.set()
+    with _running_lock:
+        processes = list(_running)
+    for process in processes:
+        kill_tree(process)
 
 
 class OutputCollector:
@@ -401,29 +677,39 @@ def run_command(command, directory, timeout_s, collector, shell=True):
     output. The output is passed to collector while the command runs. The command and all
     processes it started are killed after timeout_s ("timeout") or as soon as the collector has
     seen max_hits hits ("hit_limit"), so a program that hangs in a probed loop answers at once.
+    Raises ProbeError if stop_all was called before; a command running when stop_all is
+    called is killed.
     """
-    process = subprocess.Popen(
-        command, shell=shell, cwd=directory,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
-        start_new_session=os.name != "nt",
-    )
+    with _running_lock:
+        if _stopped.is_set():
+            raise ProbeError("The MCP client has closed the connection; the command was not run.")
+        process = subprocess.Popen(
+            command, shell=shell, cwd=directory,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
+            start_new_session=os.name != "nt",
+        )
+        _running.add(process)
     reader = threading.Thread(target=collector.read, args=(process.stdout,), daemon=True)
     reader.start()
     deadline = time.monotonic() + timeout_s
     stopped = None
-    while stopped is None:
-        try:
-            process.wait(timeout=max(0.0, min(STOP_CHECK_S, deadline - time.monotonic())))
-            break
-        except subprocess.TimeoutExpired:
-            if collector.limit_reached.is_set():
-                stopped = "hit_limit"
-            elif time.monotonic() >= deadline:
-                stopped = "timeout"
-    if stopped:
-        kill_tree(process)
-        process.wait()
+    try:
+        while stopped is None:
+            try:
+                process.wait(timeout=max(0.0, min(STOP_CHECK_S, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                if collector.limit_reached.is_set():
+                    stopped = "hit_limit"
+                elif time.monotonic() >= deadline:
+                    stopped = "timeout"
+        if stopped:
+            kill_tree(process)
+            process.wait()
+    finally:
+        with _running_lock:
+            _running.discard(process)
     # A process the command left running in the background may keep the output open;
     # its output is not waited for.
     reader.join(READER_GRACE_S)
@@ -475,7 +761,7 @@ class DockerRunner:
         """
         try:
             info = subprocess.run([self.docker, "info", "--format", "{{.ServerVersion}}"],
-                                  capture_output=True, timeout=30)
+                                  capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ProbeError(f"Docker is not available ({error}); install and start Docker, "
                              "or use runner 'local'.") from None
@@ -483,7 +769,7 @@ class DockerRunner:
             raise ProbeError("The Docker engine is not running; start Docker Desktop (or the Docker service), "
                              "or use runner 'local'.")
         image = subprocess.run([self.docker, "image", "inspect", "--format", "{{.Id}}", self.image],
-                               capture_output=True, timeout=30)
+                               capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         if image.returncode != 0:
             raise ProbeError(f"The Docker image '{self.image}' is not on this computer. Ask the user to run "
                              f"'docker pull {self.image}' once; probe_run does not download images.")
@@ -515,7 +801,8 @@ class DockerRunner:
             # Killing the docker client does not stop the container; remove it in any case,
             # without hiding the result of the run if that fails.
             try:
-                subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60)
+                subprocess.run([self.docker, "rm", "--force", self.container], capture_output=True, timeout=60,
+                               stdin=subprocess.DEVNULL)
             except (OSError, subprocess.TimeoutExpired):
                 pass
 
@@ -795,14 +1082,53 @@ def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock
     return result, None
 
 
+CONFIRMATION_MESSAGES = {
+    "cancelled": "The user cancelled the command in SEE, so it was not run. Do not run it again unless the user "
+                 "asks; tell the user what you wanted to run and why.",
+    "no_answer": f"The user did not answer SEE's dialog within {CONFIRM_TIMEOUT_S} s, so the command was not run. "
+                 "Tell the user what you wanted to run; they can ask again.",
+    "stopped": "The question was stopped while SEE asked the user, so the command was not run.",
+}
+"""What the agent is told when the user did not allow a command, by the answer of confirm_run."""
+
+
+def confirm(see, command, copy, project_root, runner=None):
+    """Asks the user in SEE whether command may run in the copy; returns (allowed, answer, message).
+
+    Without SEE (not running, or too old for confirm_run), nothing may run: SEE is the only
+    place where the user can see and allow the exact command. runner (LocalRunner or
+    DockerRunner) is named in the dialog, so the user sees whether the command runs on this
+    computer or in a container.
+    """
+    where = (f"probe_run, in a Docker container of {runner.image} without network"
+             if getattr(runner, "name", "local") == "docker" else "probe_run, on this computer")
+    is_error, text = see("confirm_run", {"command": command, "working_directory": copy.root, "copy_of": project_root,
+                                         "requested_by": where, "timeout_s": CONFIRM_TIMEOUT_S})
+    try:
+        answer = json.loads(text)
+    except json.JSONDecodeError:
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    if not is_error and answer.get("run") is True:
+        return True, "run", None
+    name = answer.get("answer")
+    if not is_error and name in CONFIRMATION_MESSAGES:
+        return False, name, CONFIRMATION_MESSAGES[name]
+    return False, "unavailable", (f"SEE could not ask the user to allow the command, so it was not run: "
+                                  f"{answer.get('message', text)} probe_run needs SEE in Play mode, because the "
+                                  "user must confirm each command there.")
+
+
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
     mode auto (default) inserts log statements (which need command), unless SEE's debug session
     supports logpoints and debugs the program the probed files belong to; then it uses logpoints.
     mode logpoints uses logpoints in any debug session; mode source never does.
-    Returns the answer as a dict; ok is false if the probes could not run or the command failed
-    without reaching any probe.
+    A command runs only after the user has allowed it in SEE (see confirm). Returns the answer as
+    a dict; ok is false if the probes could not run, the user did not allow the command, or the
+    command failed without reaching any probe.
     """
     command = arguments.get("command")
     has_command = isinstance(command, str) and bool(command.strip())
@@ -812,7 +1138,7 @@ def run_probes(arguments, see):
     probes = normalize_probes(arguments.get("probes"))
     fallback = None
     if mode in ("auto", "logpoints"):
-        timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+        timeout_s = min(positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
         max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
         answer, fallback = run_logpoints(arguments, probes, see, timeout_s, max_hits,
                                          only_session_program=mode == "auto")
@@ -827,7 +1153,8 @@ def run_probes(arguments, see):
     project_root = os.path.abspath(arguments.get("root") or project_root_from_see(probes, see))
     if not os.path.isdir(project_root):
         raise ProbeError(f"Project folder not found: {project_root}")
-    timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+    requested_timeout_s = positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S)
+    timeout_s = min(requested_timeout_s, MAX_TIMEOUT_S)
     max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
     runner = make_runner(arguments)
     runner.check()
@@ -835,6 +1162,10 @@ def run_probes(arguments, see):
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
+        allowed, confirmation, refusal = confirm(see, command, copy, project_root, runner)
+        if not allowed:
+            return {"ok": False, "run": False, "confirmation": confirmation, "message": refusal,
+                    "command": command, "root": project_root}
         collector = OutputCollector(probes, max_hits)
         exit_code, stopped = runner.run(command, copy.root, timeout_s, collector)
     finally:
@@ -883,6 +1214,9 @@ def run_probes(arguments, see):
         answer["last_hits"] = last_hits
     if fallback:
         answer["logpoints_not_used"] = fallback
+    if timeout_s < requested_timeout_s:
+        answer["timeout_note"] = (f"timeout_s was lowered from {requested_timeout_s} to {MAX_TIMEOUT_S} s, the most "
+                                  "that fits Ask SEE's time limit.")
     if failed or total == 0 or exit_code != 0:
         answer["output_tail"] = collector.tail_text()
     return answer
@@ -903,8 +1237,12 @@ TOOL = {
     "name": "probe_run",
     "description": (
         "Answer runtime questions (which code runs, in which order, with which values) by adding temporary "
-        "log statements and running the program. Works in a disposable copy of the project (git worktree, "
-        "or a folder copy outside git); the user's files are never changed. Each probe logs its expressions "
+        "log statements and running the program. The probes are inserted into a disposable copy of the project "
+        "(git worktree, or a folder copy outside git), and the command runs in that copy. SEE first shows the "
+        "user the exact command and folder; the command runs only if the user presses Run (within "
+        f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
+        "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
+        "do not retry the same command. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
         "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
@@ -954,7 +1292,11 @@ TOOL = {
                     "required": ["file", "line"],
                 },
             },
-            "timeout_s": {"type": "integer", "description": f"Time limit in seconds (default {DEFAULT_TIMEOUT_S})."},
+            "timeout_s": {"type": "integer",
+                          "description": f"Time limit of the command in seconds (default {DEFAULT_TIMEOUT_S}, at most "
+                                         f"{MAX_TIMEOUT_S}; larger values are lowered, because Ask SEE stops a "
+                                         f"question after {ASK_SEE_LIMIT_S} s and the user may take up to "
+                                         f"{CONFIRM_TIMEOUT_S} s to confirm)."},
             "max_hits": {"type": "integer", "description": f"Hit limit (default {DEFAULT_MAX_HITS}, at most "
                                                                 f"{MAX_HITS_LIMIT}). Once it is reached, the program is "
                                                                 "stopped (with logpoints: probe_run stops waiting); the "
@@ -969,5 +1311,10 @@ TOOL = {
 
 
 if __name__ == "__main__":
-    # Manual use: python probe.py '<arguments as JSON>' (without SEE).
-    print(run_tool(json.loads(sys.argv[1]), lambda tool, args: (True, "SEE is not used from the command line."))[1])
+    # Manual use: python probe.py '<arguments as JSON>' (without SEE). The person typing the
+    # command line has chosen the command, so it counts as confirmed.
+    def without_see(tool, args):
+        if tool == "confirm_run":
+            return False, json.dumps({"ok": True, "run": True, "answer": "run"})
+        return True, "SEE is not used from the command line."
+    print(run_tool(json.loads(sys.argv[1]), without_see)[1])
