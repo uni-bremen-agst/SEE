@@ -1,5 +1,5 @@
-﻿using SEE.Controls;
-using SEE.GO;
+﻿using SEE.Controls.SpeechInput;
+using SEE.Extensions;
 using SEE.Utils.Paths;
 using System;
 using System.Collections.Generic;
@@ -12,6 +12,7 @@ using SEE.UI.Notification;
 using UnityEngine;
 using UnityEngine.Windows.Speech;
 using Sirenix.OdinInspector;
+using SEE.Controls.KeyActions;
 
 namespace SEE.Game.Avatars
 {
@@ -173,7 +174,7 @@ namespace SEE.Game.Avatars
         /// Callback that is called by the <see cref="input"/> recognizer when a
         /// sentence was recognized.
         /// </summary>
-        /// <param name="args">details about the recognized sentence</param>
+        /// <param name="args">Details about the recognized sentence.</param>
         private void OnPhraseRecognized(PhraseRecognizedEventArgs args)
         {
             // Debug.Log($"Detected phrase '{args.text}' with confidence {args.confidence}\n");

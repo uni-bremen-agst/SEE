@@ -1,9 +1,9 @@
-﻿using Michsky.UI.ModernUIPack;
-using SEE.Controls.Actions;
-using SEE.Controls.Actions.Drawable;
+﻿using Michsky.MUIP;
+using SEE.Controls.ReversibleActions;
+using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game;
 using SEE.Game.Drawable;
-using SEE.GO.Menu;
+using SEE.ReversibleActionHistory;
 using SEE.Utils;
 using UnityEngine;
 
@@ -98,9 +98,9 @@ namespace SEE.UI.Drawable
         /// </summary>
         private void InitToggler()
         {
-            GameObject toggle = GameFinder.FindChild(togglerInstance, "Toggle");
-            ButtonManagerBasic toggleBMB = toggle.GetComponent<ButtonManagerBasic>();
-            toggleBMB.clickEvent.AddListener(() =>
+            GameObject toggle = GameFinder.FindAttachedOrLocalDescendant(togglerInstance, "Toggle");
+            ButtonManager toggleBMB = toggle.GetComponent<ButtonManager>();
+            toggleBMB.onClick.AddListener(() =>
             {
                 if (!toggles)
                 {
@@ -128,169 +128,169 @@ namespace SEE.UI.Drawable
         private void Init()
         {
             LocalPlayer.TryGetPlayerMenu(out PlayerMenu menu);
-            GameObject drawFreehand = GameFinder.FindChild(barInstance, "DrawFreehand");
-            drawFreehand.AddComponent<ButtonHoverTooltip>().SetMessage("Draw Freehand");
-            drawFreehand.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject drawFreehand = GameFinder.FindAttachedOrLocalDescendant(barInstance, "DrawFreehand");
+            drawFreehand.AddComponent<UIHoverTooltip>().SetMessage("Draw Freehand");
+            drawFreehand.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.DrawFreehand);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject drawShape = GameFinder.FindChild(barInstance, "DrawShape");
-            drawShape.AddComponent<ButtonHoverTooltip>().SetMessage("Draw Shape");
-            drawShape.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject drawShape = GameFinder.FindAttachedOrLocalDescendant(barInstance, "DrawShape");
+            drawShape.AddComponent<UIHoverTooltip>().SetMessage("Draw Shape");
+            drawShape.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.DrawShapes);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject writeText = GameFinder.FindChild(barInstance, "WriteText");
-            writeText.AddComponent<ButtonHoverTooltip>().SetMessage("Write Text");
-            writeText.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject writeText = GameFinder.FindAttachedOrLocalDescendant(barInstance, "WriteText");
+            writeText.AddComponent<UIHoverTooltip>().SetMessage("Write Text");
+            writeText.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.WriteText);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject addImage = GameFinder.FindChild(barInstance, "AddImage");
-            addImage.AddComponent<ButtonHoverTooltip>().SetMessage("Add An Image");
-            addImage.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject addImage = GameFinder.FindAttachedOrLocalDescendant(barInstance, "AddImage");
+            addImage.AddComponent<UIHoverTooltip>().SetMessage("Add An Image");
+            addImage.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.AddImage);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject mindMap = GameFinder.FindChild(barInstance, "MindMap");
-            mindMap.AddComponent<ButtonHoverTooltip>().SetMessage("Create Mind Map");
-            mindMap.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject mindMap = GameFinder.FindAttachedOrLocalDescendant(barInstance, "MindMap");
+            mindMap.AddComponent<UIHoverTooltip>().SetMessage("Create Mind Map");
+            mindMap.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.MindMap);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject colorPicker = GameFinder.FindChild(barInstance, "ColorPicker");
-            colorPicker.AddComponent<ButtonHoverTooltip>().SetMessage("Color Picker");
-            colorPicker.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject colorPicker = GameFinder.FindAttachedOrLocalDescendant(barInstance, "ColorPicker");
+            colorPicker.AddComponent<UIHoverTooltip>().SetMessage("Color Picker");
+            colorPicker.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.ColorPicker);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject edit = GameFinder.FindChild(barInstance, "Edit");
-            edit.AddComponent<ButtonHoverTooltip>().SetMessage("Edit");
-            edit.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject edit = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Edit");
+            edit.AddComponent<UIHoverTooltip>().SetMessage("Edit");
+            edit.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Edit);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject moveRotator = GameFinder.FindChild(barInstance, "MoveRotator");
-            moveRotator.AddComponent<ButtonHoverTooltip>().SetMessage("Move Or Rotate");
-            moveRotator.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject moveRotator = GameFinder.FindAttachedOrLocalDescendant(barInstance, "MoveRotator");
+            moveRotator.AddComponent<UIHoverTooltip>().SetMessage("Move Or Rotate");
+            moveRotator.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.MoveRotator);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject scale = GameFinder.FindChild(barInstance, "Scale");
-            scale.AddComponent<ButtonHoverTooltip>().SetMessage("Scale");
-            scale.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject scale = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Scale");
+            scale.AddComponent<UIHoverTooltip>().SetMessage("Scale");
+            scale.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Scale);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject layerChanger = GameFinder.FindChild(barInstance, "LayerChanger");
-            layerChanger.AddComponent<ButtonHoverTooltip>().SetMessage("Change The Sorting Layer.");
-            layerChanger.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject layerChanger = GameFinder.FindAttachedOrLocalDescendant(barInstance, "LayerChanger");
+            layerChanger.AddComponent<UIHoverTooltip>().SetMessage("Change The Sorting Layer.");
+            layerChanger.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.LayerChanger);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject cutCopyPaste = GameFinder.FindChild(barInstance, "CutCopyPaste");
-            cutCopyPaste.AddComponent<ButtonHoverTooltip>().SetMessage("Cut, Copy, Paste");
-            cutCopyPaste.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject cutCopyPaste = GameFinder.FindAttachedOrLocalDescendant(barInstance, "CutCopyPaste");
+            cutCopyPaste.AddComponent<UIHoverTooltip>().SetMessage("Cut, Copy, Paste");
+            cutCopyPaste.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.CutCopyPaste);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject movePoint = GameFinder.FindChild(barInstance, "MovePoint");
-            movePoint.AddComponent<ButtonHoverTooltip>().SetMessage("Move a Point");
-            movePoint.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject movePoint = GameFinder.FindAttachedOrLocalDescendant(barInstance, "MovePoint");
+            movePoint.AddComponent<UIHoverTooltip>().SetMessage("Move a Point");
+            movePoint.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.MovePoint);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject lineSplit = GameFinder.FindChild(barInstance, "LineSplit");
-            lineSplit.AddComponent<ButtonHoverTooltip>().SetMessage("Line Split");
-            lineSplit.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject lineSplit = GameFinder.FindAttachedOrLocalDescendant(barInstance, "LineSplit");
+            lineSplit.AddComponent<UIHoverTooltip>().SetMessage("Line Split");
+            lineSplit.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.LineSplit);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject save = GameFinder.FindChild(barInstance, "Save");
-            save.AddComponent<ButtonHoverTooltip>().SetMessage("Save");
-            save.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject save = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Save");
+            save.AddComponent<UIHoverTooltip>().SetMessage("Save");
+            save.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Save);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject load = GameFinder.FindChild(barInstance, "Load");
-            load.AddComponent<ButtonHoverTooltip>().SetMessage("Load");
-            load.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject load = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Load");
+            load.AddComponent<UIHoverTooltip>().SetMessage("Load");
+            load.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Load);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject linePointErase = GameFinder.FindChild(barInstance, "LinePointErase");
-            linePointErase.AddComponent<ButtonHoverTooltip>().SetMessage("Line Point Erase");
-            linePointErase.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject linePointErase = GameFinder.FindAttachedOrLocalDescendant(barInstance, "LinePointErase");
+            linePointErase.AddComponent<UIHoverTooltip>().SetMessage("Line Point Erase");
+            linePointErase.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.LinePointErase);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject lineConnectionErase = GameFinder.FindChild(barInstance, "LineConnectionErase");
-            lineConnectionErase.AddComponent<ButtonHoverTooltip>().SetMessage("Line Connection Erase");
-            lineConnectionErase.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject lineConnectionErase = GameFinder.FindAttachedOrLocalDescendant(barInstance, "LineConnectionErase");
+            lineConnectionErase.AddComponent<UIHoverTooltip>().SetMessage("Line Connection Erase");
+            lineConnectionErase.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.LineConnectionErase);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject erase = GameFinder.FindChild(barInstance, "Erase");
-            erase.AddComponent<ButtonHoverTooltip>().SetMessage("Erase");
-            erase.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject erase = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Erase");
+            erase.AddComponent<UIHoverTooltip>().SetMessage("Erase");
+            erase.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Erase);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject cleaner = GameFinder.FindChild(barInstance, "Clear");
-            cleaner.AddComponent<ButtonHoverTooltip>().SetMessage("Clear");
-            cleaner.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject cleaner = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Clear");
+            cleaner.AddComponent<UIHoverTooltip>().SetMessage("Clear");
+            cleaner.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.Clear);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject stickyNote = GameFinder.FindChild(barInstance, "StickyNote");
-            stickyNote.AddComponent<ButtonHoverTooltip>().SetMessage("Sticky Note");
-            stickyNote.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject stickyNote = GameFinder.FindAttachedOrLocalDescendant(barInstance, "StickyNote");
+            stickyNote.AddComponent<UIHoverTooltip>().SetMessage("Sticky Note");
+            stickyNote.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 GlobalActionHistory.Execute(ActionStateTypes.StickyNote);
-                menu.UpdateActiveEntry(ActionStateTypes.Drawable.Name);
+                menu.UpdateActiveEntry();
             });
 
-            GameObject manager = GameFinder.FindChild(barInstance, "Manager");
-            manager.AddComponent<ButtonHoverTooltip>().SetMessage("Drawable Surface Manager");
-            manager.GetComponent<ButtonManagerBasic>().clickEvent.AddListener(() =>
+            GameObject manager = GameFinder.FindAttachedOrLocalDescendant(barInstance, "Manager");
+            manager.AddComponent<UIHoverTooltip>().SetMessage("Drawable Surface Manager");
+            manager.GetComponent<ButtonManager>().onClick.AddListener(() =>
             {
                 LocalPlayer.Instance.GetComponentInChildren<ShowDrawableManager>().Toggle();
             }

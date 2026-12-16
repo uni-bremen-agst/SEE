@@ -1,4 +1,3 @@
-﻿using SEE.Game;
 using System;
 using Unity.Netcode;
 using UnityEngine;
@@ -6,11 +5,22 @@ using UnityEngine;
 namespace SEE.Net.Actions
 {
     /// <summary>
+    /// The result of <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.
+    /// </summary>
+    public enum ServerCompletion
+    {
+        Unchanged, // the action is relayed as the sender sent it
+        Changed,   // the action was changed by the server and is relayed as changed
+        Rejected,  // the action is neither executed on the server nor relayed
+    }
+
+    /// <summary>
     /// !!! IMPORTANT !!!
     ///
     ///   Rules for every deriving class:
     ///
-    ///     1. Every field MUST be public!
+    ///     1. Every field that needs to be serialized MUST be public and MUST NOT be
+    ///        static, const, or readonly.
     ///     2. Deriving classes MUST NOT have fields of the type GameObjects or
     ///        MonoBehaviours.
     ///
@@ -31,6 +41,9 @@ namespace SEE.Net.Actions
         /// <summary>
         /// The Client ID of the requester.
         /// </summary>
+        /// <remarks>Set by the sender and relayed by the server unchecked, so a modified
+        /// client can claim to be another client.</remarks>
+        // TODO(#1094): Let the server set Requester to the client that actually sent the action.
         public ulong Requester;
 
         /// <summary>
@@ -53,7 +66,7 @@ namespace SEE.Net.Actions
         /// client. The Server executes <see cref="ExecuteOnServer"/> and each Client
         /// executes <see cref="ExecuteOnClient"/> locally.
         /// </summary>
-        /// <param name="recipients">The recipients of this action. If <c>null</c>
+        /// <param name="recipients">The recipients of this action. If null
         /// or omitted, this actions will be executed on all clients.</param>
         public void Execute(ulong[] recipients = null)
         {
@@ -61,6 +74,24 @@ namespace SEE.Net.Actions
             DebugAssertCanBeSerialized();
 #endif
             Network.BroadcastAction(ActionSerializer.Serialize(this), recipients);
+        }
+
+        /// <summary>
+        /// Called on the server when this action arrives, before <see cref="ExecuteOnServer"/>
+        /// and before the action is relayed to the clients. Unlike the sender, the server
+        /// knows which client really sent the action, so an action can use this to replace
+        /// fields that must not be left to the sender, e.g., who the sender is.
+        ///
+        /// If <see cref="ServerCompletion.Changed"/> is returned, the action is serialized
+        /// anew and relayed with the changes; otherwise, the clients receive it exactly as
+        /// the sender sent it.
+        /// </summary>
+        /// <param name="senderClientId">The ID of the client that sent this action.</param>
+        /// <returns>Whether the action was changed, or whether it must be dropped.</returns>
+        /// <remarks>The default implementation changes nothing.</remarks>
+        public virtual ServerCompletion CompleteOnServer(ulong senderClientId)
+        {
+            return ServerCompletion.Unchanged;
         }
 
         /// <summary>
@@ -78,34 +109,13 @@ namespace SEE.Net.Actions
         /// </summary>
         public abstract void ExecuteOnClient();
 
-        /// <summary>
-        /// Retrieves and returns the game object registered at <see cref="GraphElementIDMap"/>
-        /// under the given <paramref name="id"/>.
-        /// </summary>
-        /// <param name="id">the unique ID that is to be used to retrieve the game object</param>
-        /// <returns>the game object registered at <see cref="GraphElementIDMap"/></returns>
-        /// <exception cref="Exception">thrown if <see cref="GraphElementIDMap"/>
-        /// has no game object registered by <paramref name="id"/></exception>
-        protected static GameObject Find(string id)
-        {
-            GameObject result = GraphElementIDMap.Find(id);
-            if (result == null)
-            {
-                throw new Exception($"There is no game object with the ID {id}.");
-            }
-            else
-            {
-                return result;
-            }
-        }
-
 #if UNITY_EDITOR
         /// <summary>
         /// Checks whether the action is serializable in the current state. GameObjects
         /// and Components can not be part of an action, as the JsonUtility is unable to
         /// serialize them.
         /// </summary>
-        /// <returns><code>true</code> if serialization is possible, <code>false</code> otherwise.
+        /// <returns>True if serialization is possible, false otherwise.
         /// </returns>
         private bool DebugAssertCanBeSerialized()
         {

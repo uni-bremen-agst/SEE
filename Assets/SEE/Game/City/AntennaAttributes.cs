@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using SEE.Utils.Config;
+using SEE.Graphs.Config;
 using Sirenix.OdinInspector;
 using UnityEngine;
 
@@ -11,7 +11,7 @@ namespace SEE.Game.City
     /// </summary>
     [Serializable]
     [HideReferenceObjectPicker]
-    public sealed class AntennaAttributes : ConfigIO.IPersistentConfigItem
+    public sealed class AntennaAttributes : IPersistentConfigItem
     {
         /// <summary>
         /// This parameter determines the sections of the antenna.
@@ -25,8 +25,8 @@ namespace SEE.Game.City
         ///
         /// Implements <see cref="ConfigIO.IPersistentConfigItem.Save(ConfigWriter, string)"/>.
         /// </summary>
-        /// <param name="writer">to be used for writing the settings</param>
-        /// <param name="label">the outer label grouping the settings</param>
+        /// <param name="writer">To be used for writing the settings.</param>
+        /// <param name="label">The outer label grouping the settings.</param>
         public void Save(ConfigWriter writer, string label)
         {
             writer.BeginGroup(label);
@@ -41,9 +41,9 @@ namespace SEE.Game.City
         ///
         /// Implements <see cref="ConfigIO.IPersistentConfigItem.Save(ConfigWriter, string)"/>.
         /// </summary>
-        /// <param name="attributes">dictionary of attributes from which to retrieve the settings</param>
-        /// <param name="label">the label for the settings (a key in <paramref name="attributes"/>)</param>
-        /// <returns>true if at least one attribute was successfully restored</returns>
+        /// <param name="attributes">Dictionary of attributes from which to retrieve the settings.</param>
+        /// <param name="label">The label for the settings (a key in <paramref name="attributes"/>).</param>
+        /// <returns>True if at least one attribute was successfully restored.</returns>
         public bool Restore(Dictionary<string, object> attributes, string label)
         {
             if (attributes.TryGetValue(label, out object dictionary))

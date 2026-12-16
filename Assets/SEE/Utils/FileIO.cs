@@ -1,10 +1,12 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
 using System.Text;
+using UnityEngine;
 
 namespace SEE.Utils
 {
     /// <summary>
-    /// Provides utilities for File input/output.
+    /// Provides utilities for file input/output and file handling.
     /// </summary>
     public static class FileIO
     {
@@ -20,10 +22,10 @@ namespace SEE.Utils
         /// Precondition: <paramref name="fromLine"/> must be greater than zero
         /// and must the less than or equal to <paramref name="toLine"/>.
         /// </summary>
-        /// <param name="fileName">name of the file</param>
-        /// <param name="fromLine">the start of the requested line range</param>
-        /// <param name="toLine">the end of the requested line range</param>
-        /// <returns>file content in the specified line range</returns>
+        /// <param name="fileName">Name of the file.</param>
+        /// <param name="fromLine">The start of the requested line range.</param>
+        /// <param name="toLine">The end of the requested line range.</param>
+        /// <returns>File content in the specified line range.</returns>
         internal static string Read(string fileName, int fromLine, int toLine)
         {
             UnityEngine.Assertions.Assert.IsTrue(fromLine > 0 && fromLine <= toLine);
@@ -54,13 +56,28 @@ namespace SEE.Utils
         /// If a file named <paramref name="filename"/> exists, it will be deleted.
         /// If it does not exist, nothing happens.
         /// </summary>
-        /// <param name="filename">file to be deleted</param>
+        /// <param name="filename">File to be deleted.</param>
         internal static void DeleteIfExists(string filename)
         {
             if (File.Exists(filename))
             {
                 File.Delete(filename);
             }
+        }
+
+        /// <summary>
+        /// Returns true if <paramref name="pathA"/> equals <paramref name="pathB"/>.
+        /// On the Windows OS, the comparison is case-insensitive.
+        /// </summary>
+        /// <param name="pathA">First path to be compared.</param>
+        /// <param name="pathB">Second path to be compared.</param>
+        /// <returns>True if <paramref name="pathA"/> equals <paramref name="pathB"/>.</returns>
+        internal static bool EqualPaths(string pathA, string pathB)
+        {
+            return string.Equals(pathA, pathB,
+                                 Application.platform == RuntimePlatform.WindowsEditor
+                                 || Application.platform == RuntimePlatform.WindowsPlayer
+                                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         }
     }
 }

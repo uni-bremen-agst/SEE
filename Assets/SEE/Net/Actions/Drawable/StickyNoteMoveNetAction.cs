@@ -1,4 +1,5 @@
-﻿using SEE.Game.Drawable;
+﻿using SEE.Game.Drawable.StickyNote;
+using SEE.Extensions;
 using UnityEngine;
 
 namespace SEE.Net.Actions.Drawable
@@ -33,7 +34,7 @@ namespace SEE.Net.Actions.Drawable
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
-            GameStickyNoteManager.Move(GameFinder.GetHighestParent(Surface), Position, Rotation);
+            GameStickyNoteTransform.Move(Surface.GetRootParent(), Position, Rotation);
         }
     }
 }

@@ -1,4 +1,4 @@
-using SEE.Controls;
+using SEE.Controls.KeyActions;
 using SEE.Utils;
 using UnityEngine;
 
@@ -50,7 +50,7 @@ namespace SEE.UI.PropertyDialog
         /// <summary>
         /// Whether this dialog was canceled.
         /// </summary>
-        /// <returns>Whether this dialog was canceled</returns>
+        /// <returns>Whether this dialog was canceled.</returns>
         internal bool WasCanceled()
         {
             if (wasCanceled)

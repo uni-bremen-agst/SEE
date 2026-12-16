@@ -1,4 +1,4 @@
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.City;
 
 namespace SEE.Game.HolisticMetrics.Metrics
@@ -11,13 +11,13 @@ namespace SEE.Game.HolisticMetrics.Metrics
         /// <summary>
         /// We will try to get this attribute for each node. Should be the comment density for each node.
         /// </summary>
-        private const string attributeName = SEE.DataModel.DG.Metrics.Prefix + "Comment.Density";
+        private const string attributeName = SEE.Graphs.Metrics.Prefix + "Comment.Density";
 
         /// <summary>
         /// Calculates the average comment density for the nodes of the given <paramref name="city"/>.
         /// </summary>
-        /// <param name="city">The city for which to calculate the average comment density</param>
-        /// <returns>The average comment density of the nodes of the given <paramref name="city"/></returns>
+        /// <param name="city">The city for which to calculate the average comment density.</param>
+        /// <returns>The average comment density of the nodes of the given <paramref name="city"/>.</returns>
         internal override MetricValue Refresh(AbstractSEECity city)
         {
             base.Refresh(city);

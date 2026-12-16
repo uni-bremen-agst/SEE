@@ -1,40 +1,73 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using SEE.DataModel.DG;
-using SEE.GO;
 using SEE.Utils;
 using UnityEngine;
 using UnityEngine.Assertions;
-#if INCLUDE_STEAM_VR
-using Valve.VR.InteractionSystem;
-#endif
 using SEE.Net.Actions;
 using SEE.Audio;
-using SEE.Game.Operator;
+using SEE.Game;
+using SEE.Game.Avatars;
+using SEE.UserSettings;
 
-namespace SEE.Controls
+namespace SEE.Controls.Interactables
 {
     /// <summary>
-    /// InteractableObject components can be attached to different kinds of objects such as game
-    /// nodes or edges but also markers or scroll views in metric charts. A HoverFlag indicates
-    /// to which kind of game object the hovering event relates to. A HoverFlag is used as a single bit
-    /// that occurs in hovering flags.
+    /// <see cref="InteractableObject"/> components can be attached to
+    /// different kinds of objects such as game nodes or edges but also
+    /// markers or scroll views in metric charts. A <see cref="HoverFlag"/>
+    /// indicates to which kind of game object the hovering event relates to.
+    /// A <see cref="HoverFlag"/> is used as a single bit that occurs in
+    /// hovering flags.
     /// </summary>
     public enum HoverFlag
     {
-        None = 0x0, // nothing is being hovered over
-        World = 0x1, // an object in the city world is being hovered over (game nodes or edges and the like)
-        ChartMarker = 0x2, // a marker in a chart is being hovered over
-        ChartMultiSelect = 0x4, // multiple markers in a chart are being hovered over (within a rectangular bound)
-        ChartScrollViewToggle = 0x8 // the scroll view of a metric chart is being hovered over
+        /// <summary>
+        /// Nothing is being hovered over.
+        /// </summary>
+        None = 0x0,
+        /// <summary>
+        /// An object in the city world is being hovered over (game nodes or edges
+        /// and the like).
+        /// </summary>
+        World = 0x1,
+        /// <summary>
+        /// A marker in a chart is being hovered over.
+        /// </summary>
+        ChartMarker = 0x2,
+        /// <summary>
+        /// Multiple markers in a chart are being hovered over (within a
+        /// rectangular bound).
+        /// </summary>
+        ChartMultiSelect = 0x4,
+        /// <summary>
+        /// The scroll view of a metric chart is being hovered over.
+        /// </summary>
+        ChartScrollViewToggle = 0x8,
     }
 
     /// <summary>
-    /// Super class of the behaviours of game objects the player interacts with.
+    /// User-interactable objects reacting to hovering, selecting, grabbing.
+    /// <see cref="InteractableObject"/> components can be attached to
+    /// different kinds of objects such as game nodes or edges but also
+    /// markers or scroll views in metric charts.
     /// </summary>
-    public sealed class InteractableObject : MonoBehaviour
+    public abstract class InteractableObject : InteractableObjectBase
     {
+        /// <inheritdoc />
+        public override int InteractableLayer => Layers.InteractableGraphObjects;
+
+        /// <inheritdoc />
+        public override int NonInteractableLayer => Layers.NonInteractableGraphObjects;
+
+        /// <inheritdoc />
+        public override Color? HitColor => hitColor;
+
+        /// <summary>
+        /// Backing field for the <see cref="HitColor"/> property.
+        /// </summary>
+        protected Color hitColor = LaserPointer.HitColor;
+
         // Tutorial on grabbing objects:
         // https://www.youtube.com/watch?v=MKOc8J877tI&t=15s
 
@@ -62,9 +95,13 @@ namespace SEE.Controls
         public static readonly HashSet<InteractableObject> HoveredObjects = new();
 
         /// <summary>
-        /// The object, that is currently hovered by this player. There is always only ever
-        /// one object hovered by this player with the flag <see cref="HoverFlag.World"/>
-        /// set.
+        /// The object, that is currently hovered by this player.
+        /// <para>
+        /// There is always at most one object hovered by this player with the flag
+        /// <see cref="HoverFlag.World"/> set.
+        /// </para><para>
+        /// The object is tested against <see cref="IsInteractable"/> before being set.
+        /// </para>
         /// </summary>
         public static InteractableObject HoveredObjectWithWorldFlag { get; private set; }
 
@@ -84,27 +121,20 @@ namespace SEE.Controls
         public static bool MultiSelectionAllowed = true;
 
         /// <summary>
-        /// The selected objects per graph.
-        /// </summary>
-        private static readonly Dictionary<Graph, HashSet<InteractableObject>> graphToSelectedIOs = new();
-
-        /// <summary>
-        /// The graph element this interactable object is attached to.
-        /// </summary>
-        public GraphElementRef GraphElemRef { get; private set; }
-
-        /// <summary>
         /// A bit vector for hovering flags. Each flag is a bit as defined in <see cref="HoverFlag"/>.
         /// If the bit is set, this <see cref="InteractableObject"/> is to be considered hovered over for interaction
-        /// events in the respective scope of interactable objects. For instance, if this <see cref="InteractableObject"/>
-        /// is attached to a game object representing a graph node in a code city, then <see cref="HoverFlag.World"/>
-        /// would be set and whenever a hovering event occurs relating to <see cref="HoverFlag.World"/> objects,
-        /// the graph node will be considered being hovered over. If instead this <see cref="InteractableObject"/>
-        /// is attached to a marker in a metric chart, then <see cref="HoverFlag.ChartMarker"/> will be set.
-        /// If a hovering event occurs relating to <see cref="HoverFlag.World"/> objects, the marker will not
-        /// be considered being hovered over.
+        /// events in the respective scope of interactable objects.
+        ///
+        /// For instance, if this <see cref="InteractableObject"/> is attached to a game object representing
+        /// a graph element in a code city, then <see cref="HoverFlag.World"/> would be set and whenever
+        /// a hovering event occurs relating to <see cref="HoverFlag.World"/> objects, the graph element
+        /// will be considered being hovered over.
+        ///
+        /// If instead this <see cref="InteractableObject"/> is attached to a marker in a metric chart, then
+        /// <see cref="HoverFlag.ChartMarker"/> will be set. If a hovering event occurs relating
+        /// to <see cref="HoverFlag.World"/> objects, the marker will not be considered being hovered over.
         /// </summary>
-        public uint HoverFlags { get; private set; } = 0;
+        private uint HoverFlags { get; set; } = 0;
 
         /// <summary>
         /// Whether the object is currently hovered over by e.g. the mouse or the VR
@@ -117,7 +147,7 @@ namespace SEE.Controls
         /// Whether the given hover flag is set.
         /// </summary>
         /// <param name="flag">The flag to check.</param>
-        /// <returns><code>true</code> if the given flag is set, <code>false</code>
+        /// <returns>True if the given flag is set, false
         /// otherwise.</returns>
         public bool IsHoverFlagSet(HoverFlag flag) => (HoverFlags & (uint)flag) != 0;
 
@@ -133,29 +163,12 @@ namespace SEE.Controls
         /// </summary>
         public bool IsGrabbed { get; private set; }
 
-#if INCLUDE_STEAM_VR
-        /// <summary>
-        /// The interactable component, that is used by SteamVR. The interactable
-        /// component is attached to <code>this.gameObject</code>.
-        /// </summary>
-        private Interactable interactable;
-#endif
-
-        /// <summary>
-        /// The synchronizer is attached to <code>this.gameObject</code>, iff it is
-        /// grabbed.
-        /// </summary>
-        public Synchronizer InteractableSynchronizer { get; private set; }
-
-        private void Awake()
+        protected virtual void Awake()
         {
-#if INCLUDE_STEAM_VR
-            gameObject.TryGetComponentOrLog(out interactable);
-#endif
-            GraphElemRef = GetComponent<GraphElementRef>();
+            hitColor = Color.green;
         }
 
-        private void OnDestroy()
+        protected virtual void OnDestroy()
         {
             if (IsHovered)
             {
@@ -171,42 +184,41 @@ namespace SEE.Controls
             {
                 SetGrab(false, true);
             }
-
-            GraphElemRef = null;
-#if INCLUDE_STEAM_VR
-            interactable = null;
-#endif
         }
 
         /// <summary>
-        /// Returns the interactable object of given id or <code>null</code>, if it does
-        /// not exist.
+        /// Returns the interactable object of given <paramref name="id"/>
+        /// or null, if it does not exist.
         /// </summary>
         /// <param name="id">The id of the interactable object.</param>
-        /// <returns>the interactable with the given <paramref name="id"/>; null if none exists</returns>
+        /// <returns>The interactable with the given <paramref name="id"/>;
+        /// null if none exists.</returns>
         public static InteractableObject Get(string id)
         {
             idToInteractableObjectDict.TryGetValue(id, out InteractableObject result);
             return result;
         }
 
-        /// <summary>
-        /// Returns the currently selected objects of given graph.
-        /// </summary>
-        /// <param name="graph">The graph, that the selected objects must be contained
-        /// by.</param>
-        /// <returns>The currently selected objects of given graph.</returns>
-        public static HashSet<InteractableObject> GetSelectedObjectsOfGraph(Graph graph)
-        {
-            if (!graphToSelectedIOs.ContainsKey(graph))
-            {
-                graphToSelectedIOs[graph] = new HashSet<InteractableObject>();
-            }
-
-            return graphToSelectedIOs[graph];
-        }
-
         #region Interaction
+
+        /// <summary>
+        /// Whether the object is currently interactable (at the given hit point).
+        /// <para>
+        /// If the object is grabbed, it is not interactable.
+        /// </para><para>
+        /// See <see cref="InteractableAuxiliaryObject.IsInteractable(Vector3?)"/> for inherited base functionality.
+        /// </para>
+        /// </summary>
+        /// <param name="point">The hit point on the object.</param>
+        new public bool IsInteractable(Vector3? point = null)
+        {
+            if (IsGrabbed)
+            {
+                // A grabbed object is never interactable.
+                return false;
+            }
+            return base.IsInteractable(point);
+        }
 
         /// <summary>
         /// Sets <see cref="HoverFlags"/> to given <paramref name="hoverFlags"/>. Then if
@@ -226,7 +238,7 @@ namespace SEE.Controls
         /// <see cref="Net.SetHoverAction"/> will be called with the given <paramref name="hoverFlags"/>
         /// and this <see cref="InteractableObject"/>.
         /// </summary>
-        /// <param name="hoverFlags">New value for <see cref="HoverFlags"./></param>
+        /// <param name="hoverFlags">New value for <see cref="HoverFlags"./>.</param>
         /// <param name="isInitiator">Whether this client is initiating the hovering action.</param>
         public void SetHoverFlags(uint hoverFlags, bool isInitiator)
         {
@@ -258,19 +270,14 @@ namespace SEE.Controls
                     LocalHoverIn?.Invoke(this);
                     LocalAnyHoverIn?.Invoke(this);
                     AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.HoverSound, this.gameObject);
+
+                    if (IsHoverFlagSet(HoverFlag.World))
+                    {
+                        HoveredObjectWithWorldFlag = this;
+                    }
                 }
 
                 HoveredObjects.Add(this);
-                if (IsHoverFlagSet(HoverFlag.World))
-                {
-                    // FIXME: This assertion is often violated. I (RK) don't know why. This needs further
-                    //   investigation.
-                    //if (HoveredObjectWithWorldFlag != null)
-                    //{
-                    //    Debug.LogWarning($"HoveredObjectWithWorldFlag was expected to be null.\n.");
-                    //}
-                    HoveredObjectWithWorldFlag = this;
-                }
             }
             else
             {
@@ -287,12 +294,6 @@ namespace SEE.Controls
                 HoveredObjects.Remove(this);
                 if ((prevHoverFlags & (uint)HoverFlag.World) != 0)
                 {
-                    // FIXME: This assertion is often violated. I (RK) don't know why. This needs further
-                    // investigation.
-                    //if (HoveredObjectWithWorldFlag != null)
-                    //{
-                    //    Debug.LogWarning($"HoveredObjectWithWorldFlag was expected to be null.\n.");
-                    //}
                     HoveredObjectWithWorldFlag = null;
                 }
             }
@@ -372,22 +373,7 @@ namespace SEE.Controls
                 // Update all selected object list
                 SelectedObjects.Add(this);
 
-                // Update all selected object list per graph
-                Graph graph = GraphElemRef.Elem.ItsGraph;
-                if (!graphToSelectedIOs.ContainsKey(graph))
-                {
-                    graphToSelectedIOs[graph] = new HashSet<InteractableObject>();
-                }
-
-                graphToSelectedIOs[graph].Add(this);
-
-                // Start blinking indefinitely.
-                GraphElementOperator op = gameObject.Operator();
-                op.Blink(-1);
-                if (op is EdgeOperator eop)
-                {
-                    eop.AnimateDataFlow(true);
-                }
+                Highlight();
 
                 // Invoke events
                 SelectIn?.Invoke(this, isInitiator);
@@ -405,16 +391,7 @@ namespace SEE.Controls
                 // Update all selected object list
                 SelectedObjects.Remove(this);
 
-                // Update all selected object list per graph
-                graphToSelectedIOs[GraphElemRef.Elem.ItsGraph].Remove(this);
-
-                // Stop blinking.
-                GraphElementOperator op = gameObject.Operator();
-                op.Blink(0);
-                if (op is EdgeOperator eop)
-                {
-                    eop.AnimateDataFlow(false);
-                }
+                Unhighlight();
 
                 // Invoke events
                 SelectOut?.Invoke(this, isInitiator);
@@ -433,6 +410,16 @@ namespace SEE.Controls
                 new SetSelectNetAction(this, select).Execute();
             }
         }
+
+        /// <summary>
+        /// Visually emphasizes this object for selection.
+        /// </summary>
+        protected abstract void Highlight();
+
+        /// <summary>
+        /// Stops the visual emphasis of this object for selection.
+        /// </summary>
+        protected abstract void Unhighlight();
 
         /// <summary>
         /// Deselects all currently selected interactable objects and invokes the
@@ -495,26 +482,6 @@ namespace SEE.Controls
         }
 
         /// <summary>
-        /// Deselects all currently selected interactable objects within given
-        /// <paramref name="graph"/>.
-        /// </summary>
-        /// <param name="graph">The graph of which the objects are to be deselected.</param>
-        /// <param name="isInitiator">Whether this client is initiating the action.</param>
-        public static void UnselectAllInGraph(Graph graph, bool isInitiator)
-        {
-            if (graphToSelectedIOs.TryGetValue(graph, out HashSet<InteractableObject> s))
-            {
-                HashSet<InteractableObject>.Enumerator e;
-                while (s.Count != 0)
-                {
-                    e = s.GetEnumerator();
-                    e.MoveNext();
-                    e.Current.SetSelect(false, isInitiator);
-                }
-            }
-        }
-
-        /// <summary>
         /// Visually emphasizes this object for grabbing.
         /// </summary>
         /// <param name="grab">Whether this object should be grabbed.</param>
@@ -557,17 +524,6 @@ namespace SEE.Controls
             if (isInitiator)
             {
                 new SetGrabNetAction(this, grab).Execute();
-                if (grab)
-                {
-#if INCLUDE_STEAM_VR
-                    InteractableSynchronizer = interactable.gameObject.AddComponent<Synchronizer>();
-#endif
-                }
-                else
-                {
-                    Destroyer.Destroy(InteractableSynchronizer);
-                    InteractableSynchronizer = null;
-                }
             }
         }
 
@@ -600,8 +556,8 @@ namespace SEE.Controls
         /// or hover off the game object) in circumstances where a distinction between
         /// remote or local players must be made.
         /// </summary>
-        /// <param name="interactableObject">the object being hovered over (or no longer being hovered over)</param>
-        /// <param name="isInitiator">true if a local player initiated this call</param>
+        /// <param name="interactableObject">The object being hovered over (or no longer being hovered over).</param>
+        /// <param name="isInitiator">True if a local player initiated this call.</param>
         public delegate void MultiPlayerHoverAction(InteractableObject interactableObject, bool isInitiator);
 
         /// <summary>
@@ -610,7 +566,7 @@ namespace SEE.Controls
         /// circumstances where no distinction between remote or local players needs
         /// to be made.
         /// </summary>
-        /// <param name="interactableObject">the object being hovered over (or no longer being hovered over)</param>
+        /// <param name="interactableObject">The object being hovered over (or no longer being hovered over).</param>
         public delegate void LocalPlayerHoverAction(InteractableObject interactableObject);
 
         /// <summary>
@@ -628,28 +584,28 @@ namespace SEE.Controls
         /// <summary>
         /// Event to be triggered when any <see cref="InteractableObject"/> is being hovered over.
         /// It can be used for actions of a player. Rather than requiring a player to register
-        /// for all existing instances of <see cref="InteractableObject"/ it is interested in,
+        /// for all existing instances of <see cref="InteractableObject"/> it is interested in,
         /// the player just registers on this event here and gets notified whenever any
         /// <see cref="InteractableObject"/> is hovered over. The player must make the distinction
         /// whether it is interested in this <see cref="InteractableObject"/> at all.
         /// Intended for multiplayer actions.
         ///
         /// Note: This event is declared static so that it is independent of a particular
-        /// <see cref="InteractableObject"/.
+        /// <see cref="InteractableObject"/>.
         /// </summary>
         public static event MultiPlayerHoverAction AnyHoverIn;
 
         /// <summary>
         /// Event to be triggered when any <see cref="InteractableObject"/> is no longer being hovered over.
         /// It can be used for actions of a player. Rather than requiring a player to register
-        /// for all existing instances of <see cref="InteractableObject"/ it is interested in,
+        /// for all existing instances of <see cref="InteractableObject"/> it is interested in,
         /// the player just registers on this event here and gets notified whenever any
         /// <see cref="InteractableObject"/> is no longer being hovered over. The player must make the distinction
         /// whether it is interested in this <see cref="InteractableObject"/> at all.
         /// Intended for multiplayer actions.
         ///
         /// Note: This event is declared static so that it is independent of a particular
-        /// <see cref="InteractableObject"/.
+        /// <see cref="InteractableObject"/>.
         /// </summary>
         public static event MultiPlayerHoverAction AnyHoverOut;
 
@@ -668,28 +624,28 @@ namespace SEE.Controls
         /// <summary>
         /// Event to be triggered when any <see cref="InteractableObject"/> is being hovered over.
         /// It can be used for actions of a player. Rather than requiring a player to register
-        /// for all existing instances of <see cref="InteractableObject"/ it is interested in,
+        /// for all existing instances of <see cref="InteractableObject"/> it is interested in,
         /// the player just registers on this event here and gets notified whenever any
         /// <see cref="InteractableObject"/> is hovered over. The player must make the distinction
         /// whether it is interested in this <see cref="InteractableObject"/> at all.
         /// Intended for actions to be executed only locally.
         ///
         /// Note: This event is declared static so that it is independent of a particular
-        /// <see cref="InteractableObject"/.
+        /// <see cref="InteractableObject"/>.
         /// </summary>
         public static event LocalPlayerHoverAction LocalAnyHoverIn;
 
         /// <summary>
         /// Event to be triggered when any <see cref="InteractableObject"/> is no longer being hovered over.
         /// It can be used for actions of a player. Rather than requiring a player to register
-        /// for all existing instances of <see cref="InteractableObject"/ it is interested in,
+        /// for all existing instances of <see cref="InteractableObject"/> it is interested in,
         /// the player just registers on this event here and gets notified whenever any
         /// <see cref="InteractableObject"/> is no longer being hovered over. The player must make the distinction
         /// whether it is interested in this <see cref="InteractableObject"/> at all.
         /// Intended for actions to be executed only locally.
         ///
         /// Note: This event is declared static so that it is independent of a particular
-        /// <see cref="InteractableObject"/.
+        /// <see cref="InteractableObject"/>.
         /// </summary>
         public static event LocalPlayerHoverAction LocalAnyHoverOut;
 
@@ -700,8 +656,8 @@ namespace SEE.Controls
         /// A delegate to be called when a selection event has happened (selecting
         /// or deselecting the game object). Intended for multiplayer actions.
         /// </summary>
-        /// <param name="interactableObject">the object being selected</param>
-        /// <param name="isInitiator">true if a local user initiated this call</param>
+        /// <param name="interactableObject">The object being selected.</param>
+        /// <param name="isInitiator">True if a local user initiated this call.</param>
         public delegate void MultiPlayerSelectAction(InteractableObject interactableObject, bool isInitiator);
 
         public delegate void MulitPlayerReplaceSelectAction(List<InteractableObject> replaced,
@@ -711,7 +667,7 @@ namespace SEE.Controls
         /// A delegate to be called when a selection event has happened (selecting
         /// or deselecting the game object). Intended for actions of a local player only.
         /// </summary>
-        /// <param name="interactableObject">the object being selected</param>
+        /// <param name="interactableObject">The object being selected.</param>
         public delegate void LocalPlayerSelectAction(InteractableObject interactableObject);
 
         /// <summary>
@@ -771,15 +727,15 @@ namespace SEE.Controls
         /// A delegate to be called when a grab event has happened (grabbing
         /// or releasing the game object). Intended for multiplayer actions.
         /// </summary>
-        /// <param name="interactableObject">the object being grabbed (or no longer grabbed)</param>
-        /// <param name="isInitiator">true if a local user initiated this call</param>
+        /// <param name="interactableObject">The object being grabbed (or no longer grabbed).</param>
+        /// <param name="isInitiator">True if a local user initiated this call.</param>
         public delegate void MultiPlayerGrabAction(InteractableObject interactableObject, bool isInitiator);
 
         /// <summary>
         /// A delegate to be called when a grab event has happened (grabbing
         /// or releasing the game object). Intended for actions of the local player only.
         /// </summary>
-        /// <param name="interactableObject">the object being grabbed (or no longer grabbed)</param>
+        /// <param name="interactableObject">The object being grabbed (or no longer grabbed).</param>
         public delegate void LocalPlayerGrabAction(InteractableObject interactableObject);
 
         /// <summary>
@@ -839,7 +795,8 @@ namespace SEE.Controls
         /// </summary>
         private void OnMouseEnter()
         {
-            if (SceneSettings.InputType == PlayerInputType.DesktopPlayer && !Raycasting.IsMouseOverGUI())
+            if (UserSetting.IsDesktop
+                && !Raycasting.IsMouseOverGUI() && IsInteractable())
             {
                 SetHoverFlag(HoverFlag.World, true, true);
             }
@@ -854,17 +811,18 @@ namespace SEE.Controls
         /// </summary>
         private void OnMouseOver()
         {
-            if (SceneSettings.InputType == PlayerInputType.DesktopPlayer)
+            if (UserSetting.IsDesktop)
             {
                 bool isFlagSet = IsHoverFlagSet(HoverFlag.World);
                 bool isMouseOverGUI = Raycasting.IsMouseOverGUI();
-                if (isFlagSet && isMouseOverGUI)
+                bool isInteractable = IsInteractable();
+                if (isFlagSet && (isMouseOverGUI || !isInteractable))
                 {
                     // If the Hoverflag.World flag is set, but we are currently hovering over the GUI,
                     // we need to reset the Hoverflag.World flag to false.
                     SetHoverFlag(HoverFlag.World, false, true);
                 }
-                else if (!isFlagSet && !isMouseOverGUI)
+                else if (!isFlagSet && !isMouseOverGUI && isInteractable)
                 {
                     // If the Hoverflag.World flag is not set and no longer hovering over the GUI,
                     // we need to set the Hoverflag.World flag to true again.
@@ -878,29 +836,12 @@ namespace SEE.Controls
         /// </summary>
         private void OnMouseExit()
         {
-            if (SceneSettings.InputType == PlayerInputType.DesktopPlayer
+            if (UserSetting.IsDesktop
                 && IsHoverFlagSet(HoverFlag.World))
             {
                 SetHoverFlag(HoverFlag.World, false, true);
             }
         }
-
-        //----------------------------------------------------------------
-        // Private actions called by the hand when the object is hovered.
-        // These methods are called by SteamVR by way of the interactable.
-        // <see cref="Hand.Update"/>
-        //----------------------------------------------------------------
-#if INCLUDE_STEAM_VR
-        private const Hand.AttachmentFlags AttachmentFlags
-            = Hand.defaultAttachmentFlags
-            & ~Hand.AttachmentFlags.SnapOnAttach
-            & ~Hand.AttachmentFlags.DetachOthers
-            & ~Hand.AttachmentFlags.VelocityMovement;
-
-        private void OnHandHoverBegin(Hand hand) => SetHoverFlag(HoverFlag.World, true, true);
-        private void OnHandHoverEnd(Hand hand) => SetHoverFlag(HoverFlag.World, false, true);
-#endif
-
         #endregion
     }
 }

@@ -1,9 +1,10 @@
-﻿using SEE.Controls;
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.Events;
-using SEE.Controls.Actions;
+using SEE.Controls.ReversibleActions;
 using SEE.UI.StateIndicator;
 using SEE.Utils;
+using SEE.Extensions;
+using SEE.Controls.KeyActions;
 
 namespace SEE.UI.PropertyDialog
 {
@@ -248,7 +249,7 @@ namespace SEE.UI.PropertyDialog
         /// <summary>
         /// Opens the appropriate dialogues for the corresponding selections.
         /// </summary>
-        /// <param name="mode">The mode associated with the button pressed</param>
+        /// <param name="mode">The mode associated with the button pressed.</param>
         private void SetMode(HideModeSelector mode, HideModeSelector selectionType)
         {
             switch (selectionType)

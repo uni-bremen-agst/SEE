@@ -1,4 +1,4 @@
-﻿using SEE.Controls;
+﻿using SEE.Controls.KeyActions;
 using UnityEngine;
 
 namespace SEE.UI.PropertyDialog.Drawable
@@ -84,7 +84,7 @@ namespace SEE.UI.PropertyDialog.Drawable
         /// URL the user provided. Otherwise it is empty.</param>
         /// <param name="filename">If <see cref="BasePropertyDialog.gotInput"/>, this will be the
         /// filename the user provided. Otherwise it is empty.</param>
-        /// <returns><see cref="BasePropertyDialog.gotInput"/></returns>
+        /// <returns><see cref="BasePropertyDialog.gotInput"/>.</returns>
         internal bool TryGetUserInput(out string url, out string filename)
         {
             if (GotInput)
@@ -97,6 +97,15 @@ namespace SEE.UI.PropertyDialog.Drawable
             url = "";
             filename = "";
             return false;
+        }
+
+        /// <summary>
+        /// Closes the dialog and discards any input that has not yet been consumed.
+        /// </summary>
+        internal void CloseDialog()
+        {
+            GotInput = false;
+            Close();
         }
     }
 }

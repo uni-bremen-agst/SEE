@@ -1,4 +1,5 @@
 ﻿using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -13,7 +14,7 @@ namespace SEE.Game.Drawable.Configurations
     /// The configuration class for a drawable image.
     /// </summary>
     [Serializable]
-    public class ImageConf : DrawableType, ICloneable
+    public class ImageConf : DrawableType
     {
         /// <summary>
         /// The color of the image.
@@ -38,10 +39,10 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// Returns an image configuration for the given game object.
         /// Only works if the game object is a drawable image.
-        /// If not, <c>null</c> is returned.
+        /// If not, null is returned.
         /// </summary>
         /// <param name="imageObject">The game object which contains the image, the canvas and an image tag.</param>
-        /// <returns>A newly created image configuration</returns>
+        /// <returns>A newly created image configuration.</returns>
         public static ImageConf GetImageConf(GameObject imageObject)
         {
             ImageConf conf = null;
@@ -49,7 +50,7 @@ namespace SEE.Game.Drawable.Configurations
             {
                 conf = new()
                 {
-                    Id = imageObject.name,
+                    ID = imageObject.name,
                     AssociatedPage = imageObject.GetComponent<AssociatedPageHolder>().AssociatedPage,
                     Position = imageObject.transform.localPosition,
                     EulerAngles = imageObject.transform.localEulerAngles,
@@ -66,13 +67,14 @@ namespace SEE.Game.Drawable.Configurations
 
         /// <summary>
         /// Returns a clone of this <see cref="ImageConf"/> object.
+        /// The <see cref="FileData"/> array is copied if present. A null value is preserved.
         /// </summary>
         /// <returns>A new <see cref="ImageConf"/> with the values of this object.</returns>
-        public object Clone()
+        public ImageConf Clone()
         {
             return new ImageConf
             {
-                Id = this.Id,
+                ID = this.ID,
                 AssociatedPage = this.AssociatedPage,
                 Position = this.Position,
                 EulerAngles = this.EulerAngles,
@@ -80,7 +82,7 @@ namespace SEE.Game.Drawable.Configurations
                 OrderInLayer = this.OrderInLayer,
                 ImageColor = this.ImageColor,
                 Path = this.Path,
-                FileData = this.FileData.ToArray(),
+                FileData = this.FileData?.ToArray(),
                 URL = this.URL
             };
         }
@@ -108,7 +110,7 @@ namespace SEE.Game.Drawable.Configurations
         /// <param name="writer">The <see cref="ConfigWriter"/> to write the attributes.</param>
         protected override void SaveAttributes(ConfigWriter writer)
         {
-            writer.Save(ImageColor, colorLabel);
+            writer.SaveColor(ImageColor, colorLabel);
             writer.Save(Path, pathLabel);
             writer.Save(URL, urlLabel);
         }
@@ -128,7 +130,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the image color.
             Color loadedimageColor = Color.black;
-            if (ConfigIO.Restore(attributes, colorLabel, ref loadedimageColor))
+            if (UnityConfigIO.RestoreColor(attributes, colorLabel, ref loadedimageColor))
             {
                 ImageColor = loadedimageColor;
             }
@@ -153,7 +155,7 @@ namespace SEE.Game.Drawable.Configurations
             }
 
             /// Try to restore the image url.
-            if (attributes.TryGetValue(pathLabel, out object url))
+            if (attributes.TryGetValue(urlLabel, out object url))
             {
                 URL = (string)url;
             }

@@ -1,8 +1,8 @@
+using SEE.Game.City;
 using SEE.Layout.NodeLayouts.IncrementalTreeMap;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using SEE.Game.City;
 using UnityEngine;
 using UnityEngine.Assertions;
 using Node = SEE.Layout.NodeLayouts.IncrementalTreeMap.Node;
@@ -15,12 +15,52 @@ namespace SEE.Layout.NodeLayouts
     /// that can guarantee stability in the layouts over the series of graphs in the evolution
     /// while not neglecting the aspect of visual quality either.
     /// </summary>
+    /// <remarks>
+    /// This implementation is based on the following papers:
+    ///
+    /// Max Sondag, Bettina Speckmann und Kevin Verbeek. "Stable Treemaps via
+    /// Local Moves". In: IEEE Transactions on Visualization and Computer Graphics
+    /// 24.1 (2018), S. 729-738. doi: 10.1109/TVCG.2017.2745140.
+    /// This paper introduces the concept of local moves.
+    ///
+    /// Hiroshi Nagamochi und Yuusuke Abe. "An approximation algorithm for
+    /// dissecting a rectangle into rectangles with specified areas". In: Discrete
+    /// Applied Mathematics 155.4 (2007), S. 523-537. issn: 0166-218X.
+    /// doi: https://doi.org/10.1016/j.dam.2006.08.005.
+    /// url: https://www.sciencedirect.com/science/article/pii/S0166218X06003817.
+    /// This algorithm computes the very first layout without any prior layout.
+    /// It has a good aspect ratio.
+    ///
+    /// David Eppstein et al. "Area-Universal Rectangular Layouts". In: Proceedings
+    /// of the Annual Symposium on Computational Geometry (Feb. 2009).
+    /// doi: 10.1145/1542362.1542411.
+    /// The algorithm is a gradient method that can be used to resize the nodes of a
+    /// layout without changing their relative positions to one another.
+    ///
+    /// For additional details on this implementation, see
+    /// https://raw.githubusercontent.com/wiki/uni-bremen-agst/SEE/literature/SEE_Projektbericht_2023.pdf
+    /// pages 58-60.
+    ///
+    /// There are alternative stable tree-map layout algorithms, for instance:
+    /// Scheibel, Willy & Weyand, Christopher & Döllner, Jürgen. (2018).
+    /// EvoCells - A Treemap Layout Algorithm for Evolving Tree Data.
+    /// doi: 10.5220/0006617102730280.
+    /// https://hpi.de/friedrich/docs/publications/2018/IVAPP.pdf
+    ///
+    /// A survey on treemap layouts can be found here:
+    /// Willy Scheibel, Daniel Limberger, and Jürgen Döllner. 2020.
+    /// Survey of treemap layout algorithms. In Proceedings of the
+    /// 13th International Symposium on Visual Information Communication and Interaction (VINCI'20).
+    /// Association for Computing Machinery, New York, NY, USA, Article 1, 1-9.
+    /// https://doi.org/10.1145/3430036.3430041
+    /// https://dl.acm.org/doi/pdf/10.1145/3430036.3430041
+    /// </remarks>
     public class IncrementalTreeMapLayout : NodeLayout, IIncrementalNodeLayout
     {
         /// <summary>
         /// Constructor.
         /// </summary>
-        /// <param name="settings">the settings for the layout</param>
+        /// <param name="settings">The settings for the layout.</param>
         public IncrementalTreeMapLayout(IncrementalTreeMapAttributes settings)
         {
             this.settings = settings;
@@ -59,7 +99,7 @@ namespace SEE.Layout.NodeLayouts
         /// <summary>
         /// Property for <see cref="oldLayout"/>
         /// </summary>
-        /// <exception cref="ArgumentException">throws exception if the set <see cref="IIncrementalNodeLayout"/>
+        /// <exception cref="ArgumentException">Throws exception if the set <see cref="IIncrementalNodeLayout"/>
         /// is not a <see cref="IncrementalTreeMapLayout"/>.</exception>
         public IIncrementalNodeLayout OldLayout
         {
@@ -80,7 +120,7 @@ namespace SEE.Layout.NodeLayouts
         /// <summary>
         /// See <see cref="NodeLayout.Layout"/>.
         /// </summary>
-        /// <exception cref="ArgumentException">thrown if <paramref name="layoutNodes"/> is empty.</exception>
+        /// <exception cref="ArgumentException">Thrown if <paramref name="layoutNodes"/> is empty.</exception>
         protected override Dictionary<ILayoutNode, NodeTransform> Layout(IEnumerable<ILayoutNode> layoutNodes, Vector3 centerPosition, Vector2 rectangle)
         {
             List<ILayoutNode> layoutNodesList = layoutNodes.ToList();
@@ -91,7 +131,7 @@ namespace SEE.Layout.NodeLayouts
 
             Roots = LayoutNodes.GetRoots(layoutNodesList);
             InitNodes(rectangle);
-            CalculateLayout(Roots, new Rectangle(x: -rectangle.x / 2.0f, z: -rectangle.y / 2.0f, rectangle.x, rectangle.y), groundLevel);
+            CalculateLayout(Roots, new Rectangle(x: -rectangle.x / 2.0f, z: -rectangle.y / 2.0f, rectangle.x, rectangle.y), GroundLevel);
             return layoutResult;
         }
 
@@ -100,7 +140,7 @@ namespace SEE.Layout.NodeLayouts
         /// and sets the <see cref="Node.DesiredSize"/>.
         /// Fills the <see cref="nodeMap"/> and the <see cref="iLayoutNodeMap"/>.
         /// </summary>
-        /// <param name="rectangle">the rectangle size in which to fit the node</param>
+        /// <param name="rectangle">The rectangle size in which to fit the node.</param>
         private void InitNodes(Vector2 rectangle)
         {
             float totalSize = Roots.Sum(InitNode);
@@ -118,8 +158,8 @@ namespace SEE.Layout.NodeLayouts
         /// and continues recursively with the children of <paramref name="node"/>.
         /// Extends both <see cref="nodeMap"/> and <see cref="iLayoutNodeMap"/> by the node.
         /// </summary>
-        /// <param name="node">node of the layout</param>
-        /// <returns>the absolute size of the node</returns>
+        /// <param name="node">Node of the layout.</param>
+        /// <returns>The absolute size of the node.</returns>
         private float InitNode(ILayoutNode node)
         {
             Node newNode = new(node.ID);
@@ -129,15 +169,13 @@ namespace SEE.Layout.NodeLayouts
             if (node.IsLeaf)
             {
                 // x and z lengths may differ; we need to consider the larger value.
-                float size = Mathf.Max(node.AbsoluteScale.x, node.AbsoluteScale.z);
-                newNode.DesiredSize = size;
-                return size;
+                newNode.DesiredSize = Mathf.Max(node.AbsoluteScale.x, node.AbsoluteScale.z);
+                return newNode.DesiredSize;
             }
             else
             {
-                float totalSize = node.Children().Sum(InitNode);
-                newNode.DesiredSize = totalSize;
-                return totalSize;
+                newNode.DesiredSize = (float)node.Children().Sum(InitNode);
+                return newNode.DesiredSize;
             }
         }
 
@@ -146,9 +184,9 @@ namespace SEE.Layout.NodeLayouts
         /// Works recursively on the children of each sibling.
         /// Adds the actual layout to <see cref="layoutResult"/>.
         /// </summary>
-        /// <param name="siblings">nodes with same parent (or roots)</param>
-        /// <param name="rectangle">area to place siblings</param>
-        /// <param name="groundLevel">the y-coordindate of the ground where all nodes will be placed</param>
+        /// <param name="siblings">Nodes with same parent (or roots).</param>
+        /// <param name="rectangle">Area to place siblings.</param>
+        /// <param name="groundLevel">The y-coordindate of the ground where all nodes will be placed.</param>
         private void CalculateLayout(ICollection<ILayoutNode> siblings, Rectangle rectangle, float groundLevel)
         {
             List<Node> nodes = siblings.Select(n => nodeMap[n.ID]).ToList();
@@ -182,8 +220,8 @@ namespace SEE.Layout.NodeLayouts
         /// <summary>
         /// Calculates a stable layout for <paramref name="nodes"/>.
         /// </summary>
-        /// <param name="nodes">nodes to be laid out</param>
-        /// <param name="rectangle">rectangle in which the nodes should be laid out</param>
+        /// <param name="nodes">Nodes to be laid out.</param>
+        /// <param name="rectangle">Rectangle in which the nodes should be laid out.</param>
         private void ApplyIncrementalLayout(List<Node> nodes, Rectangle rectangle)
         {
             // oldNodes are not only the siblings that are in the old graph and in the new one,
@@ -226,11 +264,11 @@ namespace SEE.Layout.NodeLayouts
         /// Calculates 3 lists of <see cref="Node"/>s to transform stepwise the old layout
         /// to a new one.
         /// </summary>
-        /// <param name="nodes">siblings from the current layout</param>
-        /// <param name="oldNodes">corresponding siblings from the old layout</param>
-        /// <param name="workWith">a copy of the old layout with nodes from the new one</param>
-        /// <param name="nodesToBeDeleted">artificial nodes with no equivalent ILayoutNode, part of workWith</param>
-        /// <param name="nodesToBeAdded">nodes that are not in workWith, but in nodes</param>
+        /// <param name="nodes">Siblings from the current layout.</param>
+        /// <param name="oldNodes">Corresponding siblings from the old layout.</param>
+        /// <param name="workWith">A copy of the old layout with nodes from the new one.</param>
+        /// <param name="nodesToBeDeleted">Artificial nodes with no equivalent ILayoutNode, part of workWith.</param>
+        /// <param name="nodesToBeAdded">Nodes that are not in workWith, but in nodes.</param>
         private static void SetupNodeLists(
             List<Node> nodes,
             List<Node> oldNodes,
@@ -276,7 +314,7 @@ namespace SEE.Layout.NodeLayouts
         /// with the same id as a node in <paramref name="nodes"/>. The result will contain null
         /// if there is a root in the old layout with an equivalent node in <paramref name="nodes"/>
         /// </summary>
-        /// <param name="nodes">nodes in this graph</param>
+        /// <param name="nodes">Nodes in this graph.</param>
         /// <returns>Collection of parent nodes from <see cref="oldLayout"/>.</returns>
         private ICollection<ILayoutNode> ParentsInOldGraph(IEnumerable<Node> nodes)
         {
@@ -296,7 +334,7 @@ namespace SEE.Layout.NodeLayouts
         /// <summary>
         /// The number of nodes that are also present in <see cref="oldLayout"/>.
         /// </summary>
-        /// <param name="nodes">the nodes to look up</param>
+        /// <param name="nodes">The nodes to look up.</param>
         /// <returns>The number of occurrences in the last graph.</returns>
         private int NumberOfOccurrencesInOldGraph(IEnumerable<Node> nodes)
         {
@@ -308,7 +346,7 @@ namespace SEE.Layout.NodeLayouts
         /// Adds the result of the layout calculation to <see cref="layoutResult"/>.
         /// Applies padding to the result.
         /// </summary>
-        /// <param name="nodes">nodes with calculated layout</param>
+        /// <param name="nodes">Nodes with calculated layout.</param>
         /// <param name="groundLevel">The y-coordindate of the ground where all nodes will be placed.</param>
         private void AddToLayout(IEnumerable<Node> nodes, float groundLevel)
         {

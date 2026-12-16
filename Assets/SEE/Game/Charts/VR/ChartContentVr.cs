@@ -20,9 +20,9 @@
 // SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 using System.Collections.Generic;
-using SEE.Controls;
 using UnityEngine;
 using UnityEngine.UI;
+using SEE.Controls.Interactables;
 
 namespace SEE.Game.Charts.VR
 {

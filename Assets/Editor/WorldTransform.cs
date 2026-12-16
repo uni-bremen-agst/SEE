@@ -1,6 +1,6 @@
 ﻿#if UNITY_EDITOR
 
-using SEE.GO;
+using SEE.Extensions;
 using UnityEditor;
 using UnityEngine;
 
@@ -14,7 +14,7 @@ namespace SEEEditor
     /// </summary>
     public static class WorldTransform
     {
-        [MenuItem("Debug/Print World-Space Transform")]
+        [MenuItem("SEE/Print World-Space Transform")]
         public static void PrintWorldSpaceTransform()
         {
             if (Selection.activeGameObject != null)

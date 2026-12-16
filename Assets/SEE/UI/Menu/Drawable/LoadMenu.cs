@@ -1,4 +1,4 @@
-﻿using Michsky.UI.ModernUIPack;
+﻿using Michsky.MUIP;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.Configurations;
 using UnityEngine.Events;
@@ -31,33 +31,36 @@ namespace SEE.UI.Menu.Drawable
         }
 
         /// <summary>
-        /// The instance for the regular load drawable button.
+        /// Creates the load menu and registers the required button handlers.
         /// </summary>
-        private static ButtonManagerBasic loadButton;
-
-        /// <summary>
-        /// The instance for the specific load drawables button.
-        /// </summary>
-        private static ButtonManagerBasic loadSpecificButton;
-
-        /// <summary>
-        /// Creates the load menu.
-        /// </summary>
-        /// <param name="loadButtonCall">The action that should be executed when the load button is pressed.</param>
-        /// <param name="loadSpecificButtonCall">The action that should be executed when the load specific button is pressed.</param>
-        public static void Enable(UnityAction loadButtonCall, UnityAction loadSpecificButtonCall)
+        /// <param name="loadButtonCall">
+        /// The action that should be executed when the load button is pressed.
+        /// </param>
+        /// <param name="loadSpecificButtonCall">
+        /// The action that should be executed when the load-specific button is pressed.
+        /// </param>
+        /// <param name="loadSpecificCurrentPageButtonCall">
+        /// The action that should be executed when loading onto the current page is pressed.
+        /// </param>
+        public void Enable(
+            UnityAction loadButtonCall,
+            UnityAction loadSpecificButtonCall,
+            UnityAction loadSpecificCurrentPageButtonCall)
         {
-            /// Instantiate the menu.
-            Instance = new LoadMenu();
-            Instance.Instantiate(loadMenuPrefab);
-            loadButton = GameFinder.FindChild(Instance.gameObject, "Load").GetComponent<ButtonManagerBasic>();
-            loadSpecificButton = GameFinder.FindChild(Instance.gameObject, "LoadSpecific").GetComponent<ButtonManagerBasic>();
+            Instantiate(loadMenuPrefab);
 
-            /// Adds a handler for the <paramref name="loadButtonCall"/>.
-            loadButton.clickEvent.AddListener(loadButtonCall);
+            ButtonManager loadButton =
+                GameFinder.FindAttachedOrLocalDescendant(gameObject, "Load").GetComponent<ButtonManager>();
 
-            /// Adds a handler for the <param name="loadSpecificButtonCall"/>.
-            loadSpecificButton.clickEvent.AddListener(loadSpecificButtonCall);
+            ButtonManager loadSpecificButton =
+                GameFinder.FindAttachedOrLocalDescendant(gameObject, "LoadSpecific").GetComponent<ButtonManager>();
+
+            ButtonManager loadSpecificCurrentPageButton =
+                GameFinder.FindAttachedOrLocalDescendant(gameObject, "LoadSpecificCurrentPage").GetComponent<ButtonManager>();
+
+            loadButton.onClick.AddListener(loadButtonCall);
+            loadSpecificButton.onClick.AddListener(loadSpecificButtonCall);
+            loadSpecificCurrentPageButton.onClick.AddListener(loadSpecificCurrentPageButtonCall);
         }
     }
 }

@@ -1,13 +1,11 @@
-﻿using SEE.Controls.Actions.Drawable;
+﻿using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable;
-using SEE.Game.Drawable.Configurations;
-using SEE.UI.Notification;
 using UnityEngine;
 
 namespace SEE.Net.Actions.Drawable
 {
     /// <summary>
-    /// This class is responsible for add a point to a line on the given drawable on all clients.
+    /// This class is responsible for adding a point to a line on the given drawable on all clients.
     /// </summary>
     public class DrawingNetAction : DrawableNetAction
     {
@@ -29,8 +27,8 @@ namespace SEE.Net.Actions.Drawable
         /// <summary>
         /// The constructor of this action. All it does is assign the value you pass it to a field.
         /// </summary>
-        /// <param name="drawableID">The id of the drawable on which the line should be drawn.</param>
-        /// <param name="parentDrawableID">The id of the drawable parent.</param>
+        /// <param name="drawableID">The ID of the drawable on which the line should be drawn.</param>
+        /// <param name="parentDrawableID">The ID of the drawable parent.</param>
         /// <param name="lineID">The name of the line.</param>
         /// <param name="position">The position to add.</param>
         /// <param name="index">The index on which the position should be added.</param>
@@ -45,13 +43,13 @@ namespace SEE.Net.Actions.Drawable
         /// <summary>
         /// Draws the line on each client.
         /// </summary>
-        /// <exception cref="System.Exception">will be thrown, if the <see cref="DrawableID"/> or <see cref="Line"/> don't exists.</exception>
+        /// <exception cref="System.Exception">Will be thrown, if the <see cref="DrawableID"/> or <see cref="Line"/> don't exists.</exception>
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
             if (LineID != null && LineID != "")
             {
-                GameDrawer.DrawPoint(FindChild(LineID), Position, Index);
+                GameLineDrawer.DrawPoint(FindChild(LineID), Position, Index);
             }
             else
             {

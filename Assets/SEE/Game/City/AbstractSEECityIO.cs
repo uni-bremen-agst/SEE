@@ -1,6 +1,7 @@
-﻿using System.Collections.Generic;
-using System.Linq;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace SEE.Game.City
 {
@@ -87,22 +88,38 @@ namespace SEE.Game.City
         /// </summary>
         private const string baseAnimationDurationLabel = "BaseAnimationDuration";
         /// <summary>
+        /// Label in the configuration file for <see cref="Blinks"/>.
+        /// </summary>
+        private const string blinksLabel = "Blinks";
+        /// <summary>
         /// Label in the configuration file for <see cref="MarkerAttributes"/>.
         /// </summary>
         private const string markerAttributesLabel = "Markers";
-
+        /// <summary>
+        /// Label in the configuration file for <see cref="LabelSettings"/>.
+        /// </summary>
+        private const string labelSettingsLabel = "LabelSettings";
+        /// <summary>
+        /// Label in the configuration file for <see cref="TableWorldScale"/>.
+        /// </summary>
+        private const string tableWorldScaleLabel = "TableWorldScale";
+        /// <summary>
+        /// Label in the configuration file for <see cref="TooltipSettings"/>.
+        /// </summary>
+        private const string tooltipSettingsLabel = "TooltipSettings";
         #endregion
 
         /// <summary>
         /// Saves all attributes of this AbstractSEECity instance in the configuration file
         /// using the given <paramref name="writer"/>.
         /// </summary>
-        /// <param name="writer">writer for the configuration file</param>
+        /// <param name="writer">Writer for the configuration file.</param>
         protected virtual void Save(ConfigWriter writer)
         {
             ConfigurationPath.Save(writer, configurationPathLabel);
             SourceCodeDirectory.Save(writer, sourceCodeDirectoryLabel);
             SolutionPath.Save(writer, solutionPathLabel);
+            writer.SaveVector(TableWorldScale, tableWorldScaleLabel);
             writer.Save(LODCulling, lodCullingLabel);
             writer.Save(HierarchicalEdges.ToList(), hierarchicalEdgesLabel);
             writer.Save(HiddenEdges.ToList(), hiddenEdgesLabel);
@@ -111,6 +128,7 @@ namespace SEE.Game.City
             writer.Save(MaximalAntennaSegmentHeight, maximalAntennaSegmentHeightLabel);
             writer.Save(AntennaWidth, antennaWidthLabel);
             writer.Save(BaseAnimationDuration, baseAnimationDurationLabel);
+            writer.Save(Blinks, blinksLabel);
             MetricToColor.Save(writer, metricToColorLabel);
             writer.Save(ZScoreScale, zScoreScaleLabel);
             writer.Save(ScaleOnlyLeafMetrics, scaleOnlyLeafMetricsLabel);
@@ -120,17 +138,20 @@ namespace SEE.Game.City
             EdgeLayoutSettings.Save(writer, edgeLayoutSettingsLabel);
             EdgeSelectionSettings.Save(writer, edgeSelectionSettingsLabel);
             MarkerAttributes.Save(writer, markerAttributesLabel);
+            LabelSettings.Save(writer, labelSettingsLabel);
+            TooltipSettings.Save(writer, tooltipSettingsLabel);
         }
 
         /// <summary>
         /// Restores all attributes of this AbstractSEECity instance from the given <paramref name="attributes"/>.
         /// </summary>
-        /// <param name="attributes">dictionary containing the attributes (key = attribute label, value = attribute value)</param>
+        /// <param name="attributes">Dictionary containing the attributes (key = attribute label, value = attribute value).</param>
         protected virtual void Restore(Dictionary<string, object> attributes)
         {
             ConfigurationPath.Restore(attributes, configurationPathLabel);
             SourceCodeDirectory.Restore(attributes, sourceCodeDirectoryLabel);
             SolutionPath.Restore(attributes, solutionPathLabel);
+            UnityConfigIO.RestoreVector(attributes, tableWorldScaleLabel, value => TableWorldScale = value);
             ConfigIO.Restore(attributes, lodCullingLabel, ref LODCulling);
             ConfigIO.Restore(attributes, hierarchicalEdgesLabel, ref HierarchicalEdges);
             ConfigIO.Restore(attributes, hiddenEdgesLabel, ref HiddenEdges);
@@ -139,6 +160,7 @@ namespace SEE.Game.City
             ConfigIO.Restore(attributes, maximalAntennaSegmentHeightLabel, ref MaximalAntennaSegmentHeight);
             ConfigIO.Restore(attributes, antennaWidthLabel, ref AntennaWidth);
             ConfigIO.Restore(attributes, baseAnimationDurationLabel, ref BaseAnimationDuration);
+            ConfigIO.Restore(attributes, blinksLabel, ref Blinks);
             MetricToColor.Restore(attributes, metricToColorLabel);
             ConfigIO.Restore(attributes, zScoreScaleLabel, ref ZScoreScale);
             ConfigIO.Restore(attributes, scaleOnlyLeafMetricsLabel, ref ScaleOnlyLeafMetrics);
@@ -148,6 +170,8 @@ namespace SEE.Game.City
             EdgeLayoutSettings.Restore(attributes, edgeLayoutSettingsLabel);
             EdgeSelectionSettings.Restore(attributes, edgeSelectionSettingsLabel);
             MarkerAttributes.Restore(attributes, markerAttributesLabel);
+            LabelSettings.Restore(attributes, labelSettingsLabel);
+            TooltipSettings.Restore(attributes, tooltipSettingsLabel);
         }
     }
 }

@@ -1,4 +1,4 @@
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.City;
 
 namespace SEE.Game.HolisticMetrics.Metrics
@@ -13,15 +13,15 @@ namespace SEE.Game.HolisticMetrics.Metrics
         /// This is the attribute name which we will try to get for each node. This should give us the lines of code
         /// metric for each node.
         /// </summary>
-        private const string attributeName = DataModel.DG.Metrics.Prefix + "Lines.LOC";
+        private const string attributeName = Graphs.Metrics.Prefix + "Lines.LOC";
 
         /// <summary>
         /// Returns the lines of code metric from each node of the graph underlying
         /// <paramref name="city"/> as a collection.
         /// </summary>
-        /// <param name="city">The city from which the metric should be fetched</param>
+        /// <param name="city">The city from which the metric should be fetched.</param>
         /// <returns>A metric value collection of all the values for the lines of code
-        /// metric for <paramref name="city"/></returns>
+        /// metric for <paramref name="city"/>.</returns>
         internal override MetricValue Refresh(AbstractSEECity city)
         {
             base.Refresh(city);

@@ -1,3 +1,4 @@
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -20,7 +21,7 @@ namespace SEE.Game.City
         /// Constructor.
         /// </summary>
         /// <param name="height">The height of posts used as markers.</param>
-        /// <param name="width">The width (x and z lengths) of posts used as markers</param>
+        /// <param name="width">The width (x and z lengths) of posts used as markers.</param>
         /// <param name="addition">Color for beams of newly added nodes.</param>
         /// <param name="change">Color for beams of changed nodes.</param>
         /// <param name="deletion">Color for beams of newly deleted nodes.</param>
@@ -95,16 +96,16 @@ namespace SEE.Game.City
         /// Saves the attributes to the configuration file under the given <paramref name="label"/>
         /// using <paramref name="writer"/>.
         /// </summary>
-        /// <param name="writer">used to write the attributes</param>
-        /// <param name="label">the label under which the attributes are written</param>
+        /// <param name="writer">Used to write the attributes.</param>
+        /// <param name="label">The label under which the attributes are written.</param>
         public void Save(ConfigWriter writer, string label)
         {
             writer.BeginGroup(label);
             writer.Save(MarkerHeight, markerHeightLabel);
             writer.Save(MarkerWidth, markerWidthLabel);
-            writer.Save(AdditionBeamColor, additionBeamColorLabel);
-            writer.Save(ChangeBeamColor, changeBeamColorLabel);
-            writer.Save(DeletionBeamColor, deletionBeamColorLabel);
+            writer.SaveColor(AdditionBeamColor, additionBeamColorLabel);
+            writer.SaveColor(ChangeBeamColor, changeBeamColorLabel);
+            writer.SaveColor(DeletionBeamColor, deletionBeamColorLabel);
             writer.EndGroup();
         }
 
@@ -119,9 +120,9 @@ namespace SEE.Game.City
                 Dictionary<string, object> values = dictionary as Dictionary<string, object>;
                 ConfigIO.Restore(values, markerHeightLabel, ref MarkerHeight);
                 ConfigIO.Restore(values, markerWidthLabel, ref MarkerWidth);
-                ConfigIO.Restore(values, additionBeamColorLabel, ref AdditionBeamColor);
-                ConfigIO.Restore(values, changeBeamColorLabel, ref ChangeBeamColor);
-                ConfigIO.Restore(values, deletionBeamColorLabel, ref DeletionBeamColor);
+                UnityConfigIO.RestoreColor(values, additionBeamColorLabel, ref AdditionBeamColor);
+                UnityConfigIO.RestoreColor(values, changeBeamColorLabel, ref ChangeBeamColor);
+                UnityConfigIO.RestoreColor(values, deletionBeamColorLabel, ref DeletionBeamColor);
             }
         }
         #endregion

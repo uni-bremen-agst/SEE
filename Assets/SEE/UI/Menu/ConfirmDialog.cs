@@ -2,8 +2,8 @@ using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
-using Michsky.UI.ModernUIPack;
-using SEE.GO;
+using Michsky.MUIP;
+using SEE.Extensions;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -13,24 +13,47 @@ using UnityEngine.UI;
 namespace SEE.UI.Menu
 {
     /// <summary>
+    /// Represents the result of a <see cref="ConfirmDialog"/>.
+    /// </summary>
+    public enum ConfirmResult
+    {
+        /// <summary>
+        /// The user confirmed the dialog.
+        /// </summary>
+        Confirmed,
+
+        /// <summary>
+        /// The user explicitly declined the dialog.
+        /// </summary>
+        Declined,
+
+        /// <summary>
+        /// The user closed the dialog using its close button.
+        /// </summary>
+        Closed
+    }
+
+    /// <summary>
     /// Configuration for the confirm dialog.
     /// </summary>
-    /// <param name="description">The description of the dialog, can be up to three lines long.</param>
-    /// <param name="title">The title of the dialog displayed in the top bar. Should be kept short.</param>
-    /// <param name="yesText">The text of the confirm button.</param>
-    /// <param name="noText">The text of the cancel button.</param>
-    /// <param name="yesIcon">The icon of the confirm button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
-    /// <param name="noIcon">The icon of the cancel button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
-    /// <param name="yesColor">The color of the confirm button. Note that the text will be white, so choose a dark color.</param>
+    /// <param name="Description">The description of the dialog, can be up to three lines long.</param>
+    /// <param name="Title">The title of the dialog displayed in the top bar. Should be kept short.</param>
+    /// <param name="YesText">The text of the confirm button.</param>
+    /// <param name="NoText">The text of the cancel button.</param>
+    /// <param name="YesIcon">The icon of the confirm button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
+    /// <param name="NoIcon">The icon of the cancel button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
+    /// <param name="YesColor">The color of the confirm button. Note that the text will be white, so choose a dark color.</param>
+    /// <param name="ShowCloseButton">Whether the dialog's close button should be shown.</param>
     public record ConfirmConfiguration(
-        string description,
-        string title = "Are you sure?",
-        string yesText = "Confirm",
-        string noText = "Cancel",
-        char yesIcon = Icons.Checkmark,
-        char noIcon = 'X',
-        Color? yesColor = null
-    )
+        string Description,
+        string Title = "Are you sure?",
+        string YesText = "Confirm",
+        string NoText = "Cancel",
+        char YesIcon = Icons.Checkmark,
+        char NoIcon = 'X',
+        Color? YesColor = null,
+        Color? NoColor = null,
+        bool ShowCloseButton = true)
     {
         /// <summary>
         /// A pre-made configuration for a delete dialog.
@@ -39,8 +62,22 @@ namespace SEE.UI.Menu
         /// <returns>A configuration for a delete dialog.</returns>
         public static ConfirmConfiguration Delete(string description)
         {
-            return new ConfirmConfiguration(description, title: "Really delete?",
-                                            yesText: "Delete", yesIcon: Icons.Trash, yesColor: Color.red.Darker());
+            return new ConfirmConfiguration(description, Title: "Really delete?",
+                                            YesText: "Delete", YesIcon: Icons.Trash, YesColor: Color.red.Darker());
+        }
+
+        /// <summary>
+        /// Returns a configuration with explicit yes and no choices.
+        /// </summary>
+        /// <param name="description">The description shown in the dialog.</param>
+        /// <param name="showCloseButton">Whether the dialog's close button should be shown.</param>
+        /// <returns>A yes/no confirmation configuration.</returns>
+        public static ConfirmConfiguration YesNo(string description, bool showCloseButton = true)
+        {
+            return new ConfirmConfiguration(description,
+                                            YesText: "Yes", YesIcon: Icons.Checkmark, YesColor: Color.green.Darker(),
+                                            NoText: "No", NoIcon: 'X', NoColor: Color.red.Darker(),
+                                            ShowCloseButton: showCloseButton);
         }
     }
 
@@ -62,7 +99,12 @@ namespace SEE.UI.Menu
         /// <summary>
         /// The default color of the confirm button.
         /// </summary>
-        private static readonly Color defaultColor = Color.green.Darker();  // Slightly darker green.
+        private static readonly Color defaultYesColor = Color.green.Darker();  // Slightly darker green.
+
+        /// <summary>
+        /// The default color of the cancel button.
+        /// </summary>
+        private static readonly Color defaultNoColor = new Color32(74, 78, 152, 255); // The default blue.
 
         /// <summary>
         /// Whether the dialog should be destroyed after it is closed (and faded out).
@@ -94,17 +136,27 @@ namespace SEE.UI.Menu
         /// <summary>
         /// The negative/"cancel" button of the dialog.
         /// </summary>
-        private ButtonManagerBasic NoButton { get; set; }
+        private ButtonManager NoButton { get; set; }
 
         /// <summary>
         /// The positive/"confirm" button of the dialog.
         /// </summary>
-        private ButtonManagerBasic YesButton { get; set; }
+        private ButtonManager YesButton { get; set; }
+
+        /// <summary>
+        /// The button for closing the dialog without making an explicit choice.
+        /// </summary>
+        private ButtonManager CloseButton { get; set; }
 
         /// <summary>
         /// The image component of the <see cref="YesButton"/> controlling its color.
         /// </summary>
         private Image YesButtonImage { get; set; }
+
+        /// <summary>
+        /// The image component of the <see cref="NoButton"/> controlling its color.
+        /// </summary>
+        private Image NoButtonImage { get; set; }
 
         /// <summary>
         /// The TextMeshPro component for the icon of the <see cref="NoButton"/>.
@@ -119,12 +171,30 @@ namespace SEE.UI.Menu
         /// <summary>
         /// An event that is invoked when the user makes a choice in the dialog (including closing it).
         /// </summary>
-        private UnityEvent<bool> OnChoiceMade { get; } = new();
+        private UnityEvent<ConfirmResult> OnChoiceMade { get; } = new();
 
         /// <summary>
         /// The game object under which the dialogs are instantiated.
         /// </summary>
-        private static readonly Lazy<GameObject> dialogGameObject = new(() => new("ConfirmDialogs"));
+        private static Lazy<GameObject> dialogGameObject;
+
+        /// <summary>
+        /// Property of <see cref="dialogGameObject"/>.
+        /// This is required because the static variable is not cleared with each
+        /// execution of SEE, and therefore, there may be an attempt to access a
+        /// <see cref="GameObject"/> that no longer exists.
+        /// </summary>
+        private static Lazy<GameObject> DialogGameObject
+        {
+            get
+            {
+                if (dialogGameObject == null || dialogGameObject.Value == null)
+                {
+                    dialogGameObject = new(() => new("ConfirmDialogs"));
+                }
+                return dialogGameObject;
+            }
+        }
 
         /// <summary>
         /// The ongoing fade animation of the dialog, if any.
@@ -138,18 +208,19 @@ namespace SEE.UI.Menu
         {
             Dialog = PrefabInstantiator.InstantiatePrefab(dialogMenuPrefab, Canvas.transform, false);
             CanvasGroup = Dialog.MustGetComponent<CanvasGroup>();
-            NoButton = Dialog.transform.Find("Content/Buttons/Cancel").gameObject.MustGetComponent<ButtonManagerBasic>();
+            NoButton = Dialog.transform.Find("Content/Buttons/Cancel").gameObject.MustGetComponent<ButtonManager>();
             NoIcon = NoButton.transform.Find("Texts/Icon").gameObject.MustGetComponent<TextMeshProUGUI>();
-            YesButton = Dialog.transform.Find("Content/Buttons/Confirm").gameObject.MustGetComponent<ButtonManagerBasic>();
+            YesButton = Dialog.transform.Find("Content/Buttons/Confirm").gameObject.MustGetComponent<ButtonManager>();
             YesIcon = YesButton.transform.Find("Texts/Icon").gameObject.MustGetComponent<TextMeshProUGUI>();
             YesButtonImage = YesButton.gameObject.MustGetComponent<Image>();
+            NoButtonImage = NoButton.gameObject.MustGetComponent<Image>();
             Title = Dialog.transform.Find("Dragger/Text").gameObject.MustGetComponent<TextMeshProUGUI>();
             Description = Dialog.transform.Find("Content/Description").gameObject.MustGetComponent<TextMeshProUGUI>();
-            ButtonManagerBasic CloseButton = Dialog.transform.Find("Dragger/CancelDragger").gameObject.MustGetComponent<ButtonManagerBasic>();
+            CloseButton = Dialog.transform.Find("Dragger/CancelDragger").gameObject.MustGetComponent<ButtonManager>();
 
-            YesButton.clickEvent.AddListener(() => OnChoiceMade.Invoke(true));
-            NoButton.clickEvent.AddListener(() => OnChoiceMade.Invoke(false));
-            CloseButton.clickEvent.AddListener(() => OnChoiceMade.Invoke(false));
+            YesButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Confirmed));
+            NoButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Declined));
+            CloseButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Closed));
             OnChoiceMade.AddListener(_ => CloseMenu());
         }
 
@@ -159,15 +230,17 @@ namespace SEE.UI.Menu
         /// <param name="configuration">The configuration for the dialog.</param>
         private void ShowMenu(ConfirmConfiguration configuration)
         {
-            Title.text = configuration.title;
-            Description.text = configuration.description;
-            YesButton.buttonText = configuration.yesText;
+            Title.text = configuration.Title;
+            Description.text = configuration.Description;
+            YesButton.buttonText = configuration.YesText;
             YesButton.UpdateUI();
-            NoButton.buttonText = configuration.noText;
+            NoButton.buttonText = configuration.NoText;
             NoButton.UpdateUI();
-            YesIcon.text = configuration.yesIcon.ToString();
-            YesButtonImage.color = configuration.yesColor ?? defaultColor;
-            NoIcon.text = configuration.noIcon.ToString();
+            YesIcon.text = configuration.YesIcon.ToString();
+            YesButtonImage.color = configuration.YesColor ?? defaultYesColor;
+            NoButtonImage.color = configuration.NoColor ?? defaultNoColor;
+            NoIcon.text = configuration.NoIcon.ToString();
+            CloseButton.gameObject.SetActive(configuration.ShowCloseButton);
 
             Dialog.SetActive(true);
             Dialog.transform.SetAsLastSibling();
@@ -201,13 +274,24 @@ namespace SEE.UI.Menu
 
         /// <summary>
         /// Shows a confirmation dialog with the given <paramref name="configuration"/>
-        /// and waits for the user to make a choice. Their choice is returned as a <see cref="bool"/>.
+        /// and waits for the user to make a choice.
         /// </summary>
         /// <param name="configuration">The configuration for the dialog.</param>
         /// <returns>Whether the user confirmed the dialog.</returns>
         public static async UniTask<bool> ConfirmAsync(ConfirmConfiguration configuration)
         {
-            ConfirmDialog dialog = dialogGameObject.Value.AddComponent<ConfirmDialog>();
+            return await ConfirmWithResultAsync(configuration) == ConfirmResult.Confirmed;
+        }
+
+        /// <summary>
+        /// Shows a confirmation dialog with the given <paramref name="configuration"/>
+        /// and waits for the user to make a choice.
+        /// </summary>
+        /// <param name="configuration">The configuration for the dialog.</param>
+        /// <returns>The user's choice.</returns>
+        public static async UniTask<ConfirmResult> ConfirmWithResultAsync(ConfirmConfiguration configuration)
+        {
+            ConfirmDialog dialog = DialogGameObject.Value.AddComponent<ConfirmDialog>();
             dialog.oneTime = true;
             await UniTask.WaitUntil(() => dialog.Dialog != null); // May need to wait for initialization.
             dialog.ShowMenu(configuration);

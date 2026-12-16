@@ -1,5 +1,6 @@
-﻿using Michsky.UI.ModernUIPack;
+﻿using Michsky.MUIP;
 using SEE.UI.Menu.Drawable;
+using SEE.UI.Menu.Drawable.Line;
 using System.Collections;
 using UnityEngine;
 
@@ -21,7 +22,7 @@ namespace SEE.UI.Drawable
         /// <summary>
         /// Performs the update.
         /// </summary>
-        /// <returns>waits 100 ms.</returns>
+        /// <returns>Waits 100 ms.</returns>
         private IEnumerator Updater()
         {
             yield return new WaitForSeconds(0.1f);

@@ -1,4 +1,7 @@
+using SEE.UserSettings;
+using SEE.Net.Actions.GraphElement;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using static SEE.Audio.IAudioManager;
@@ -7,10 +10,12 @@ using static SEE.Audio.SceneContext;
 namespace SEE.Audio
 {
     /// <summary>
-    /// Implements the IAudioManager interface.
+    /// Implements the <see cref="IAudioManager"/> interface.
     /// </summary>
     public class AudioManagerImpl : MonoBehaviour, IAudioManager
     {
+        #region Audio Clips
+
         /// <summary>
         /// The music played in the lobby scene.
         /// </summary>
@@ -71,6 +76,8 @@ namespace SEE.Audio
         /// </summary>
         public AudioClip HoverSoundEffect;
 
+        #endregion Audio Clips
+
         /// <summary>
         /// Contains a list of Game Objects that had an AudioSource attached to them to play a sound effect.
         /// </summary>
@@ -82,41 +89,9 @@ namespace SEE.Audio
         public GameObject PlayerObject;
 
         /// <summary>
-        /// Publicly accessible default for music volume. Can be set by Unity properties.
+        /// Stores the current scene name.
         /// </summary>
-        [Range(0,1)]
-        public float DefaultMusicVolume;
-
-        /// <summary>
-        /// Publicly accessible default for sound effect volume. Can be set by Unity properties.
-        /// </summary>
-        [Range(0, 1)]
-        public float DefaultSoundEffectVolume;
-
-        /// <summary>
-        /// Memento that stores the music volume before the music was muted.
-        /// </summary>
-        private float musicVolumeBeforeMute;
-
-        /// <summary>
-        /// Memento that stores the sound effects volume before sound effects were muted.
-        /// </summary>
-        private float soundEffectVolumeBeforeMute;
-
-        /// <summary>
-        /// Current music volume.
-        /// </summary>
-        public float MusicVolume;
-
-        /// <summary>
-        /// Current sound effects volume.
-        /// </summary>
-        public float SoundEffectVolume;
-
-        /// <summary>
-        /// Stores the previous scene name.
-        /// </summary>
-        private SceneType previousGameState;
+        private SceneType currentScene;
 
         /// <summary>
         /// Queue of music tracks to be played by the audio manager.
@@ -134,14 +109,17 @@ namespace SEE.Audio
         private static AudioManagerImpl instance = null;
 
         /// <summary>
-        /// Stores the current state of the music player.
-        /// </summary>
-        private bool musicPaused = false;
-
-        /// <summary>
         /// Audio source used for playing sound effects.
         /// </summary>
         private AudioSource soundEffectPlayer;
+
+        /// <summary>The cached menu click clip.</summary>
+        private AudioClip menuClick;
+
+        /// <summary>
+        /// Stores the current state of the music player.
+        /// </summary>
+        private bool musicPaused = false;
 
         /// <summary>
         /// Get the singleton instance.
@@ -149,7 +127,7 @@ namespace SEE.Audio
         /// <returns>The AudioManager singleton instance.</returns>
         public static AudioManagerImpl Instance()
         {
-            return instance;
+            return instance != null ? instance : null;
         }
 
         /// <summary>
@@ -159,21 +137,20 @@ namespace SEE.Audio
         {
             PlayerObject.AddComponent<AudioSource>();
             musicPlayer = PlayerObject.GetComponent<AudioSource>();
-            MusicVolume = DefaultMusicVolume;
-            SoundEffectVolume = DefaultSoundEffectVolume;
             musicPlayer.volume = MusicVolume;
+            musicPlayer.mute = MusicMuted;
         }
 
         /// <summary>
         /// Default MonoBehaviour method, executed when the object is created.
         /// Initializes a global audio player and starts the lobby music.
         /// </summary>
-        public void Start()
+        private void Start()
         {
             instance = this; // required since a mono behaviour object cannot be instantiated.
             AttachAudioPlayer();
             InitializeSoundEffectPlayer();
-            previousGameState = SceneContext.GetSceneType(SceneManager.GetActiveScene());
+            currentScene = SceneContext.GetSceneType(SceneManager.GetActiveScene());
             QueueMusic();
         }
 
@@ -183,7 +160,8 @@ namespace SEE.Audio
         private void InitializeSoundEffectPlayer()
         {
             soundEffectPlayer = PlayerObject.AddComponent<AudioSource>();
-            soundEffectPlayer.volume = SoundEffectVolume;
+            soundEffectPlayer.volume = SoundEffectsVolume;
+            soundEffectPlayer.mute = SoundEffectsMuted;
         }
 
         /// <summary>
@@ -192,7 +170,7 @@ namespace SEE.Audio
         /// plays music according to the loaded scene.
         /// Also ensures that sound effects that should be played are played.
         /// </summary>
-        public void Update()
+        private void Update()
         {
             if (CheckSceneChanged())
             {
@@ -221,7 +199,7 @@ namespace SEE.Audio
             ISet<AudioGameObject> removedElements = new HashSet<AudioGameObject>();
             foreach (AudioGameObject audioGameObject in soundEffectGameObjects)
             {
-                if (audioGameObject.AttachedObject == null || audioGameObject.EmptyQueue())
+                if (audioGameObject.AttachedObject == null || audioGameObject.IsQueueEmpty())
                 {
                     removedElements.Add(audioGameObject);
                 }
@@ -272,10 +250,10 @@ namespace SEE.Audio
         /// <returns>True if the scene was changed, false otherwise.</returns>
         private bool CheckSceneChanged()
         {
-            SceneType currentScene = SceneContext.GetSceneType(SceneManager.GetActiveScene());
-            if (currentScene != previousGameState)
+            SceneType newScene = SceneContext.GetSceneType(SceneManager.GetActiveScene());
+            if (newScene != currentScene)
             {
-                previousGameState = currentScene;
+                currentScene = newScene;
                 return true;
             }
             return false;
@@ -287,33 +265,77 @@ namespace SEE.Audio
         private void TriggerVolumeChanges()
         {
             musicPlayer.volume = MusicVolume;
-            soundEffectPlayer.volume = SoundEffectVolume;
+            musicPlayer.mute = MusicMuted;
+            soundEffectPlayer.volume = SoundEffectsVolume;
+            soundEffectPlayer.mute = SoundEffectsMuted;
             foreach (AudioGameObject audioGameObject in soundEffectGameObjects)
             {
-                audioGameObject.ChangeVolume(SoundEffectVolume);
+                audioGameObject.Volume = SoundEffectsVolume;
+                audioGameObject.Mute = SoundEffectsMuted;
             }
         }
 
-        /// <summary>
-        /// Decreases music volume by 10%.
-        /// </summary>
-        public void DecreaseMusicVolume()
+        #region IAudioManager Members
+
+        /// <inheritdoc />
+        public float MusicVolume
         {
-            if (MusicVolume > 0.1f)
+            get => UserSetting.Instance.Audio.MusicVolume;
+            set
             {
-                MusicVolume -= 0.1f;
+                UserSetting.Instance.Audio.MusicVolume = Mathf.Clamp(value, 0f, 1f);
                 TriggerVolumeChanges();
             }
         }
 
-        /// <summary>
-        /// Decreases sound effect volume by 10%.
-        /// </summary>
-        public void DecreaseSoundEffectVolume()
+        /// <inheritdoc />
+        public float SoundEffectsVolume
         {
-            if (SoundEffectVolume > 0.1f)
+            get => UserSetting.Instance.Audio.SoundEffectsVolume;
+            set
             {
-                SoundEffectVolume -= 0.1f;
+                UserSetting.Instance.Audio.SoundEffectsVolume = Mathf.Clamp(value, 0f, 1f);
+                TriggerVolumeChanges();
+            }
+        }
+
+        /// <inheritdoc />
+        public bool MusicMuted
+        {
+            get => UserSetting.Instance.Audio.MusicMuted;
+            set
+            {
+                UserSetting.Instance.Audio.MusicMuted = value;
+                TriggerVolumeChanges();
+                if (value)
+                {
+                    PauseMusic();
+                }
+                else
+                {
+                    ResumeMusic();
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public bool SoundEffectsMuted
+        {
+            get => UserSetting.Instance.Audio.SoundEffectsMuted;
+            set
+            {
+                UserSetting.Instance.Audio.SoundEffectsMuted = value;
+                TriggerVolumeChanges();
+            }
+        }
+
+        /// <inheritdoc />
+        public bool RemoteSoundEffectsMuted
+        {
+            get => UserSetting.Instance.Audio.RemoteSoundEffectsMuted;
+            set
+            {
+                UserSetting.Instance.Audio.RemoteSoundEffectsMuted = value;
                 TriggerVolumeChanges();
             }
         }
@@ -332,62 +354,7 @@ namespace SEE.Audio
             musicPlayer.clip = musicQueue.Dequeue();
         }
 
-        /// <summary>
-        /// Queues music based on the loaded scene.
-        /// </summary>
-        private void QueueMusic()
-        {
-            QueueMusic(previousGameState);
-        }
-
-        /// <summary>
-        /// Increase music volume by 10%.
-        /// </summary>
-        public void IncreaseMusicVolume()
-        {
-            if (MusicVolume <= 0.9f)
-            {
-                MusicVolume += 0.1f;
-                TriggerVolumeChanges();
-            }
-        }
-
-        /// <summary>
-        /// Increase sound effect volume by 10%.
-        /// </summary>
-        public void IncreaseSoundEffectVolume()
-        {
-            if (SoundEffectVolume <= 0.9f)
-            {
-                SoundEffectVolume += 0.1f;
-                TriggerVolumeChanges();
-            }
-        }
-
-        /// <summary>
-        /// Mutes the music.
-        /// </summary>
-        public void MuteMusic()
-        {
-            musicVolumeBeforeMute = MusicVolume;
-            MusicVolume = 0;
-            TriggerVolumeChanges();
-            PauseMusic();
-        }
-
-        /// <summary>
-        /// Mutes sound effects.
-        /// </summary>
-        public void MuteSoundEffects()
-        {
-            soundEffectVolumeBeforeMute = SoundEffectVolume;
-            SoundEffectVolume = 0;
-            TriggerVolumeChanges();
-        }
-
-        /// <summary>
-        /// Pauses the music player.
-        /// </summary>
+        /// <inheritdoc />
         public void PauseMusic()
         {
             if (musicPlayer.isPlaying)
@@ -397,121 +364,7 @@ namespace SEE.Audio
             }
         }
 
-        /// <summary>
-        /// Adds a new music track to the music queue.
-        /// </summary>
-        /// <param name="sceneType">The current type of scene.</param>
-        public void QueueMusic(SceneType sceneType)
-        {
-            musicQueue.Enqueue(GetAudioClipFromMusicName(sceneType == SceneType.Lobby ? Music.LobbySound : Music.WorldSound));
-        }
-
-        /// <summary>
-        /// Public API method for playing sound effects.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        public static void EnqueueSoundEffect(SoundEffect soundEffect)
-        {
-            if (instance != null)
-            {
-                AudioManagerImpl.Instance().QueueSoundEffect(soundEffect);
-            }
-        }
-
-        /// <summary>
-        /// Public API method for playing sound effects.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        /// <param name="sourceObject">The object the sound should eminate from.</param>
-        public static void EnqueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject)
-        {
-            if (instance != null)
-            {
-                if (sourceObject == null)
-                {
-                    EnqueueSoundEffect(soundEffect);
-                    return;
-                }
-                AudioManagerImpl.Instance().QueueSoundEffect(soundEffect, sourceObject);
-            }
-        }
-
-        /// <summary>
-        /// Public API method for playing sound effects.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        /// <param name="sourceObject">The object the sound should eminate from.</param>
-        /// <param name="sentToClients">Whether the sound effect should be propagated to other players.</param>
-        public static void EnqueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject, bool sentToClients)
-        {
-            if (instance != null)
-            {
-                if (sourceObject == null)
-                {
-                    EnqueueSoundEffect(soundEffect);
-                    return;
-                }
-                AudioManagerImpl.Instance().QueueSoundEffect(soundEffect, sourceObject, sentToClients);
-            }
-        }
-
-        /// <summary>
-        /// Plays a new sound effect.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        public void QueueSoundEffect(SoundEffect soundEffect)
-        {
-            soundEffectPlayer.Stop();
-            soundEffectPlayer.clip = GetAudioClipFromSoundEffectName(soundEffect);
-            soundEffectPlayer.Play();
-        }
-
-        /// <summary>
-        /// Plays a new sound effect.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        /// <param name="sourceObject">The object the sound should eminate from.</param>
-        public void QueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject) {
-            if (sourceObject == null)
-            {
-                EnqueueSoundEffect(soundEffect);
-                return;
-            }
-            QueueSoundEffect(soundEffect, sourceObject, false);
-        }
-
-        /// <summary>
-        /// Plays a new sound effect.
-        /// </summary>
-        /// <param name="soundEffect">The sound effect to play.</param>
-        /// <param name="sourceObject">The object the sound should eminate from.</param>
-        /// <param name="sendToClients">Whether the sound effect should be propagated to other players.</param>
-        public void QueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject, bool sendToClients)
-        {
-            AudioGameObject controlObject = null;
-            foreach (AudioGameObject audioGameObject in soundEffectGameObjects)
-            {
-                if (audioGameObject.HasAudioListenerAttached(sourceObject))
-                {
-                    controlObject = audioGameObject;
-                    break;
-                }
-            }
-            if (controlObject == null)
-            {
-                controlObject = new AudioGameObject(sourceObject, SoundEffectVolume);
-                soundEffectGameObjects.Add(controlObject);
-            }
-            controlObject.EnqueueSoundEffect(GetAudioClipFromSoundEffectName(soundEffect));
-            if (!sendToClients && previousGameState != SceneType.Lobby)
-            {
-                new SoundEffectNetAction(soundEffect, sourceObject.name).Execute();
-            }
-        }
-
-        /// <summary>
-        /// Resumes music after it was paused.
-        /// </summary>
+        /// <inheritdoc />
         public void ResumeMusic()
         {
             if (!musicPlayer.isPlaying)
@@ -521,25 +374,106 @@ namespace SEE.Audio
             }
         }
 
+        #endregion IAudioManager Members
+
+        #region Public Methods
+
         /// <summary>
-        /// Unmutes music.
+        /// Public API method for playing sound effects.
         /// </summary>
-        public void UnmuteMusic()
+        /// <param name="soundEffect">The sound effect to play.</param>
+        /// <param name="sentToClients">Whether the sound effect should be propagated to other players.</param>
+        public static void EnqueueSoundEffect(SoundEffect soundEffect, bool sentToClients = false)
         {
-            MusicVolume = musicVolumeBeforeMute;
-            musicVolumeBeforeMute = 0;
-            TriggerVolumeChanges();
-            ResumeMusic();
+            if (instance != null)
+            {
+                AudioManagerImpl.Instance().PlaySoundEffect(soundEffect);
+            }
         }
 
         /// <summary>
-        /// Unmutes sound effects.
+        /// Public API method for playing sound effects.
         /// </summary>
-        public void UnmuteSoundEffects()
+        /// <param name="soundEffect">The sound effect to play.</param>
+        /// <param name="sourceObject">The object the sound should eminate from.</param>
+        /// <param name="sendToPeers">Whether the sound effect should be propagated to other players.</param>
+        /// <param name="receivedFromPeer">Whether the sound effect was received from another player.</param>
+        public static void EnqueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject, bool sendToPeers = false, bool receivedFromPeer = false)
         {
-            SoundEffectVolume = soundEffectVolumeBeforeMute;
-            soundEffectVolumeBeforeMute = 0;
-            TriggerVolumeChanges();
+            if (instance != null)
+            {
+                if (sourceObject == null)
+                {
+                    EnqueueSoundEffect(soundEffect);
+                    return;
+                }
+                AudioManagerImpl.Instance().QueueSoundEffect(soundEffect, sourceObject, sendToPeers, receivedFromPeer);
+            }
+        }
+
+        #endregion Public Methods
+
+        /// <summary>
+        /// Plays a sound effect without specifying the object which the sound is originating from.
+        /// <para>
+        /// The GameObject used is the player object itself (ambient sound rather than directional sound is used).
+        /// </para><para>
+        /// Any currently playing sound effect is interrupted.
+        /// </para>
+        /// </summary>
+        /// <param name="soundEffect">The sound effect that should be played.</param>
+        private void PlaySoundEffect(SoundEffect soundEffect)
+        {
+            soundEffectPlayer.Stop();
+            soundEffectPlayer.clip = GetAudioClipFromSoundEffectName(soundEffect);
+            soundEffectPlayer.Play();
+        }
+
+        /// <summary>
+        /// Adds a sound effect to the sound effect queue while checking,
+        /// if the sound effect was passed from a multiplayer connected player,
+        /// or from the local game instance (to prevent endless sound effect loops).
+        /// </summary>
+        /// <param name="soundEffect">The sound effect that should be added to the sound effect queue.</param>
+        /// <param name="sourceObject">The GameObject where the sound originated from.</param>
+        /// <param name="sendToPeers">Whether the sound effect should be propagated to other players.</param>
+        /// <param name="receivedFromPeer">Whether the sound effect was received from another player.</param>
+        private void QueueSoundEffect(SoundEffect soundEffect, GameObject sourceObject, bool sendToPeers = false, bool receivedFromPeer = false)
+        {
+            if (receivedFromPeer && RemoteSoundEffectsMuted)
+            {
+                return;
+            }
+
+            AudioGameObject controlObject = soundEffectGameObjects.FirstOrDefault(x => x.AttachedObject == sourceObject);
+            if (controlObject == null)
+            {
+                controlObject = new AudioGameObject(sourceObject, SoundEffectsVolume, UserSetting.Instance.Audio.SoundEffectsMuted);
+                soundEffectGameObjects.Add(controlObject);
+            }
+            controlObject.EnqueueSoundEffect(GetAudioClipFromSoundEffectName(soundEffect));
+
+            if (sendToPeers && !receivedFromPeer && currentScene != SceneType.Lobby)
+            {
+                new SoundEffectNetAction(sourceObject.name, soundEffect).Execute();
+            }
+        }
+
+        /// <summary>
+        /// Queues music based on the loaded scene.
+        /// </summary>
+        private void QueueMusic()
+        {
+            QueueMusic(currentScene);
+        }
+
+        /// <summary>
+        /// Adds a new music track to the music queue.
+        /// </summary>
+        /// <param name="sceneType">The current type of scene.</param>
+        private void QueueMusic(SceneType sceneType)
+        {
+            musicQueue.Enqueue(GetAudioClipFromMusicName(sceneType == SceneType.Lobby ? Music.LobbySound : Music.WorldSound));
         }
 
         /// <summary>
@@ -562,6 +496,7 @@ namespace SEE.Audio
         private AudioClip GetAudioClipFromSoundEffectName(SoundEffect soundEffect) => soundEffect switch
         {
             SoundEffect.ClickSound => ClickSoundEffect,
+            SoundEffect.MenuClickSound => menuClick != null ? menuClick : menuClick = Resources.Load<AudioClip>("Audio/MenuClick"),
             SoundEffect.DropSound => DropSoundEffect,
             SoundEffect.OkaySound => OkayButtonSoundEffect,
             SoundEffect.PickupSound => PickSoundEffect,

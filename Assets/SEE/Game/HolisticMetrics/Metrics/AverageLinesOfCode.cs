@@ -1,4 +1,4 @@
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.City;
 using UnityEngine;
 
@@ -12,13 +12,13 @@ namespace SEE.Game.HolisticMetrics.Metrics
         /// <summary>
         /// This const contains the name of the attribute we will try to get for each node, the lines of code metric.
         /// </summary>
-        private const string attributeName = SEE.DataModel.DG.Metrics.Prefix + "Lines.LOC";
+        private const string attributeName = SEE.Graphs.Metrics.Prefix + "Lines.LOC";
 
         /// <summary>
         /// Calculates the average lines of code for the nodes of the given <paramref name="city"/>.
         /// </summary>
-        /// <param name="city">The city for which to calculate the average lines of code</param>
-        /// <returns>The average lines of code of the given <paramref name="city"/></returns>
+        /// <param name="city">The city for which to calculate the average lines of code.</param>
+        /// <returns>The average lines of code of the given <paramref name="city"/>.</returns>
         internal override MetricValue Refresh(AbstractSEECity city)
         {
             base.Refresh(city);

@@ -1,7 +1,7 @@
 ﻿using System.Linq;
-using Michsky.UI.ModernUIPack;
+using Michsky.MUIP;
 using MoreLinq;
-using SEE.GO;
+using SEE.Extensions;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -17,13 +17,13 @@ namespace SEE.UI.Menu
     {
         /// <summary>
         /// Prefab for the list containing the menu entries.
-        /// Can be <code>null</code> if a game object can be found at <see cref="EntryListPath"/>.
+        /// Can be null if a game object can be found at <see cref="EntryListPath"/>.
         /// </summary>
         protected virtual string EntryListPrefab => $"{UIPrefabFolder}MenuEntries";
 
         /// <summary>
         /// Prefab for each menu entry.
-        /// Required components: ButtonManagerBasic, PointerHelper and Image.
+        /// Required components: ButtonManager, PointerHelper and Image.
         /// </summary>
         protected virtual string EntryPrefab => $"{UIPrefabFolder}Button";
 
@@ -42,7 +42,7 @@ namespace SEE.UI.Menu
         /// <summary>
         /// The content game object.
         /// </summary>
-        protected GameObject Content { get; private set; }
+        public GameObject Content { get; private set; }
 
         /// <summary>
         /// The entry list game object.
@@ -113,7 +113,7 @@ namespace SEE.UI.Menu
 
             // title and icon
             button.name = entry.Title;
-            ButtonManagerBasic buttonManager = button.MustGetComponent<ButtonManagerBasic>();
+            ButtonManager buttonManager = button.MustGetComponent<ButtonManager>();
             TextMeshProUGUI iconText = button.transform.Find("Icon").gameObject.MustGetComponent<TextMeshProUGUI>();
             buttonManager.buttonText = entry.Title;
             iconText.text = entry.Icon.ToString();
@@ -129,7 +129,7 @@ namespace SEE.UI.Menu
             // adds clickEvent listener or show that button is disabled
             if (entry.Enabled)
             {
-                buttonManager.clickEvent.AddListener(() => SelectEntry(entry));
+                buttonManager.onClick.AddListener(() => SelectEntry(entry));
             }
             else
             {
@@ -164,6 +164,7 @@ namespace SEE.UI.Menu
         /// </summary>
         protected virtual void UpdateCloseButton()
         {
+            MenuManager.showConfirmButton = AllowNoSelection;
             if (MenuManager.confirmButton != null)
             {
                 MenuManager.confirmButton.gameObject.SetActive(AllowNoSelection);

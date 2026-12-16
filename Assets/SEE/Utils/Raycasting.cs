@@ -1,12 +1,19 @@
-﻿using System.Collections.Generic;
-using SEE.Controls;
-using SEE.DataModel.DG;
-using SEE.GO;
+﻿using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Assertions;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
+using SEE.Controls;
+using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.UI;
+using SEE.UserSettings;
 using SEE.XR;
 
 namespace SEE.Utils
@@ -18,7 +25,9 @@ namespace SEE.Utils
     {
         None, // Neither a node nor an edge was hit.
         Node, // A node was hit.
-        Edge // An edge was hit.
+        Edge, // An edge was hit.
+        Author, // An author of a file for code cities representing repository data was hit.
+        Auxiliary, // An auxiliary object was hit, such as a resize handle or a rotation handle
     }
 
     /// <summary>
@@ -26,6 +35,12 @@ namespace SEE.Utils
     /// </summary>
     public static class Raycasting
     {
+        /// <summary>
+        /// Maximal interaction distance.
+        /// </summary>
+        [Tooltip("Maximal interaction distance (World Units).")]
+        public const float InteractionRadius = 3.0f;
+
         /// <summary>
         /// Number of raycast hits we can store in the buffer for <see cref="RaycastLowestNode"/>.
         /// </summary>
@@ -57,25 +72,34 @@ namespace SEE.Utils
         /// </para>
         /// </summary>
         /// <param name="raycastHit">The hit object.</param>
-        /// <param name="nodeRef">The hit graph element if <code>None</code> is not returned.</param>
-        /// <returns>if no GUI element is hit, but a GameObject with either
+        /// <param name="nodeRef">The hit graph element if None is not returned.</param>
+        /// <param name="requireInteractable">If true, only raycasts against <see cref="InteractableObject"/>s
+        /// on the interactable layer. Passing false usually excludes objects outside their portal.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>If no GUI element is hit, but a GameObject with either
         /// an attached <see cref="NodeRef"/> or <see cref="EdgeRef"/> is hit, then
         /// <see cref="HitGraphElement.Node"/> or <see cref="HitGraphElement.Edge"/>,
         /// respectively, is returned. Otherwise if a GUI element is hit or if the
         /// hit game object has neither a <see cref="NodeRef"/> nor an <see cref="EdgeRef"/>
         /// attached, <see cref="HitGraphElement.None"/> is returned.
         /// </returns>
-        public static HitGraphElement RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef elementRef)
+        public static HitGraphElement RaycastGraphElement(
+                out RaycastHit raycastHit,
+                out GraphElementRef elementRef,
+                bool requireInteractable = true,
+                float maxDistance = InteractionRadius)
         {
-            if (((SceneSettings.InputType == PlayerInputType.DesktopPlayer && !IsMouseOverGUI()) || SceneSettings.InputType == PlayerInputType.VRPlayer) && Physics.Raycast(UserPointsTo(), out RaycastHit hit))
+            RaycastHit actualHit;
+            int layerMask = requireInteractable ? Layers.InteractableGraphObjectsLayerMask : Layers.GraphObjectsLayerMask;
+            if (!IsMouseOverGUI() && Physics.Raycast(UserPointsTo(), out actualHit, maxDistance, layerMask))
             {
-                raycastHit = hit;
-                if (hit.transform.TryGetComponent(out NodeRef nodeRef))
+                raycastHit = actualHit;
+                if (raycastHit.transform.TryGetComponent(out NodeRef nodeRef))
                 {
                     elementRef = nodeRef;
                     return HitGraphElement.Node;
                 }
-                else if (hit.transform.TryGetComponent(out EdgeRef edgeRef))
+                else if (raycastHit.transform.TryGetComponent(out EdgeRef edgeRef))
                 {
                     elementRef = edgeRef;
                     return HitGraphElement.Edge;
@@ -99,48 +123,55 @@ namespace SEE.Utils
         /// Returns true if the mouse is not over any GUI element and if anything was hit.
         /// <paramref name="raycastHit"/> will be set, if true is returned.
         /// </summary>
-        /// <param name="raycastHit">hit object if true is returned, undefined otherwise</param>
-        /// <param name="maxDistance">how far the ray cast may reach; anything farther away
-        /// cannot be hit</param>
-        /// <returns>true if the mouse is not over any GUI element and if anything was hit</returns>
-        public static bool RaycastAnything(out RaycastHit raycastHit, float maxDistance = float.PositiveInfinity)
+        /// <param name="raycastHit">Hit object if true is returned, undefined otherwise.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>True if the mouse is not over any GUI element and if anything was hit.</returns>
+        public static bool RaycastAnything(out RaycastHit raycastHit, float maxDistance = InteractionRadius)
         {
             raycastHit = new RaycastHit();
             Physics.queriesHitBackfaces = true;
-            if (SceneSettings.InputType == PlayerInputType.DesktopPlayer)
-            {
-                return !IsMouseOverGUI() && Physics.Raycast(UserPointsTo(), out raycastHit, maxDistance);
-            }
-            else
-            {
-                return Physics.Raycast(UserPointsTo(), out raycastHit, maxDistance);
-            }
+            return !IsMouseOverGUI() && Physics.Raycast(UserPointsTo(), out raycastHit, maxDistance);
         }
 
         /// <summary>
         /// Raycasts the scene from the camera in the direction the mouse is pointing and chooses the
         /// node that is the lowest one in the node hierarchy, if considered relevant for a hit.
         /// More precisely, the lowest one is that one with the greatest value of the node attribute
-        /// <c>Level</c>, where <c>Level</c> counting starts at the root and increases downward into the tree.
+        /// Level, where Level counting starts at the root and increases downward into the tree.
         ///
         /// <para>
-        /// If <paramref name="referenceNode"/> equals <c>null</c>, all nodes are considered relevant.
+        /// If <paramref name="referenceNode"/> equals null, all nodes are considered relevant.
         /// Otherwise a node is considered relevant if it is in the same graph as
         /// <paramref name="referenceNode"/> and neither <paramref name="referenceNode"/> itself nor
         /// any of its descendants in the node hierarchy in the underlying graph.
         /// </para>
         /// </summary>
-        /// <param name="raycastHit">hit object of lowest node if true is returned, null otherwise</param>
-        /// <param name="hitNode">lowest node if true is returned, null otherwise</param>
-        /// <param name="referenceNode">if given, all nodes which are not in the same graph as
-        /// <paramref name="referenceNode"/> as well as itself will not be considered when sorting raycast results.
-        /// </param>
-        /// <returns>true if the mouse was over at least one node fulfilling the criteria; only then
-        /// <paramref name="hitNode"/> and <paramref name="raycastHit"/> are defined</returns>
-        public static bool RaycastLowestNode(out RaycastHit? raycastHit, out Node hitNode, NodeRef referenceNode = null)
+        /// <param name="raycastHit">Hit object of lowest node if true is returned, null otherwise.</param>
+        /// <param name="hitNode">Lowest node if true is returned, null otherwise.</param>
+        /// <param name="referenceNode">If given, all nodes which are not in the same graph as
+        /// <paramref name="referenceNode"/> as well as itself will not be considered when sorting raycast results.</param>
+        /// <param name="requireInteractable">If true, only raycasts against <see cref="InteractableObject"/>s
+        /// on the interactable layer. Passing false usually excludes objects outside their portal.</param>
+        /// /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>True if the mouse was over at least one node fulfilling the criteria; only then
+        /// <paramref name="hitNode"/> and <paramref name="raycastHit"/> are defined.</returns>
+        public static bool RaycastLowestNode(
+                out RaycastHit? raycastHit,
+                out Node hitNode,
+                NodeRef referenceNode = null,
+                bool requireInteractable = true,
+                float maxDistance = InteractionRadius)
         {
             RaycastHit[] hits = new RaycastHit[raycastBufferSize];
-            int numberOfHits = Physics.RaycastNonAlloc(UserPointsTo(), hits);
+            int numberOfHits;
+            if (requireInteractable)
+            {
+                numberOfHits = Physics.RaycastNonAlloc(UserPointsTo(), hits, maxDistance, Layers.InteractableGraphObjectsLayerMask);
+            }
+            else
+            {
+                numberOfHits = Physics.RaycastNonAlloc(UserPointsTo(), hits, maxDistance);
+            }
             if (numberOfHits == raycastBufferSize)
             {
                 Debug.LogWarning("We possibly got more hits than buffer space is available.\n");
@@ -160,31 +191,30 @@ namespace SEE.Utils
                 }
 
                 // Is it a node at all?
-                NodeRef hitNodeRef = hit.transform.GetComponent<NodeRef>();
-                if (hitNodeRef == null || hitNodeRef.Value == null)
+                if (!hit.transform.gameObject.TryGetNode(out Node candidateNode))
                 {
                     continue;
                 }
 
                 // Is it in the same graph as the reference node, if present?
-                if (referenceNode == null || referenceNode.Value == null || hitNodeRef.Value.ItsGraph != referenceNode.Value.ItsGraph)
+                if (referenceNode == null || referenceNode.Value == null || candidateNode.ItsGraph != referenceNode.Value.ItsGraph)
                 {
                     continue;
                 }
 
                 // Have we found a node deeper into the tree than the current hitNode?
-                if (hitNode != null && hitNode.Level >= hitNodeRef.Value.Level)
+                if (hitNode != null && hitNode.Level >= candidateNode.Level)
                 {
                     continue;
                 }
 
                 // Check whether descendants are to be ignored and if so, whether the hit node is a descendant
-                if (referenceNode != null && hitNodeRef.Value.IsDescendantOf(referenceNode.Value))
+                if (referenceNode != null && candidateNode.IsDescendantOf(referenceNode.Value))
                 {
                     continue;
                 }
 
-                hitNode = hitNodeRef.Value;
+                hitNode = candidateNode;
                 raycastHit = hit;
             }
             return hitNode != null;
@@ -192,65 +222,185 @@ namespace SEE.Utils
 
         /// <summary>
         /// Raycasts against <see cref="InteractableObject"/>s and outputs either the closest hit
-        /// or <c>null</c>, if no such hit exists.
+        /// or null, if no such hit exists.
         /// </summary>
         /// <param name="raycastHit">The raycast hit for the hit interactable object or the default value.</param>
-        /// <param name="obj">The hit object or <c>null</c>.</param>
+        /// <param name="io">The hit object or null.</param>
+        /// <param name="requireInteractable">If true, raycasts using <see cref="Layers.InteractableGraphObjectsLayerMask"/>,
+        /// else <see cref="Layers.GraphObjectsLayerMask"/>.
+        /// Passing false usually excludes objects outside their portal.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
         /// <returns>The corresponding enum value for the hit.</returns>
-        public static HitGraphElement RaycastInteractableObject(out RaycastHit raycastHit, out InteractableObject obj)
+        public static HitGraphElement RaycastInteractableObject(
+                out RaycastHit raycastHit,
+                out InteractableObject io,
+                bool requireInteractable = true,
+                float maxDistance = InteractionRadius)
         {
-            HitGraphElement result = HitGraphElement.None;
-
-            static HitGraphElement DetermineHit(InteractableObject element)
+            int layer = requireInteractable ? Layers.InteractableGraphObjectsLayerMask : Layers.GraphObjectsLayerMask;
+            if (RaycastInteractableObjectBase(out RaycastHit hit, out InteractableObjectBase obj, layer, maxDistance)
+                && obj is InteractableObject interactableObject)
             {
-                HitGraphElement result = element.GraphElemRef.Elem switch
+                raycastHit = hit;
+                io = interactableObject;
+                if (obj is InteractableGraphElement graphElement)
                 {
-                    null => HitGraphElement.None,
-                    Node => HitGraphElement.Node,
-                    Edge => HitGraphElement.Edge,
-                    _ => throw new System.ArgumentOutOfRangeException()
-                };
-                return result;
+                    return graphElement.GraphElemRef.Elem switch
+                    {
+                        null => HitGraphElement.None,
+                        Node => HitGraphElement.Node,
+                        Edge => HitGraphElement.Edge,
+                        _ => throw new System.ArgumentOutOfRangeException()
+                    };
+                }
+                else if (obj is InteractableAuxiliaryObject)
+                {
+                    return HitGraphElement.Auxiliary;
+                }
+                else if (obj is InteractableAuthor)
+                {
+                    return HitGraphElement.Author;
+                }
             }
+            raycastHit = hit;
+            io = null;
+            return HitGraphElement.None;
+        }
+
+        /// <summary>
+        /// Raycasts against <see cref="InteractableAuxiliaryObject"/>s and outputs either the closest hit
+        /// or null, if no such hit exists.
+        /// </summary>
+        /// <param name="raycastHit">The raycast hit for the hit interactable object or the default value.</param>
+        /// <param name="io">The hit object or null.</param>
+        /// <param name="requireInteractable">If true, raycasts using <see cref="Layers.InteractableAuxiliaryObjectsLayerMask"/>,
+        /// else <see cref="Layers.AuxiliaryObjectsLayerMask"/>.
+        /// Passing false usually excludes objects outside their portal.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>True, if a hit exists, false otherwise.</returns>
+        public static bool RaycastInteractableAuxiliaryObject(
+                out RaycastHit raycastHit,
+                out InteractableAuxiliaryObject io,
+                bool requireInteractable = true,
+                float maxDistance = InteractionRadius)
+        {
+            int layer = requireInteractable ? Layers.InteractableAuxiliaryObjectsLayerMask : Layers.AuxiliaryObjectsLayerMask;
+            if (RaycastInteractableObjectBase(out RaycastHit hit, out InteractableObjectBase obj, layer, maxDistance)
+                    && obj is InteractableAuxiliaryObject)
+            {
+                raycastHit = hit;
+                io = (InteractableAuxiliaryObject)obj;
+                return true;
+            }
+            raycastHit = hit;
+            io = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Raycasts against <see cref="InteractableObjectBase"/>s and outputs either the closest hit
+        /// or null, if no such hit exists.
+        /// </summary>
+        /// <param name="raycastHit">The raycast hit for the hit interactable object or the default value.</param>
+        /// <param name="io">The hit object or null.</param>
+        /// <param name="requireInteractable">If true, raycasts using <see cref="Layers.InteractableObjectsLayerMask"/>,
+        /// else <see cref="Layers.NonInteractableObjectsLayerMask"/>.
+        /// Passing false usually excludes objects outside their portal.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>True, if a hit exists, false otherwise.</returns>
+        public static bool RaycastInteractableObjectBase(
+                out RaycastHit raycastHit,
+                out InteractableObjectBase io,
+                bool requireInteractable = true,
+                float maxDistance = InteractionRadius)
+        {
+            int layerMask = requireInteractable ? Layers.InteractableObjectsLayerMask : Layers.AnyInteractableObjectsLayerMask;
+            return RaycastInteractableObjectBase(out raycastHit, out io, layerMask, maxDistance);
+        }
+
+        /// <summary>
+        /// Raycasts against <see cref="InteractableObjectBase"/>s and outputs either the closest hit
+        /// or null, if no such hit exists.
+        /// </summary>
+        /// <param name="raycastHit">The raycast hit for the hit interactable object or the default value.</param>
+        /// <param name="io">The hit object or null.</param>
+        /// <param name="layerMask">
+        /// The layer mask to raycast against, defaults to <see cref="Layers.InteractableObjectsLayerMask"/>.</param>
+        /// <param name="maxDistance">The maximum distance to raycast, defaults to <see cref="InteractionRadius"/>.</param>
+        /// <returns>True, if a hit exists, false otherwise.</returns>
+        public static bool RaycastInteractableObjectBase(
+                out RaycastHit raycastHit,
+                out InteractableObjectBase io,
+                int? layerMask,
+                float maxDistance = InteractionRadius)
+        {
+            layerMask ??= Layers.InteractableObjectsLayerMask;
 
             raycastHit = new RaycastHit();
-            obj = null;
-            if (SceneSettings.InputType == PlayerInputType.VRPlayer)
+            io = null;
+
+            if (IsMouseOverGUI())
             {
-                if (XRSEEActions.RayInteractor.TryGetCurrent3DRaycastHit(out RaycastHit ray))
+                return false;
+            }
+
+            if (Physics.Raycast(UserPointsTo(), out RaycastHit hit, maxDistance, layerMask.Value))
+            {
+                raycastHit = hit;
+                if (hit.transform.TryGetComponent(out InteractableObjectBase obj))
                 {
-                    raycastHit = ray;
-                    if (ray.transform.TryGetComponent(out InteractableObject io))
-                    {
-                        result = DetermineHit(io);
-                        obj = io;
-                    }
+                    io = obj;
+                    return true;
                 }
             }
-            else
+            return false;
+        }
+
+        /// <summary>
+        /// Checks for windows drawn with Unity's immediate-mode GUI (<c>OnGUI</c>), which the
+        /// <see cref="EventSystem"/> does not know about. Each returns true if the mouse is over
+        /// such a window, so that clicks and scrolling on it do not also reach the code city.
+        /// </summary>
+        internal static event Func<bool> MouseOverImmediateModeGUI;
+
+        /// <summary>Whether any of the <see cref="MouseOverImmediateModeGUI"/> checks is true.</summary>
+        /// <returns>True if the mouse is over an immediate-mode GUI window.</returns>
+        private static bool IsMouseOverImmediateModeGUI()
+        {
+            if (MouseOverImmediateModeGUI == null)
             {
-                if (!IsMouseOverGUI() && Physics.Raycast(UserPointsTo(), out RaycastHit hit))
+                return false;
+            }
+            foreach (Delegate check in MouseOverImmediateModeGUI.GetInvocationList())
+            {
+                if (((Func<bool>)check)())
                 {
-                    raycastHit = hit;
-                    if (hit.transform.TryGetComponent(out InteractableObject io))
-                    {
-                        result = DetermineHit(io);
-                        obj = io;
-                    }
+                    return true;
                 }
             }
-            return result;
+            return false;
         }
 
         /// <summary>
         /// Whether the mouse currently hovers over a GUI element.
-        ///
+        /// <para>
         /// Note: If no <see cref="EventSystem"/> exists in the scene, internal calls will fail
-        /// and <c>false</c> will be returned.
+        /// and false will be returned.
+        /// </para><para>
+        /// Note: If <see cref="SceneSettings.InputType"/> is not <see cref="PlayerInputType.DesktopPlayer"/>, this method will always return false.
+        /// </para>
         /// </summary>
         /// <returns>Whether the mouse currently hovers over a GUI element.</returns>
         public static bool IsMouseOverGUI()
         {
+            if (UserSetting.Instance.InputType != PlayerInputType.DesktopPlayer)
+            {
+                return false;
+            }
+            if (IsMouseOverImmediateModeGUI())
+            {
+                return true;
+            }
             InputSystemUIInputModule inputModule = EventSystem.current.currentInputModule as InputSystemUIInputModule;
             if (inputModule == null)
             {
@@ -261,8 +411,13 @@ namespace SEE.Utils
             {
                 Assert.IsNotNull(Mouse.current);
                 GameObject lastGameObject = inputModule.GetLastRaycastResult(Mouse.current.deviceId).gameObject;
-                return lastGameObject != null && lastGameObject.layer == uiLayer
-                                              && !ignoredUINames.Contains(lastGameObject.name);
+                /// Prevent wrong IsMouseOverGUI() state when a newly created child object (e.g.,
+                /// a ripple from ButtonManagerBasicIcon with useRipple enabled) does not have
+                /// the UI layer. In this case, also check parent objects for the UI layer or UI canvas name.
+                return lastGameObject != null && !ignoredUINames.Contains(lastGameObject.name)
+                    && (lastGameObject.layer == uiLayer
+                        || lastGameObject.HasParentWithLayer(uiLayer)
+                        || lastGameObject.FindParentWithName(UICanvas.Canvas.name) != null);
             }
         }
 
@@ -273,7 +428,11 @@ namespace SEE.Utils
         /// <param name="hit">Whether the clipping plane was hit.</param>
         /// <param name="hitInsideClippingArea">Whether the clipping plane was hit inside of its clipping area.</param>
         /// <param name="hitPointOnPlane">The hit position on the plane or <see cref="Vector3.zero"/>, if the plane was not hit.</param>
-        public static void RaycastClippingPlane(GO.Plane clippingPlane, out bool hit, out bool hitInsideClippingArea, out Vector3 hitPointOnPlane)
+        public static void RaycastClippingPlane(
+                Cities.Plane clippingPlane,
+                out bool hit,
+                out bool hitInsideClippingArea,
+                out Vector3 hitPointOnPlane)
         {
             Ray ray = UserPointsTo();
             UnityEngine.Plane raycastPlane = new(Vector3.up, clippingPlane.transform.position);
@@ -300,14 +459,15 @@ namespace SEE.Utils
         /// <summary>
         /// Raycasts against the given <paramref name="plane"/>. If the plane is hit, <paramref name="hit"/>
         /// contains the co-ordinates of the location where the raycast hit the <paramref name="plane"/>
-        /// and <c>true</c> is returned. If the plane is not hit, <c>false</c> is returned and <paramref name="hit"/>
+        /// and true is returned. If the plane is not hit, false is returned and <paramref name="hit"/>
         /// will be <see cref="Vector3.positiveInfinity"/>.
         /// </summary>
         /// <param name="plane">The plane to raycast against.</param>
         /// <param name="hit">The hit point on the plane or <see cref="Vector3.positiveInfinity"/>,
-        /// if ray and plane are parallel.</param>
+        /// if ray and plane are parallel. Will be <see cref="Vector3.positiveInfinity"/> if
+        /// this method returns false.</param>
         /// <returns>Whether the plane was hit.</returns>
-        public static bool RaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
+        public static bool TryRaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
         {
             Ray ray = UserPointsTo();
             bool result = plane.Raycast(ray, out float enter);
@@ -319,20 +479,19 @@ namespace SEE.Utils
         /// A ray from the user's pointing device (mouse in a desktop environment,
         /// controller in VR).
         /// </summary>
-        /// <returns>ray from the user's mouse</returns>
+        /// <returns>Ray from the user's mouse.</returns>
         public static Ray UserPointsTo()
         {
-            // FIXME: We need to an interaction for VR, too.
             Camera mainCamera = MainCamera.Camera;
             Vector3 screenPoint;
-            if (SceneSettings.InputType == PlayerInputType.VRPlayer)
+            if (UserSetting.IsVR)
             {
                 XRSEEActions.RayInteractor.TryGetCurrent3DRaycastHit(out RaycastHit hit);
                 screenPoint = mainCamera.WorldToScreenPoint(hit.point);
             }
             else
             {
-                screenPoint = Input.mousePosition;
+                screenPoint = SEEInput.MousePosition;
             }
 
             return mainCamera != null

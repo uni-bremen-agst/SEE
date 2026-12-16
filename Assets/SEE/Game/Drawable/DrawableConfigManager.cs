@@ -1,5 +1,6 @@
 ﻿using SEE.Game.Drawable.Configurations;
 using SEE.Game.Drawable.ValueHolders;
+using SEE.Extensions;
 using SEE.UI.Notification;
 using SEE.Utils;
 using SEE.Utils.Config;
@@ -9,6 +10,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using SEE.Graphs.Utils;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.Drawable
 {
@@ -48,7 +51,7 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Loads a single drawable from a file at the given <paramref name="path"/>.
         /// </summary>
-        /// <param name="path">The path of the file which shall be loaded</param>
+        /// <param name="path">The path of the file which shall be loaded.</param>
         /// <returns>The drawable configuration of the loaded file.</returns>
         internal static DrawableConfig LoadDrawable(DataPath path)
         {
@@ -76,8 +79,8 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Loads all drawables from a file at the given <paramref name="path"/>.
         /// </summary>
-        /// <param name="path">The path to the file which shall be loaded</param>
-        /// <returns>A configuration that contains all drawable configurations of the file</returns>
+        /// <param name="path">The path to the file which shall be loaded.</param>
+        /// <returns>A configuration that contains all drawable configurations of the file.</returns>
         internal static DrawablesConfigs LoadDrawables(DataPath path)
         {
             DrawablesConfigs config = new();
@@ -112,8 +115,8 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Loads a drawable from a file.
         /// </summary>
-        /// <param name="fileName">The file name without the extension of the file to be loaded</param>
-        /// <returns>The loaded drawable configuraion</returns>
+        /// <param name="fileName">The file name without the extension of the file to be loaded.</param>
+        /// <returns>The loaded drawable configuraion.</returns>
         internal static DrawableConfig LoadDrawable(string fileName)
         {
             EnsureDrawableDirectoryExists(SingleConfPath);
@@ -123,7 +126,7 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Loads all drawables from a file.
         /// </summary>
-        /// <param name="fileName">The file name without the extension of the file to load</param>
+        /// <param name="fileName">The file name without the extension of the file to load.</param>
         /// <returns>The loaded configuration of the drawables from the file.</returns>
         internal static DrawablesConfigs LoadDrawables(string fileName)
         {
@@ -166,7 +169,7 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Deletes the <see cref="DrawableConfig"/> or <see cref="DrawablesConfigs"/> file with the given <paramref name="path"/>.
         /// </summary>
-        /// <param name="path">The path of the file to delete</param>
+        /// <param name="path">The path of the file to delete.</param>
         internal static void DeleteDrawables(DataPath path)
         {
             FileIO.DeleteIfExists(path.Path);
@@ -176,7 +179,7 @@ namespace SEE.Game.Drawable
         /// Creates a new drawable config instance from the given drawable.
         /// </summary>
         /// <param name="surface">The drawable surface for which a configuration is to be created.</param>
-        /// <returns>The created <see cref="DrawableConfig"/></returns>
+        /// <returns>The created <see cref="DrawableConfig"/>.</returns>
         internal static DrawableConfig GetDrawableConfig(GameObject surface)
         {
             if (surface.CompareTag(Tags.Drawable))
@@ -199,12 +202,12 @@ namespace SEE.Game.Drawable
                     order = transform.GetComponentInParent<OrderInLayerValueHolder>().OrderInLayer;
                 }
                 bool lighting = false;
-                if (GameFinder.GetHighestParent(surface).transform.GetComponentInChildren<Light>() != null)
+                if (surface.GetRootParent().transform.GetComponentInChildren<Light>() != null)
                 {
-                    lighting = GameFinder.GetHighestParent(surface).transform.GetComponentInChildren<Light>().enabled;
+                    lighting = surface.GetRootParent().transform.GetComponentInChildren<Light>().enabled;
                 }
 
-                bool visibility = GameFinder.GetHighestParent(surface).activeInHierarchy;
+                bool visibility = surface.GetRootParent().activeInHierarchy;
 
                 DrawableHolder holder = surface.GetComponent<DrawableHolder>();
 
@@ -231,7 +234,7 @@ namespace SEE.Game.Drawable
                 if (attachedObjects != null)
                 {
                     /// Creates configurations for all lines of the drawable, except the Mind Map Node borders.
-                    GameObject[] lines = GameFinder.FindAllChildrenWithTagExceptParentHasTag(attachedObjects,
+                    GameObject[] lines = attachedObjects.FindAllDescendantsWithTagExcludingSpecificParentTag(
                         Tags.Line, Tags.MindMapNode).ToArray();
                     foreach (GameObject line in lines)
                     {
@@ -240,7 +243,7 @@ namespace SEE.Game.Drawable
                     }
 
                     /// Creates configurations for all texts of the drawable, except the Mind Map Node texts.
-                    GameObject[] texts = GameFinder.FindAllChildrenWithTagExceptParentHasTag(attachedObjects,
+                    GameObject[] texts = attachedObjects.FindAllDescendantsWithTagExcludingSpecificParentTag(
                         Tags.DText, Tags.MindMapNode).ToArray();
                     foreach (GameObject text in texts)
                     {
@@ -249,8 +252,7 @@ namespace SEE.Game.Drawable
                     }
 
                     /// Creates configurations for all images of the drawable.
-                    GameObject[] images = GameFinder.FindAllChildrenWithTag(attachedObjects,
-                        Tags.Image).ToArray();
+                    GameObject[] images = attachedObjects.FindAllDescendantsWithTag(Tags.Image).ToArray();
                     foreach (GameObject image in images)
                     {
                         ImageConf imageConf = ImageConf.GetImageConf(image);
@@ -258,7 +260,7 @@ namespace SEE.Game.Drawable
                     }
 
                     /// Creates configurations for all Mind Map nodes of the drawable.
-                    IList<GameObject> nodes = GameFinder.FindAllChildrenWithTag(attachedObjects, Tags.MindMapNode);
+                    IList<GameObject> nodes = attachedObjects.FindAllDescendantsWithTag(Tags.MindMapNode);
                     nodes = nodes.OrderBy(o => o.GetComponent<MMNodeValueHolder>().Layer).ToList();
                     foreach (GameObject node in nodes)
                     {
@@ -274,8 +276,8 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Creates a new <see cref="DrawablesConfigs"/> from the given drawables.
         /// </summary>
-        /// <param name="drawables<">The drawables for which a configuration is to be created.</param>
-        /// <returns>The created <see cref="DrawablesConfigs"/></returns>
+        /// <param name="drawables">The drawables for which a configuration is to be created.</param>
+        /// <returns>The created <see cref="DrawablesConfigs"/>.</returns>
         internal static DrawablesConfigs GetDrawablesConfigs(GameObject[] drawables)
         {
             DrawablesConfigs config = new();
@@ -286,6 +288,118 @@ namespace SEE.Game.Drawable
             }
 
             return config;
+        }
+
+        /// <summary>
+        /// Saves the already prepared drawable configurations to the given file path.
+        /// This is useful when the configuration was modified before saving,
+        /// for example when only one page of a drawable surface should be saved.
+        /// </summary>
+        /// <param name="configs">The drawable configurations to save.</param>
+        /// <param name="filePath">The file path where the save file should be placed.</param>
+        internal static void SaveDrawables(DrawableConfig[] configs, DataPath filePath)
+        {
+            EnsureDrawableDirectoryExists(Path.GetDirectoryName(filePath.Path));
+            if (!Path.HasExtension(filePath.Path))
+            {
+                filePath = new DataPath(filePath.Path + Filenames.DrawableConfigExtension);
+            }
+            else if (Path.GetExtension(filePath.Path) != Filenames.DrawableConfigExtension)
+            {
+                filePath = new DataPath(Path.ChangeExtension(filePath.Path, Filenames.DrawableConfigExtension));
+            }
+
+            using ConfigWriter writer = new(filePath.Path);
+            if (configs.Length > 1)
+            {
+                DrawablesConfigs drawablesConfigs = new();
+                foreach (DrawableConfig config in configs)
+                {
+                    drawablesConfigs.Drawables.Add(config);
+                }
+                drawablesConfigs.Save(writer);
+            }
+            else
+            {
+                configs[0].Save(writer);
+            }
+
+            Debug.Log($"Saved drawable configuration to file {filePath.Path}.\n");
+        }
+
+        /// <summary>
+        /// Creates a drawable configuration that contains only one page of the given drawable surface.
+        /// The extracted page is normalized to page 0 so that it can later be loaded onto any target page.
+        /// </summary>
+        /// <param name="surface">The drawable surface from which the page should be extracted.</param>
+        /// <param name="page">The page that should be extracted.</param>
+        /// <returns>A drawable configuration containing only the selected page.</returns>
+        internal static DrawableConfig GetSinglePageConfig(GameObject surface, int page)
+        {
+            DrawableConfig source = GetDrawableConfig(surface);
+
+            DrawableConfig result = new()
+            {
+                ID = source.ID,
+                ParentID = source.ParentID,
+                Position = source.Position,
+                Rotation = source.Rotation,
+                Scale = source.Scale,
+                Color = source.Color,
+                Order = source.Order,
+                Lighting = source.Lighting,
+                OrderInLayer = source.OrderInLayer,
+                Description = source.Description,
+                Visibility = source.Visibility,
+                CurrentPage = 0,
+                MaxPageSize = 1
+            };
+
+            foreach (LineConf line in source.LineConfigs.Where(line => line.AssociatedPage == page))
+            {
+                LineConf clone = line.Clone();
+                clone.AssociatedPage = 0;
+                result.LineConfigs.Add(clone);
+            }
+
+            foreach (TextConf text in source.TextConfigs.Where(text => text.AssociatedPage == page))
+            {
+                TextConf clone = text.Clone();
+                clone.AssociatedPage = 0;
+                result.TextConfigs.Add(clone);
+            }
+
+            foreach (ImageConf image in source.ImageConfigs.Where(image => image.AssociatedPage == page))
+            {
+                ImageConf clone = image.Clone();
+                clone.AssociatedPage = 0;
+                result.ImageConfigs.Add(clone);
+            }
+
+            foreach (MindMapNodeConf node in source.MindMapNodeConfigs.Where(node => node.AssociatedPage == page))
+            {
+                MindMapNodeConf clone = node.Clone();
+                clone.AssociatedPage = 0;
+                result.MindMapNodeConfigs.Add(clone);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Remaps all drawable types contained in the given drawable configuration to the given page.
+        /// </summary>
+        /// <param name="config">The drawable configuration whose contained drawable types should be remapped.</param>
+        /// <param name="targetPage">The page to assign to all contained drawable types.</param>
+        internal static void RemapAllTypesToPage(DrawableConfig config, int targetPage)
+        {
+            foreach (DrawableType type in config.GetAllDrawableTypes())
+            {
+                type.AssociatedPage = targetPage;
+            }
+
+            config.CurrentPage = targetPage;
+            config.MaxPageSize = Mathf.Max(config.MaxPageSize, targetPage + 1);
         }
     }
 }

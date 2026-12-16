@@ -9,6 +9,11 @@ namespace SEE.Game
     public static class Tags
     {
         /// <summary>
+        /// Represents an untagged object.
+        /// </summary>
+        public const string Untagged = "Untagged";
+
+        /// <summary>
         /// Pseudo tag whenever a value for no tag is needed.
         /// </summary>
         public const string None = "";
@@ -100,6 +105,11 @@ namespace SEE.Game
         public const string Line = "Line";
 
         /// <summary>
+        /// For a line cap of a <see cref="Line"/>.
+        /// </summary>
+        public const string LineCap = "LineCap";
+
+        /// <summary>
         /// For the drawable type object text.
         /// </summary>
         public const string DText = "DText";
@@ -141,11 +151,9 @@ namespace SEE.Game
         public const string Right = "Right";
 
         /// <summary>
-        /// All existing tags in one.
+        /// For objects that should only be present in the editor and not in the build.
         /// </summary>
-        public static readonly string[] All = { Graph, Node, Edge, Text, Erosion, Decoration,
-            Path, Runtime, FunctionCall, CullingPlane, ChartManager, MainCamera,
-            Drawable, Whiteboard, StickyNote, Line, DText, Image, AttachedObjects, MindMapNode, Top, Bottom, Left, Right};
+        public const string EditorOnly = "EditorOnly";
 
         /// <summary>
         /// All existing <see cref="DrawableTypes"/> object tags in one.

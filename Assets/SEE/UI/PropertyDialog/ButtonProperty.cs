@@ -1,6 +1,6 @@
-﻿using Michsky.UI.ModernUIPack;
-using SEE.Controls.Actions;
-using SEE.GO;
+﻿using Michsky.MUIP;
+using SEE.Controls.ReversibleActions;
+using SEE.Extensions;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -88,7 +88,7 @@ namespace SEE.UI.PropertyDialog
                 GameObject text = button.transform.Find("Text").gameObject;
                 GameObject icon = button.transform.Find("Icon").gameObject;
 
-                if (!button.TryGetComponentOrLog(out ButtonManagerBasic buttonManager)
+                if (!button.TryGetComponentOrLog(out ButtonManager buttonManager)
                      || !button.TryGetComponentOrLog(out Image buttonImage)
                      || !text.TryGetComponentOrLog(out TextMeshProUGUI textMeshPro)
                      || !icon.TryGetComponentOrLog(out TextMeshProUGUI iconText)
@@ -104,7 +104,7 @@ namespace SEE.UI.PropertyDialog
                 iconText.text = Icon.ToString();
 
                 buttonManager.buttonText = Name;
-                buttonManager.clickEvent.AddListener(Clicked);
+                buttonManager.onClick.AddListener(Clicked);
                 pointerHelper.EnterEvent.AddListener(_ => Tooltip.ActivateWith(Description));
                 pointerHelper.ExitEvent.AddListener(_ => Tooltip.Deactivate());
             }
@@ -118,7 +118,7 @@ namespace SEE.UI.PropertyDialog
         /// <summary>
         /// Sets up the tooltips for the button.
         /// </summary>
-        /// <param name="button">The object to which the tooltip is to be attached</param>
+        /// <param name="button">The object to which the tooltip is to be attached.</param>
         private void SetupTooltip()
         {
             if (button.TryGetComponentOrLog(out PointerHelper pointerHelper))
@@ -132,7 +132,7 @@ namespace SEE.UI.PropertyDialog
         /// <summary>
         /// Sets <paramref name="parent"/> as the parent of the <see cref="inputField"/>.
         /// </summary>
-        /// <param name="parent">new parent of <see cref="inputField"/></param>
+        /// <param name="parent">New parent of <see cref="inputField"/>.</param>
         public override void SetParent(GameObject parent)
         {
             if (button != null)

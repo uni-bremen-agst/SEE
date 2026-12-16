@@ -1,4 +1,9 @@
-﻿using SEE.Net.Actions.Drawable;
+﻿using SEE.Game.Drawable.Editing;
+using SEE.Game.Drawable.Line;
+using SEE.Game.Drawable.MindMap;
+using SEE.Game.Drawable.Text;
+using SEE.Graphs.Config;
+using SEE.Net.Actions.Drawable;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -15,7 +20,7 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// The name of the drawable type object.
         /// </summary>
-        public string Id;
+        public string ID;
 
         /// <summary>
         /// The position of the drawable type object.
@@ -46,7 +51,7 @@ namespace SEE.Game.Drawable.Configurations
         /// Gets the drawable type of the given object.
         /// </summary>
         /// <param name="obj">The object from which the drawable type is to be determined.</param>
-        /// <returns>The drawable type</returns>
+        /// <returns>The drawable type.</returns>
         public static DrawableType Get(GameObject obj)
         {
             DrawableType type = obj.tag switch
@@ -61,9 +66,8 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Edits the object to the given drawable type configuration.
-        /// It calls the corresponding <see cref="GameEdit"/> - change method of the respective
-        /// drawable type.
+        /// Edits the object according to the given drawable type configuration.
+        /// It delegates the change to the editor responsible for the respective drawable type.
         /// </summary>
         /// <param name="objectToEdit">The object to be edited.</param>
         /// <param name="type">The drawable type configuration that should be applied.</param>
@@ -74,23 +78,23 @@ namespace SEE.Game.Drawable.Configurations
             switch(type)
             {
                 case LineConf line:
-                    GameEdit.ChangeLine(objectToEdit, line);
+                    GameLineEdit.ChangeLine(objectToEdit, line);
                     new EditLineNetAction(surface.name, surfaceParentName, LineConf.GetLineWithoutRenderPos(objectToEdit)).Execute();
                     break;
                 case TextConf text:
-                    GameEdit.ChangeText(objectToEdit, text);
+                    GameTextEdit.ChangeText(objectToEdit, text);
                     new EditTextNetAction(surface.name, surfaceParentName, text).Execute();
                     break;
                 case ImageConf image:
-                    GameEdit.ChangeImage(objectToEdit, image);
+                    GameImageEdit.ChangeImage(objectToEdit, image);
                     new EditImageNetAction(surface.name, surfaceParentName, image).Execute();
                     break;
                 case MindMapNodeConf node:
-                    GameEdit.ChangeMindMapNode(objectToEdit, node);
+                    GameMindMapEdit.ChangeMindMapNode(objectToEdit, node);
                     new EditMMNodeNetAction(surface.name, surfaceParentName, node).Execute();
                     break;
                 default:
-                    Debug.Log($"Can't edit {type.Id}.\n");
+                    Debug.Log($"Can't edit {type.ID}.\n");
                     break;
             }
         }
@@ -111,11 +115,11 @@ namespace SEE.Game.Drawable.Configurations
                 case ImageConf:
                     return ValueHolder.ImagePrefix;
                 case MindMapNodeConf node:
-                    if (node.Id.StartsWith(ValueHolder.MindMapThemePrefix))
+                    if (node.ID.StartsWith(ValueHolder.MindMapThemePrefix))
                     {
                         return ValueHolder.MindMapThemePrefix;
                     }
-                    else if (node.Id.StartsWith(ValueHolder.MindMapSubthemePrefix))
+                    else if (node.ID.StartsWith(ValueHolder.MindMapSubthemePrefix))
                     {
                         return ValueHolder.MindMapSubthemePrefix;
                     }
@@ -130,8 +134,8 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// Gets the sorting order for <paramref name="type"/>.
         /// </summary>
-        /// <param name="type">The current drawable type</param>
-        /// <returns>The number of the order</returns>
+        /// <param name="type">The current drawable type.</param>
+        /// <returns>The number of the order.</returns>
         public static int OrderOnType(DrawableType type)
         {
             return type switch
@@ -150,8 +154,8 @@ namespace SEE.Game.Drawable.Configurations
         /// Therefore, the nodes with lower layers must be restored first.
         /// This method will be used in combination with <see cref="OrderOnType(DrawableType)"/>
         /// </summary>
-        /// <param name="type">the drawable type of the chosen object</param>
-        /// <returns>the order.</returns>
+        /// <param name="type">The drawable type of the chosen object.</param>
+        /// <returns>The order.</returns>
         public static int OrderMindMap(DrawableType type)
         {
             return type switch
@@ -164,7 +168,7 @@ namespace SEE.Game.Drawable.Configurations
         #region Config I/O
 
         /// <summary>
-        /// Label in the configuration file for the id.
+        /// Label in the configuration file for the ID.
         /// </summary>
         private const string idLabel = "IDLabel";
 
@@ -205,10 +209,9 @@ namespace SEE.Game.Drawable.Configurations
             switch (type)
             {
                 case LineConf line:
-                    createdObject = GameDrawer.ReDrawLine(surface, line);
+                    createdObject = GameLineDrawer.ReDrawLine(surface, line);
                     EnsureValidity(type, createdObject);
-                    new DrawNetAction(surface.name, GameFinder.GetDrawableSurfaceParentName(surface),
-                        line).Execute();
+                    new DrawNetAction(surface.name, GameFinder.GetDrawableSurfaceParentName(surface), line).Execute();
                     break;
                 case TextConf text:
                     createdObject = GameTexter.ReWriteText(surface, text);
@@ -229,7 +232,7 @@ namespace SEE.Game.Drawable.Configurations
                         node).Execute();
                     break;
                 default:
-                    Debug.Log($"Can't restore {type.Id}.\n");
+                    Debug.Log($"Can't restore {type.ID}.\n");
                     break;
             }
             return createdObject;
@@ -243,9 +246,9 @@ namespace SEE.Game.Drawable.Configurations
         /// <returns>The modified configuration.</returns>
         private static DrawableType EnsureValidity(DrawableType type, GameObject createdObject)
         {
-            if (type.Id == "")
+            if (type.ID == "")
             {
-                type.Id = createdObject.name;
+                type.ID = createdObject.name;
             }
             return type;
         }
@@ -257,11 +260,11 @@ namespace SEE.Game.Drawable.Configurations
         internal virtual void Save(ConfigWriter writer)
         {
             writer.BeginGroup();
-            writer.Save(Id, idLabel);
+            writer.Save(ID, idLabel);
             writer.Save(AssociatedPage, associatedPageLabel);
-            writer.Save(Position, positionLabel);
-            writer.Save(EulerAngles, eulerAnglesLabel);
-            writer.Save(Scale, scaleLabel);
+            writer.SaveVector(Position, positionLabel);
+            writer.SaveVector(EulerAngles, eulerAnglesLabel);
+            writer.SaveVector(Scale, scaleLabel);
             writer.Save(OrderInLayer, orderInLayerLabel);
             SaveAttributes(writer);
             writer.EndGroup();
@@ -272,7 +275,7 @@ namespace SEE.Game.Drawable.Configurations
         /// care only to begin and end the grouping and to emit the key-value pair
         /// for the 'kind'.
         /// </summary>
-        /// <param name="writer">to be used for writing the settings</param>
+        /// <param name="writer">To be used for writing the settings.</param>
         protected abstract void SaveAttributes(ConfigWriter writer);
 
         /// <summary>
@@ -288,10 +291,10 @@ namespace SEE.Game.Drawable.Configurations
         {
             bool errors = false;
 
-            /// Try to restore the id.
+            /// Try to restore the ID.
             if (attributes.TryGetValue(idLabel, out object name))
             {
-                Id = (string)name;
+                ID = (string)name;
             }
             else
             {
@@ -306,7 +309,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the position.
             Vector3 loadedPosition = Vector3.zero;
-            if (ConfigIO.Restore(attributes, positionLabel, ref loadedPosition))
+            if (UnityConfigIO.RestoreVector(attributes, positionLabel, ref loadedPosition))
             {
                 Position = loadedPosition;
             }
@@ -318,7 +321,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the euler angles.
             Vector3 loadedEulerAngles = Vector3.zero;
-            if (ConfigIO.Restore(attributes, eulerAnglesLabel, ref loadedEulerAngles))
+            if (UnityConfigIO.RestoreVector(attributes, eulerAnglesLabel, ref loadedEulerAngles))
             {
                 EulerAngles = loadedEulerAngles;
             }
@@ -330,7 +333,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the scale.
             Vector3 loadedScale = Vector3.zero;
-            if (ConfigIO.Restore(attributes, scaleLabel, ref loadedScale))
+            if (UnityConfigIO.RestoreVector(attributes, scaleLabel, ref loadedScale))
             {
                 Scale = loadedScale;
             }

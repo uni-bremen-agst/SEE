@@ -24,13 +24,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Cysharp.Threading.Tasks;
-using Michsky.UI.ModernUIPack;
+using Michsky.MUIP;
 using SEE.Game.City;
-using SEE.GO;
+using SEE.Extensions;
 using SEE.Utils;
 using UnityEngine;
 using UnityEngine.Events;
-using UnityEngine.EventSystems;
 
 namespace SEE.UI.ConfigMenu
 {
@@ -53,6 +52,7 @@ namespace SEE.UI.ConfigMenu
         /// <see cref="EditableInstances"/>.
         /// </summary>
         private static List<EditableInstance> editableInstances;
+
         /// <summary>
         /// The list of SEECity instances this menu can manipulate.
         /// </summary>
@@ -60,10 +60,7 @@ namespace SEE.UI.ConfigMenu
         {
             get
             {
-                if (editableInstances == null)
-                {
-                    editableInstances = EditableInstance.AllEditableCodeCities();
-                }
+                editableInstances ??= EditableInstance.AllEditableCodeCities();
                 return editableInstances;
             }
         }
@@ -101,7 +98,7 @@ namespace SEE.UI.ConfigMenu
         /// The default editable instance. This is simply the first element of
         /// <see cref="EditableInstances"/> or null if it is empty.
         /// </summary>
-        /// <returns>default editable instance</returns>
+        /// <returns>Default editable instance.</returns>
         public static EditableInstance DefaultEditableInstance()
         {
             return EditableInstances.FirstOrDefault();
@@ -149,7 +146,7 @@ namespace SEE.UI.ConfigMenu
             SetupCity(CurrentlyEditing);
 
             MustGetComponentInChild("Canvas/TabNavigation/Sidebar/CityLoadButton", out cityLoadButton);
-            cityLoadButton.clickEvent.AddListener(() =>
+            cityLoadButton.onClick.AddListener(() =>
             {
                 city.LoadDataAsync().Forget();
                 actions.SetActive(true);
@@ -179,13 +176,13 @@ namespace SEE.UI.ConfigMenu
         private void SetupInstanceSwitch()
         {
             MustGetComponentInChild("Canvas/TabNavigation/Sidebar/CitySwitch", out editingInstanceSelector);
-            editingInstanceSelector.itemList.Clear();
+            editingInstanceSelector.items.Clear();
             EditableInstances.ForEach(instance => editingInstanceSelector.CreateNewItem(instance.DisplayValue));
             editingInstanceSelector.defaultIndex = EditableInstances.IndexOf(CurrentlyEditing);
             editingInstanceSelector.SetupSelector();
-            editingInstanceSelector.selectorEvent.AddListener(index =>
+            editingInstanceSelector.onValueChanged.AddListener(index =>
             {
-                string displayValue = editingInstanceSelector.itemList[index].itemTitle;
+                string displayValue = editingInstanceSelector.items[index].itemTitle;
                 EditableInstance newInstance = EditableInstances.Find(instance => instance.DisplayValue == displayValue);
                 OnInstanceChangeRequest.Invoke(newInstance);
             });
@@ -219,9 +216,9 @@ namespace SEE.UI.ConfigMenu
         private void CreateActionButton(string buttonText, UnityAction onClick)
         {
             GameObject deleteGraphButtonGo = Instantiate(actionButtonPrefab, actions.transform, false);
-            ButtonManagerBasic deleteGraphButton = deleteGraphButtonGo.MustGetComponent<ButtonManagerBasic>();
+            ButtonManager deleteGraphButton = deleteGraphButtonGo.MustGetComponent<ButtonManager>();
             deleteGraphButton.buttonText = buttonText;
-            deleteGraphButton.clickEvent.AddListener(onClick);
+            deleteGraphButton.onClick.AddListener(onClick);
         }
 
         private void SetupPages()
@@ -238,8 +235,8 @@ namespace SEE.UI.ConfigMenu
         /// Sets up the controls for selecting the metrics responsible for shape, height,
         /// and color of leaf nodes as well as the label settings.
         /// </summary>
-        /// <param name="metricNames">the names of the metrics that can be selected
-        /// for these visual attributes</param>
+        /// <param name="metricNames">The names of the metrics that can be selected
+        /// for these visual attributes.</param>
         private void SetupLeafNodesPage(ICollection<string> metricNames)
         {
             CreateAndInsertTabButton("Leaf nodes", TabButtonState.InitialActive);
@@ -326,8 +323,8 @@ namespace SEE.UI.ConfigMenu
         /// Sets up the controls for selecting the metrics responsible for shape, height,
         /// and color of inner nodes as well as the label settings.
         /// </summary>
-        /// <param name="metricNames">the names of the metrics that can be selected
-        /// for these visual attributes</param>
+        /// <param name="metricNames">The names of the metrics that can be selected
+        /// for these visual attributes.</param>
         private void SetupInnerNodesPage(ICollection<string> metricNames)
         {
             CreateAndInsertTabButton("Inner nodes");
@@ -508,6 +505,24 @@ namespace SEE.UI.ConfigMenu
                 .SetComboSelectMode(ComboSelectMode.Restricted)
                 .Build();
 
+            // Show edges
+            ComboSelectBuilder.Init(controls.transform)
+                .SetLabel("Show edges")
+                .SetAllowedValues(EnumToStr<ShowEdgeStrategy>())
+                .SetDefaultValue(city.EdgeLayoutSettings.ShowEdges.ToString())
+                .SetOnChangeHandler(SetShowEdges)
+                .SetComboSelectMode(ComboSelectMode.Restricted)
+                .Build();
+
+            // Animation kind
+            ComboSelectBuilder.Init(controls.transform)
+                .SetLabel("Animation kind")
+                .SetAllowedValues(EnumToStr<EdgeAnimationKind>())
+                .SetDefaultValue(city.EdgeLayoutSettings.AnimationKind.ToString())
+                .SetOnChangeHandler(SetAnimationKind)
+                .SetComboSelectMode(ComboSelectMode.Restricted)
+                .Build();
+
             // Edge width
             SliderBuilder.Init(controls.transform)
                 .SetLabel("Edge width")
@@ -515,13 +530,6 @@ namespace SEE.UI.ConfigMenu
                 .SetDefaultValue(city.EdgeLayoutSettings.EdgeWidth)
                 .SetOnChangeHandler(f => city.EdgeLayoutSettings.EdgeWidth = f)
                 .SetRange((0, 0.5f))
-                .Build();
-
-            // Edges above block
-            SwitchBuilder.Init(controls.transform)
-                .SetLabel("Edges above block")
-                .SetDefaultValue(city.EdgeLayoutSettings.EdgesAboveBlocks)
-                .SetOnChangeHandler(b => city.EdgeLayoutSettings.EdgesAboveBlocks = b)
                 .Build();
 
             // Bundling tension
@@ -534,6 +542,22 @@ namespace SEE.UI.ConfigMenu
                 .Build();
 
             // TODO: rdp
+
+            void SetShowEdges(string value)
+            {
+                if (Enum.TryParse(value, out ShowEdgeStrategy strategy))
+                {
+                    city.EdgeLayoutSettings.ShowEdges = strategy;
+                }
+            }
+
+            void SetAnimationKind(string value)
+            {
+                if (Enum.TryParse(value, out EdgeAnimationKind animationKind))
+                {
+                    city.EdgeLayoutSettings.AnimationKind = animationKind;
+                }
+            }
         }
 
         private void SetupMiscellaneousPage()
@@ -582,7 +606,7 @@ namespace SEE.UI.ConfigMenu
         /// Converts an enum to a list of strings.
         /// </summary>
         /// <typeparam name="EnumType">The enum to map.</typeparam>
-        /// <returns>a list of string representations of the enum.</returns>
+        /// <returns>A list of string representations of the enum.</returns>
         public static List<string> EnumToStr<EnumType>() where EnumType : Enum
         {
             return Enum.GetValues(typeof(EnumType))

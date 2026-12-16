@@ -3,18 +3,18 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.Evolution;
 using SEE.UI.RuntimeConfigMenu;
-using SEE.GO;
+using SEE.Extensions;
 using Sirenix.OdinInspector;
 using UnityEngine;
 using SEE.Game.CityRendering;
 using SEE.GraphProviders;
 using SEE.UI;
 using SEE.UI.Notification;
-using SEE.Utils.Config;
 using Sirenix.Serialization;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -35,6 +35,14 @@ namespace SEE.Game.City
          TabGroup(DataFoldoutGroup), RuntimeTab(DataFoldoutGroup),
          HideReferenceObjectPicker]
         public MultiGraphPipelineProvider DataProvider = new();
+
+        /// <summary>
+        /// The delay in seconds before starting the auto-play transition to the next graph.
+        /// </summary>
+        [Tooltip("The delay in seconds before starting the auto-play transition to the next graph."),
+         TabGroup(AnimationFoldoutGroup), RuntimeTab(AnimationFoldoutGroup)]
+        [Range(1f, 60f)]
+        public float AutoPlayDelay = 5f;
 
         /// <summary>
         /// Error message that will be shown when the graph provider pipeline (<see cref="DataProvider"/>)
@@ -79,7 +87,7 @@ namespace SEE.Game.City
         private List<Graph> loadedGraphSeries = new();
 
         /// <summary>
-        /// Public attribute for the currently loaded graph series.
+        /// Property for the currently loaded graph series.
         /// </summary>
         private List<Graph> LoadedGraphSeries
         {
@@ -97,6 +105,7 @@ namespace SEE.Game.City
                 {
                     InspectSchema(loadedGraphSeries[i]);
                     loadedGraphSeries[i] = RelevantGraph(loadedGraphSeries[i]);
+                    SetHiddenEdges(loadedGraphSeries[i]);
                 }
             }
         }
@@ -104,8 +113,8 @@ namespace SEE.Game.City
         /// <summary>
         /// Factory method to create the used <see cref="EvolutionRenderer"/>.
         /// </summary>
-        /// <param name="graphs">The graphs with which the <see cref="EvolutionRenderer"/> is created</param>
-        /// <returns>the current or new evolution renderer attached to this city</returns>
+        /// <param name="graphs">The graphs with which the <see cref="EvolutionRenderer"/> is created.</param>
+        /// <returns>The current or new evolution renderer attached to this city.</returns>
         protected EvolutionRenderer CreateEvolutionRenderer(IList<Graph> graphs)
         {
             EvolutionRenderer result = gameObject.AddOrGetComponent<EvolutionRenderer>();
@@ -152,7 +161,7 @@ namespace SEE.Game.City
         /// </summary>
         [Button(ButtonSizes.Small, Name = "Load Data")]
         [ButtonGroup(DataButtonsGroup)]
-        [PropertyOrder(DataButtonsGroupOrderLoad)]
+        [PropertyOrder(DataButtonsGroupOrderLoad), RuntimeGroupOrder(DataButtonsGroupOrderLoad)]
         public async UniTask LoadDataAsync()
         {
             if (firstGraph != null)
@@ -173,6 +182,11 @@ namespace SEE.Game.City
                         reportProgress(x);
                     }
 
+                    if (DataProvider.Pipeline.Count == 0)
+                    {
+                        Debug.LogWarning("No graph provider in pipeline.\n");
+                        return;
+                    }
                     LoadedGraphSeries = await DataProvider.ProvideAsync(new List<Graph>(), this, ReportProgress,
                                                                         cancellationTokenSource.Token);
 
@@ -182,7 +196,7 @@ namespace SEE.Game.City
                         return;
                     }
 
-                    ShowNotification.Info("SEECity Evolution", $"{LoadedGraphSeries.Count} Graphs loaded");
+                    ShowNotification.Info("SEECity Evolution", $"{LoadedGraphSeries.Count} graphs loaded");
 
                     firstGraph = LoadedGraphSeries.FirstOrDefault();
                     if (firstGraph != null)
@@ -210,10 +224,10 @@ namespace SEE.Game.City
         /// Is intended to be used in the runtime configuration menu during play mode only,
         /// but not in the Unity Editor. Will call <see cref="LoadDataAsync"/>.
         /// Acts like Load and Draw in the Unity Editor, except that not only the first
-        /// graph will drawn, but the whole series subsequently.
+        /// graph will be drawn, but the whole series subsequently.
         /// </summary>
         [RuntimeButton(DataButtonsGroup, "Load and Draw")]
-        [PropertyOrder(DataButtonsGroupOrderDraw)]
+        [PropertyOrder(DataButtonsGroupOrderDraw), RuntimeGroupOrder(DataButtonsGroupOrderDraw)]
         public async UniTask StartEvolutionAsync()
         {
             Reset();
@@ -230,13 +244,13 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Destroys <see cref="firstGraph"/> if not <c>null</c>.
-        /// Postcondition: <see cref="firstGraph"/> will be <c>null</c>.
+        /// Destroys <see cref="firstGraph"/> if not null.
+        /// Postcondition: <see cref="firstGraph"/> will be null.
         /// This button is intended only for the Unity Editor, but not in the runtime configuration menu.
         /// </summary>
         [Button(ButtonSizes.Small, Name = "Reset Data")]
         [ButtonGroup(ResetButtonsGroup)]
-        [PropertyOrder(ResetButtonsGroupOrderReset)]
+        [PropertyOrder(ResetButtonsGroupOrderReset), RuntimeGroupOrder(ResetButtonsGroupOrderReset)]
         public override void Reset()
         {
             base.Reset();
@@ -252,7 +266,7 @@ namespace SEE.Game.City
         /// </summary>
         [Button(ButtonSizes.Small, Name = "Draw Data")]
         [ButtonGroup(DataButtonsGroup)]
-        [PropertyOrder(DataButtonsGroupOrderDraw)]
+        [PropertyOrder(DataButtonsGroupOrderDraw), RuntimeGroupOrder(DataButtonsGroupOrderDraw)]
         public void DrawGraph()
         {
             if (firstGraph)
@@ -269,7 +283,7 @@ namespace SEE.Game.City
         /// <summary>
         /// Draws the given <paramref name="graph"/>.
         /// </summary>
-        /// <param name="graph">graph to be drawn</param>
+        /// <param name="graph">Graph to be drawn.</param>
         public void DrawGraph(Graph graph)
         {
             DrawGraphs(new List<Graph> { graph });
@@ -282,7 +296,10 @@ namespace SEE.Game.City
         protected override void Start()
         {
             base.Start();
-            StartEvolutionAsync().Forget();
+            if (Application.isPlaying)
+            {
+                StartEvolutionAsync().Forget();
+            }
         }
 
         /// <summary>
@@ -290,21 +307,20 @@ namespace SEE.Game.City
         /// evolving series of graphs.
         /// </summary>
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Start Evolution")]
-        [PropertyOrder(DataButtonsGroupOrderDraw)]
+        [PropertyOrder(DataButtonsGroupOrderDraw), RuntimeGroupOrder(DataButtonsGroupOrderDraw)]
         private void StartEvolution()
         {
             evolutionRenderer = CreateEvolutionRenderer(LoadedGraphSeries);
             gameObject.AddOrGetComponent<AnimationInteraction>().EvolutionRenderer = evolutionRenderer;
-            evolutionRenderer.ShowGraphEvolution();
+            evolutionRenderer.ShowGraphEvolutionAsync().Forget();
         }
-
 
         /// <summary>
         /// Creates <see cref="evolutionRenderer"/> and shows the nodes having one of the selected
         /// node types and the edges of these specific nodes of the graph evolution
         /// for given <paramref name="graphs"/> using it.
         /// </summary>
-        /// <param name="graphs">the series of graph to be drawn</param>
+        /// <param name="graphs">The series of graph to be drawn.</param>
         private void DrawGraphs(IList<Graph> graphs)
         {
             // Note: We need this kind of loop because we assign graphs[i] in its body.
@@ -330,7 +346,7 @@ namespace SEE.Game.City
         /// evolution renderer.
         /// If no graph has been loaded yet, the empty list will be returned.
         /// </summary>
-        /// <returns>names of all existing node metrics</returns>
+        /// <returns>Names of all existing node metrics.</returns>
         public override ISet<string> AllExistingMetrics()
         {
             return evolutionRenderer.AllExistingMetrics();
@@ -338,29 +354,31 @@ namespace SEE.Game.City
 
         #region Config I/O
         /// <summary>
-        /// The same as in <see cref="SEECity"/>
+        /// The same as in <see cref="SEECity"/>.
         /// </summary>
         private const string dataProviderPathLabel = "data";
 
         /// <summary>
         /// Saves and writes the configuration to <paramref name="writer"/>
         /// </summary>
-        /// <param name="writer">The <see cref="ConfigWriter"/> to write the configuration to</param>
+        /// <param name="writer">The <see cref="ConfigWriter"/> to write the configuration to.</param>
         protected override void Save(ConfigWriter writer)
         {
             base.Save(writer);
             DataProvider?.Save(writer, dataProviderPathLabel);
+            writer.Save(AutoPlayDelay, nameof(AutoPlayDelay));
         }
 
         /// <summary>
         /// Restores the configuration from <paramref name="attributes"/>
         /// </summary>
-        /// <param name="attributes">The attributes to restore the code city from</param>
+        /// <param name="attributes">The attributes to restore the code city from.</param>
         protected override void Restore(Dictionary<string, object> attributes)
         {
             base.Restore(attributes);
             DataProvider =
                 MultiGraphProvider.Restore(attributes, dataProviderPathLabel) as MultiGraphPipelineProvider;
+            ConfigIO.Restore(attributes, nameof(AutoPlayDelay), ref AutoPlayDelay);
         }
         #endregion
     }

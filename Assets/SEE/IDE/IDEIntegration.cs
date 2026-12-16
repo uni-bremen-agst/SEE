@@ -20,7 +20,7 @@
 // IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-using System;
+using Cysharp.Threading.Tasks;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -28,17 +28,18 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using Cysharp.Threading.Tasks;
-using SEE.Controls;
-using SEE.DataModel.DG;
-using SEE.Game;
-using SEE.Game.City;
-using SEE.UI.Notification;
-using SEE.GO;
-using SEE.Utils;
+using System;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
+using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Game;
+using SEE.Graphs;
+using SEE.UI.Notification;
 using SEE.Utils.IdeRPC;
+using SEE.Utils;
 
 namespace SEE.IDE
 {
@@ -439,7 +440,7 @@ namespace SEE.IDE
         /// Opens the IDE defined in <see cref="Type"/> and returns the new connection.
         /// </summary>
         /// <param name="solutionPath">The solution path.</param>
-        /// <returns>Established connection. Can be null if connection couldn't be established</returns>
+        /// <returns>Established connection. Can be null if connection couldn't be established.</returns>
         private async UniTask<JsonRpcConnection> OpenNewIDEInstanceAsync(string solutionPath)
         {
             string arguments;

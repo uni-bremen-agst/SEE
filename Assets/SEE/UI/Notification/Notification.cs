@@ -1,8 +1,8 @@
 ﻿using System;
 using System.Linq;
-using Michsky.UI.ModernUIPack;
+using Michsky.MUIP;
 using SEE.Game.Operator;
-using SEE.GO;
+using SEE.Extensions;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -148,8 +148,8 @@ namespace SEE.UI.Notification
         /// If the notification has not been created yet (i.e., Start() has not been called), the y position will
         /// be set immediately upon creation.
         /// </summary>
-        /// <param name="y">target y down movement</param>
-        /// <returns>a callback for the started animation, or null if no animation has been started</returns>
+        /// <param name="y">Target y down movement.</param>
+        /// <returns>A callback for the started animation, or null if no animation has been started.</returns>
         public IOperationCallback<Action> MoveDown(float y)
         {
             if (notificationOperator == null)
@@ -205,7 +205,11 @@ namespace SEE.UI.Notification
                 manager.icon = Icon;
                 manager.timer = Timer;
                 manager.enableTimer = Timer >= 1f && TimerEnabled;
-                manager.destroyAfterPlaying = DestroyAfterPlaying;
+                manager.closeBehaviour = DestroyAfterPlaying
+                    ? NotificationManager.CloseBehaviour.Destroy
+                    : NotificationManager.CloseBehaviour.Disable;
+                manager.startBehaviour = NotificationManager.StartBehaviour.None;
+                manager.UpdateUI();
                 manager.OpenNotification();
 
                 // Close the notification when clicking on it

@@ -1,17 +1,30 @@
-using System;
 using Cysharp.Threading.Tasks;
-using SEE.DataModel.DG;
-using SEE.UI.RuntimeConfigMenu;
-using SEE.GO;
-using SEE.Tools.ReflexionAnalysis;
-using SEE.UI;
-using Sirenix.OdinInspector;
-using UnityEngine;
-using SEE.Game.CityRendering;
 using MoreLinq;
+using SEE.Graphs;
+using SEE.Graphs.IO.GXL;
+using SEE.Game.CityRendering;
+using SEE.Extensions;
+using SEE.GraphElementRefs;
 using SEE.GraphProviders;
-using SEE.Utils.Paths;
+using SEE.Layout;
+using SEE.Net;
+using SEE.Net.Util;
+using SEE.Graphs.Reflexion;
+using SEE.UI;
+using SEE.UI.RuntimeConfigMenu;
+using SEE.UserSettings;
 using SEE.Utils;
+using SEE.Utils.Paths;
+using Sirenix.OdinInspector;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using TMPro;
+using UnityEngine;
+using SEE.SceneManipulation;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -25,7 +38,7 @@ namespace SEE.Game.City
         /// <summary>
         /// Reflexion analysis graph. Note that this simply casts <see cref="LoadedGraph"/>,
         /// to make it easier to call reflexion-specific methods.
-        /// May be <c>null</c> if the graph has not yet been loaded.
+        /// May be null if the graph has not yet been loaded.
         /// </summary>
         public ReflexionGraph ReflexionGraph => VisualizedSubGraph as ReflexionGraph;
 
@@ -41,6 +54,65 @@ namespace SEE.Game.City
         private bool initialReflexionCity = false;
 
         /// <summary>
+        /// Indicates whether the initial Reflexion city should be loaded.
+        /// </summary>
+        private bool IsInitialReflexionCity => initialReflexionCity;
+
+        /// <summary>
+        /// Indicates whether the Reflexion city should be loaded from a file.
+        /// </summary>
+        private bool IsLoadedReflexionCity => !initialReflexionCity;
+
+        /// <summary>
+        /// Whether the initial city state has been loaded.
+        /// </summary>
+        private bool initialCityStateLoaded = false;
+
+        /// <summary>
+        /// Stores the previous <see cref="DataPath"/>
+        /// when switching the Reflexion city type (Loaded / Initial).
+        /// Used as a backup to restore the original data path if needed.
+        /// </summary>
+        private DataPath backupConfigurationPath;
+
+        /// <summary>
+        /// Lock for <see cref="ReDrawGraph"/>.
+        /// </summary>
+        private readonly SemaphoreSlim redrawLock = new(1, 1);
+
+        /// <summary>
+        /// The lock that synchronizes access to <see cref="ReDrawGraph"/>.
+        /// </summary>
+        /// <returns>The <see cref="SemaphoreSlim"/> instance for this city.</returns>
+        internal SemaphoreSlim GetRedrawLock() => redrawLock;
+
+        /// <summary>
+        /// Checks whether the city is in its initial configuration state.
+        /// </summary>
+        /// <returns>True if the configuration should be reloaded. Otherwise, false.</returns>
+        private bool IsInitialState() => initialCityStateLoaded;
+
+
+        /// <summary>
+        /// The path where a graph snapshot in GXL format is stored.
+        /// </summary>
+        [TabGroup(DataFoldoutGroup), RuntimeTab(DataFoldoutGroup), ShowInInspector]
+        [RuntimeGroupOrder(SourceCodeDirectoryOrder)]
+        [PropertyTooltip("File path where the architecture graph snapshot will be saved to.")]
+        [HideReferenceObjectPicker]
+        public DataPath ArchitectureSnapshotPath = new();
+
+
+        /// <summary>
+        /// The path where a graph snapshot in GXL format is stored.
+        /// </summary>
+        [TabGroup(DataFoldoutGroup), RuntimeTab(DataFoldoutGroup), ShowInInspector]
+        [RuntimeGroupOrder(SourceCodeDirectoryOrder)]
+        [PropertyTooltip("File path where the mapping graph snapshot will be saved to.")]
+        [HideReferenceObjectPicker]
+        public DataPath MappingSnapshotPath = new();
+
+        /// <summary>
         /// Executes the <see cref="SEECity.Start"/> only if the initial city is not supposed to be loaded.
         /// Regular loading of a city from files is not used for the initial reflexion city.
         /// </summary>
@@ -53,24 +125,43 @@ namespace SEE.Game.City
         }
 
         /// <summary>
+        /// Executes <see cref="AbstractSEECity.LoadConfiguration"/>
+        /// and sets <see cref="initialReflexionCity"/> to false.
+        /// </summary>
+        [Button(ButtonSizes.Small)]
+        [ButtonGroup(ConfigurationButtonsGroup), RuntimeButton(ConfigurationButtonsGroup, "Load Configuration")]
+        [PropertyOrder(ConfigurationButtonsGroupLoad), RuntimeGroupOrder(ConfigurationButtonsGroupLoad)]
+        public override void LoadConfiguration()
+        {
+            base.LoadConfiguration();
+            ResetGraphIfNeeded();
+            initialReflexionCity = false;
+            initialCityStateLoaded = false;
+        }
+
+        /// <summary>
         /// First, if a graph was already loaded, everything will be reset by calling <see cref="Reset"/>.
         /// Second, the graph data from the three GXL files are loaded. The loaded graph is available
         /// in <see cref="LoadedGraph"/> afterwards.
         ///
         /// This method loads only the data, but does not actually render the graph.
         /// </summary>
+        /// <returns>Whether the menus needs adjustment.</returns>
         [Button("Load Data", ButtonSizes.Small)]
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Data")]
-        [PropertyOrder(DataButtonsGroupOrderLoad)]
+        [PropertyOrder(DataButtonsGroupOrderLoad), RuntimeGroupOrder(DataButtonsGroupOrderLoad)]
         public override async UniTask LoadDataAsync()
         {
+            if (initialReflexionCity)
+            {
+                LoadInitial(gameObject.name);
+                return;
+            }
+
             // Makes the necessary changes for the initial types of a reflexion city.
             AddInitialSubrootTypes();
 
-            if (LoadedGraph != null)
-            {
-                Reset();
-            }
+            ResetGraphIfNeeded();
             using (LoadingSpinner.ShowDeterminate($"Loading reflexion city \"{gameObject.name}\"...",
                                                   out Action<float> reportProgress))
             {
@@ -86,9 +177,151 @@ namespace SEE.Game.City
             visualization.StartFromScratch(VisualizedSubGraph as ReflexionGraph, this);
         }
 
-        protected override void InitializeAfterDrawn()
+        /// <summary>
+        /// Resets the current graph state if a <see cref="LoadedGraph"/> exists.
+        /// </summary>
+        private void ResetGraphIfNeeded()
         {
-            base.InitializeAfterDrawn();
+            if (LoadedGraph != null)
+            {
+                Reset();
+            }
+        }
+
+        /// <summary>
+        /// Saves the reflexion city as their individual graphs.
+        /// </summary>
+        [Button(ButtonSizes.Small)]
+        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Save Data")]
+        [PropertyOrder(DataButtonsGroupOrderSave)]
+        [EnableIf(nameof(IsGraphLoaded)), RuntimeEnableIf(nameof(IsGraphLoaded))]
+        [Tooltip("Saves the current city (as GXL).")]
+        public override void SaveData()
+        {
+            (Graph implementation, Graph architecture, Graph mapping) = ReflexionGraph.Disassemble();
+
+            GraphWriter.Save(GraphSnapshotPath.Path, implementation, HierarchicalEdges.First());
+            Debug.Log($"Saving implementation graph snapshot to {GraphSnapshotPath.Path}");
+
+            GraphWriter.Save(ArchitectureSnapshotPath.Path, architecture, HierarchicalEdges.First());
+            Debug.Log($"Saving architecture graph snapshot to {ArchitectureSnapshotPath.Path}");
+
+            GraphWriter.Save(MappingSnapshotPath.Path, mapping, HierarchicalEdges.First());
+            Debug.Log($"Saving mapping graph snapshot to {MappingSnapshotPath.Path}");
+        }
+
+        /// <inheritdoc cref="SEECity.LoadExtractedDataAsync(string)"/>
+        protected override async UniTask LoadExtractedDataAsync(string tmpSnapshotDir)
+        {
+            // Use a single GXL provider to load the graph.
+            ReflexionGraphProvider reflexionGraphProvider = new()
+            {
+                Architecture = new DataPath(Path.Join(tmpSnapshotDir, "Architecture")),
+                Implementation = new DataPath(Path.Join(tmpSnapshotDir, "Graph")),
+                Mapping = new DataPath(Path.Join(tmpSnapshotDir, "Mapping"))
+            };
+            await LoadWithReflexionGraphProviderAsync(reflexionGraphProvider);
+        }
+
+        /// <summary>
+        /// Loads the city with the data from a <see cref="ReflexionGraphProvider"/> <paramref name="reflexionGraphProvider"/>.
+        /// </summary>
+        /// <param name="reflexionGraphProvider">The graph provider to load the data from.</param>
+        /// <returns>An empty task.</returns>
+        private async UniTask LoadWithReflexionGraphProviderAsync(ReflexionGraphProvider reflexionGraphProvider)
+        {
+            Reset();
+            // Use a single GXL provider to load the graph.
+
+            if (initialReflexionCity)
+            {
+                ResetToInitial();
+                LoadInitial(gameObject.name);
+                return;
+            }
+            else if (IsInitialState())
+            {
+                LoadConfiguration();
+            }
+
+            // Makes the necessary changes for the initial types of a reflexion city.
+            AddInitialSubrootTypes();
+
+            LoadedGraph = await reflexionGraphProvider.ProvideAsync(new Graph(""), this);
+            visualization = gameObject.AddOrGetComponent<ReflexionVisualization>();
+            visualization.StartFromScratch(VisualizedSubGraph as ReflexionGraph, this);
+
+            (Graph impl, _, Graph mapped) = (LoadedGraph as ReflexionGraph).Disassemble();
+            await DrawGraphAsync(LoadedGraph);
+            mapped.Edges().ForEach(edge =>
+            {
+                Node source = ReflexionGraph.GetNode(edge.Source.ID);
+                Node target = ReflexionGraph.GetNode(edge.Target.ID);
+                GameObject sourceGO = source.GameObject();
+                if (sourceGO != null)
+                {
+                    ReflexionMapper.SetParent(sourceGO, target.GameObject());
+                }
+            });
+            LoadLayout();
+        }
+
+        /// <summary>
+        /// Loads a reflexion city from a snapshot.
+        ///
+        /// This method will load the graph and then apply the saved layout.
+        /// </summary>
+        /// <returns>An empty task.</returns>
+        [Button(ButtonSizes.Small, Name = "Load Snapshot")]
+        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Snapshot")]
+        [Tooltip("Loads both the data (as GXL) and the layout of the city.")]
+        [PropertyOrder(DataButtonsGroupOrderLoadSnapshot)]
+        public override async UniTask LoadSnapshotAsync()
+        {
+            Debug.Log($"Loading snapshot graph from {GraphSnapshotPath.Path}.\n");
+            ReflexionGraphProvider reflexionGraphProvider = new()
+            {
+                Architecture = ArchitectureSnapshotPath,
+                Implementation = GraphSnapshotPath,
+                Mapping = MappingSnapshotPath
+            };
+            await LoadWithReflexionGraphProviderAsync(reflexionGraphProvider);
+        }
+
+        /// <summary>
+        /// Resets all configuration values to their initial default state.
+        /// </summary>
+        private void ResetToInitial()
+        {
+            backupConfigurationPath = ConfigurationPath;
+            DataProvider.Pipeline.Clear();
+            ConfigurationPath = new();
+            SolutionPath = new();
+            SourceCodeDirectory = new();
+            LODCulling = 0.001f;
+            HierarchicalEdges = HierarchicalEdgeTypes();
+            HiddenEdges = new();
+            NodeTypes = new();
+            AddRootNodeType();
+            IgnoreSelfLoopsInLifting = false;
+            MaximalAntennaSegmentHeight = 0.5f;
+            AntennaWidth = 0.1f;
+            BaseAnimationDuration = 1.0f;
+            Blinks = 5;
+            MetricToColor = new();
+            ZScoreScale = false;
+            ScaleOnlyLeafMetrics = true;
+            ErosionSettings = new();
+            BoardSettings = new();
+            NodeLayoutSettings = new();
+            EdgeLayoutSettings = new();
+            EdgeSelectionSettings = new();
+            MarkerAttributes = new();
+        }
+
+        protected override void InitializeAfterDrawn(bool updateGraphElementRefs)
+        {
+            base.InitializeAfterDrawn(updateGraphElementRefs);
 
             // We also need to have the ReflexionVisualization apply the correct edge
             // visualization, but we have to wait until all edges have become meshes.
@@ -98,16 +331,300 @@ namespace SEE.Game.City
             }
         }
 
-        #region SEEReflexionCity creation during in play mode
+        /// <summary>
+        /// Ensures that the initial Reflexion city is loaded.
+        /// Is used in the Odin and Runtime menu.
+        /// </summary>
+        [Button("Switch to initial Reflexion city", ButtonSizes.Small)]
+        [ButtonGroup(ConfigurationButtonsGroup), RuntimeButton(ConfigurationButtonsGroup, "Switch to initial Reflexion city")]
+        [PropertyOrder(ConfigurationButtonsGroupSwitch), RuntimeGroupOrder(ConfigurationButtonsGroupSwitch)]
+        [EnableIf(nameof(IsLoadedReflexionCity)), RuntimeEnableIf(nameof(IsLoadedReflexionCity))]
+        [HideIf(nameof(IsInitialReflexionCity)), RuntimeHideIf(nameof(IsInitialReflexionCity))]
+        public void SwitchInitial()
+        {
+            initialReflexionCity = true;
+            ResetGraphIfNeeded();
+            bool doRebuild = !IsInitialState();
+            ResetToInitial();
+            if (doRebuild && LocalPlayer.TryGetRuntimeConfigMenu(out RuntimeConfigMenu menu))
+            {
+                menu.PerformTabRebuild(this);
+            }
+        }
+
+        /// <summary>
+        /// Ensures that the Reflexion city is loaded from a file.
+        /// </summary>
+        [Button("Switch to loaded Reflexion city", ButtonSizes.Small)]
+        [ButtonGroup(ConfigurationButtonsGroup), RuntimeButton(ConfigurationButtonsGroup, "Switch to loaded Reflexion city")]
+        [PropertyOrder(ConfigurationButtonsGroupSwitch), RuntimeGroupOrder(ConfigurationButtonsGroupSwitch)]
+        [EnableIf(nameof(IsInitialReflexionCity)), RuntimeEnableIf(nameof(IsInitialReflexionCity))]
+        [HideIf(nameof(IsLoadedReflexionCity)), RuntimeHideIf(nameof(IsLoadedReflexionCity))]
+        public void SwitchLoaded()
+        {
+            initialReflexionCity = false;
+            ResetGraphIfNeeded();
+            ConfigurationPath = backupConfigurationPath;
+            LoadConfiguration();
+            if (LocalPlayer.TryGetRuntimeConfigMenu(out RuntimeConfigMenu menu))
+            {
+                menu.PerformTabRebuild(this);
+            }
+        }
+
+        /// <summary>
+        /// Restores the implementation graph from <paramref name="copyCurrentImpl"/>.
+        /// </summary>
+        /// <param name="copyCurrentImpl">Implementation graph copy from which to restore the implementation graph.</param>
+        /// <returns>task</returns>
+        async UniTask RestoreImplementationAsync(Graph copyCurrentImpl)
+        {
+            // Create a copy of the original implementation graph to restore the current one to its original state.
+            GameObject tempGO = new($"COPY OF {gameObject.name}");
+            SEEReflexionCity tempCity = tempGO.AddComponent<SEEReflexionCity>();
+            tempCity.LoadInitial(tempGO.name);
+            Graph implCopy = await tempCity.GetReflexionGraphProvider()
+                .LoadGraphAsync(GetReflexionGraphProvider().Implementation, tempCity);
+            Node currentImplRoot = copyCurrentImpl.GetRoots().First(node => node.Type == ReflexionGraph.ImplementationType);
+            implCopy.AddSingleRoot(out Node root, currentImplRoot.ID, ReflexionGraph.ImplementationType);
+
+            // Restore to the original parents.
+            foreach (Node copyNode in copyCurrentImpl.Nodes())
+            {
+                if (copyNode == null
+                    || copyNode.Type.Equals(ReflexionGraph.ImplementationType))
+                {
+                    continue;
+                }
+
+                Node copyOriginalNode = implCopy.GetNode(copyNode.ID);
+                Node copyOriginalParent = copyOriginalNode?.Parent;
+                Node copyCurrentParent = copyNode.Parent;
+                bool shouldReparent = copyOriginalParent != null
+                    && (copyCurrentParent == null || !copyCurrentParent.ID.Equals(copyOriginalParent.ID));
+
+                if (shouldReparent)
+                {
+                    Node realParent = VisualizedSubGraph.GetNode(copyOriginalParent.ID);
+                    VisualizedSubGraph.GetNode(copyNode.ID).Reparent(realParent);
+
+                }
+            }
+            Destroyer.Destroy(tempGO);
+        }
+
+        /// <summary>
+        /// Saves both the data and the layout of the city. Equivalent to calling
+        /// <see cref="SaveData"/> and <see cref="SaveLayout"/>.
+        ///
+        /// When a backend server is available, the snapshot will also be sent to it.
+        /// </summary>
+        override public void SaveSnapshot()
+        {
+            SaveData();
+            SaveLayout();
+            if (!string.IsNullOrEmpty(UserSetting.BackendServerAPI))
+            {
+                SEEReflexionCitySnapshot snapshot = new()
+                {
+                    CityName = name,
+                    ConfigPath = ConfigurationPath.Path,
+                    GraphPath = GraphSnapshotPath.Path,
+                    ArchitectureGraphPath = ArchitectureSnapshotPath.Path,
+                    MappingGraphPath = MappingSnapshotPath.Path,
+                    LayoutPath = NodeLayoutSettings.LayoutPath.Path
+                };
+                BackendSyncUtil.SaveSnapshotsAsync(snapshot).Forget();
+            }
+        }
+
+        /// <summary>
+        /// Re-draws the graph without deleting the underlying loaded graph.
+        /// Only the game objects generated for the nodes and edges are deleted first
+        /// and then they are re-created.
+        /// Precondition: The graph and its metrics have been loaded.
+        /// </summary>
+        [Button(ButtonSizes.Small, Name = "Re-Draw Data")]
+        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Re-Draw Data")]
+        [PropertyOrder(DataButtonsGroupOrderDraw), RuntimeGroupOrder(DataButtonsGroupOrderDraw)]
+        [EnableIf(nameof(IsGraphDrawn)), RuntimeEnableIf(nameof(IsGraphDrawn))]
+        public override void ReDrawGraph()
+        {
+            const string Prefix = "Text";
+            if (LoadedGraph == null)
+            {
+                Debug.LogError("No graph loaded.\n");
+            }
+            else
+            {
+                ReDrawGraphAsync().Forget();
+            }
+            return;
+
+            async UniTask ReDrawGraphAsync()
+            {
+                await redrawLock.WaitAsync();
+                try
+                {
+                    // Gather the previous node layouts.
+                    (ICollection<LayoutGraphNode> layoutGraphNodes, Dictionary<string, (Vector3, Vector2, Vector3)> decorationValues)
+                        = GatherNodeLayouts(AllNodeDescendants(gameObject));
+                    // Remember the previous position and lossy scale to detect whether the layout was rotated and to calculate the scale factor.
+                    Vector3 prevArchPos = ReflexionGraph.ArchitectureRoot.GameObject().transform.position;
+                    Vector3 prevArchLossyScale = ReflexionGraph.ArchitectureRoot.GameObject().transform.lossyScale;
+
+                    // Restore the original implementation graph.
+                    (Graph impl, _, Graph mapped) = ReflexionGraph.Disassemble();
+                    if (mapped.EdgeCount > 0)
+                    {
+                        await RestoreImplementationAsync(impl);
+                        mapped.Edges().ForEach(edge =>
+                            ReflexionGraph.RemoveFromMapping(VisualizedSubGraph.GetEdge(edge.ID)));
+                    }
+
+                    // Delete the previous city and draw the new one.
+                    DeleteGraphGameObjects();
+                    await UniTask.DelayFrame(2);
+                    DrawGraph();
+                    await UniTask.WaitUntil(() => gameObject.IsCodeCityDrawn())
+                        .ContinueWith(() => UniTask.DelayFrame(2)); // Will be needed for restore the position of the edges.
+                                                                    // Restores the previous architecture layout.
+                    RestoreArchitectureLayout(layoutGraphNodes, decorationValues, prevArchPos, prevArchLossyScale);
+                    // Restores the previous mapping.
+                    RestoreMapping(layoutGraphNodes, mapped);
+                    visualization.InitializeEdges();
+                    graphRenderer = null;
+                }
+                finally
+                {
+                    redrawLock.Release();
+                }
+            }
+
+            (ICollection<LayoutGraphNode>, Dictionary<string, (Vector3, Vector2, Vector3)>) GatherNodeLayouts(ICollection<GameObject> gameObjects)
+            {
+                IList<LayoutGraphNode> result = new List<LayoutGraphNode>();
+                Dictionary<string, (Vector3, Vector2, Vector3)> textValues = new();
+                foreach (GameObject gameObject in gameObjects)
+                {
+                    Node node = gameObject.GetNode();
+                    // Skip the root node. For implementation nodes, we only need the position.
+                    if (node.IsRoot())
+                    {
+                        continue;
+                    }
+                    LayoutGraphNode layoutNode = new(node)
+                    {
+                        CenterPosition = gameObject.transform.position,
+                        AbsoluteScale = gameObject.transform.localScale,
+                    };
+                    result.Add(layoutNode);
+
+                    // Skip non-architecture nodes. Their text restoration is handled by the layout itself.
+                    if (node.IsInArchitecture())
+                    {
+                        // Case for decorative texts that start with the prefix "Text".
+                        if (gameObject.FindChildWithPrefix(Prefix) != null)
+                        {
+                            RectTransform text = (RectTransform)gameObject.FindChildWithPrefix(Prefix).transform;
+                            textValues.Add(node.ID, (text.localPosition, text.rect.size, text.localScale));
+                        }
+                        // Case for label texts that start with the prefix "Label".
+                        else if (gameObject.GetComponentInChildren<TextMeshPro>() != null)
+                        {
+                            textValues.Add(node.ID,
+                                (Vector3.zero, Vector2.zero, gameObject.GetComponentInChildren<TextMeshPro>().transform.localScale));
+                        }
+                    }
+                }
+                LayoutNodes.SetLevels(result);
+                return (result, textValues);
+            }
+
+            void RestoreArchitectureLayout(ICollection<LayoutGraphNode> layoutGraphNodes,
+                                           Dictionary<string, (Vector3 pos, Vector2 rect, Vector3 scale)> decorationValues,
+                                           Vector3 pArchPos, Vector3 pArchLossyScale)
+            {
+                layoutGraphNodes.ForEach(nodeLayout =>
+                {
+                    GameObject node = GraphElementIDMap.Find(nodeLayout.ID);
+                    if (node != null && !node.IsArchitectureOrImplementationRoot() && node.GetNode().IsInArchitecture())
+                    {
+                        node.NodeOperator().ScaleTo(DetermineScale(nodeLayout, pArchLossyScale), 0);
+                        node.NodeOperator().MoveTo(nodeLayout.CenterPosition, 0);
+                        node.GetComponentsInChildren<TextMeshPro>().ForEach(tmp =>
+                        {
+                            if (decorationValues.ContainsKey(nodeLayout.ID))
+                            {
+                                RectTransform tmpRect = (RectTransform)tmp.transform;
+                                tmpRect.localScale = decorationValues[nodeLayout.ID].scale;
+                                if (tmp.name.StartsWith(Prefix))
+                                {
+                                    tmpRect.sizeDelta = decorationValues[nodeLayout.ID].rect;
+                                    tmpRect.localPosition = decorationValues[nodeLayout.ID].pos;
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+
+            Vector3 DetermineScale(LayoutGraphNode nodeLayout, Vector3 prevLossyScale)
+            {
+                Vector3 currentLossyScale = ReflexionGraph.ArchitectureRoot.GameObject().transform.lossyScale;
+
+                Vector3 scaleFactor = new(
+                    currentLossyScale.x / prevLossyScale.x,
+                    currentLossyScale.y / prevLossyScale.y,
+                    currentLossyScale.z / prevLossyScale.z);
+
+                return new(
+                    nodeLayout.AbsoluteScale.x / scaleFactor.x,
+                    nodeLayout.AbsoluteScale.y,
+                    nodeLayout.AbsoluteScale.z / scaleFactor.z);
+            }
+
+            void RestoreMapping(ICollection<LayoutGraphNode> layoutGraphNodes,
+                                Graph previousMapping)
+            {
+                previousMapping.Edges().ForEach(edge =>
+                {
+                    Node source = ReflexionGraph.GetNode(edge.Source.ID);
+                    Node target = ReflexionGraph.GetNode(edge.Target.ID);
+                    GameObject sourceGO = source.GameObject();
+                    if (sourceGO != null)
+                    {
+                        LayoutGraphNode sourceLayout = layoutGraphNodes.First(layout =>
+                            layout.ID.Equals(source.ID));
+                        sourceGO.NodeOperator().MoveTo(sourceLayout.CenterPosition, 0);
+                        ReflexionMapper.SetParent(sourceGO, target.GameObject());
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// Resets the selected node types to be visualized.
+        /// </summary>
+        [Button(ButtonSizes.Small, Name = "Reset Node-Type Settings")]
+        [ButtonGroup(ResetButtonsGroup), RuntimeButton(ResetButtonsGroup, "Reset Node-Type Settings")]
+        [PropertyOrder(ResetButtonsGroupOrderReset + 1), RuntimeGroupOrder(ResetButtonsGroupOrderReset + 1)]
+        public override void ResetSelectedNodeTypes()
+        {
+            NodeTypes.ClearToInitialReflexion();
+        }
+
+        #region SEEReflexionCity creation during play mode
         /// <summary>
         /// Loads the initial reflexion city.
         /// </summary>
-        /// <param name="cityName">the name of the city.</param>
+        /// <param name="cityName">The name of the city.</param>
         public void LoadInitial(string cityName)
         {
             initialReflexionCity = true;
+            initialCityStateLoaded = true;
             AddInitialSubrootTypes();
-            AddUnkownNodeType();
+            CheckAndAddUnknownNodeType();
             if (LoadedGraph != null)
             {
                 Reset();
@@ -134,23 +651,12 @@ namespace SEE.Game.City
         /// </summary>
         private void SetupInitialReflexionCity()
         {
-            DataProvider.Add(new ReflexionGraphProvider());
-            NodeLayoutSettings.Kind = NodeLayoutKind.Treemap;
-        }
-
-        /// <summary>
-        /// Adds the <see cref="Graph.UnknownType"/> to the <see cref="AbstractSEECity.NodeTypes"/>
-        /// with a magenta color.
-        /// </summary>
-        private void AddUnkownNodeType()
-        {
-            if (!NodeTypes.TryGetValue(Graph.UnknownType, out VisualNodeAttributes _))
+            if (!DataProvider.Pipeline.Any(provider => provider is ReflexionGraphProvider))
             {
-                VisualNodeAttributes visualNodeAttributes = new();
-                visualNodeAttributes.ColorProperty.TypeColor = Color.magenta;
-                visualNodeAttributes.ShowNames = true;
-                NodeTypes[Graph.UnknownType] = visualNodeAttributes;
+                DataProvider.Add(new ReflexionGraphProvider());
             }
+            NodeLayoutSettings.Kind = NodeLayoutKind.Reflexion;
+            NodeLayoutSettings.ArchitectureLayoutProportion = 0.6f;
         }
 
         /// <summary>
@@ -165,7 +671,7 @@ namespace SEE.Game.City
         /// <summary>
         /// Adds the <paramref name="nodeType"/> if it does not already exist, and then configure the settings.
         /// </summary>
-        /// <param name="nodeType">The node type to be added</param>
+        /// <param name="nodeType">The node type to be added.</param>
         /// <param name="color">The color for the node type.</param>
         private void AddAndSetInitialType(string nodeType, Color color)
         {
@@ -215,9 +721,6 @@ namespace SEE.Game.City
         /// <returns>Nothing, it is an asynchronous method that needs to wait.</returns>
         public async UniTask LoadAndDrawSubgraphAsync(DataPath path, DataPath projectFolder = null)
         {
-            // FIXME (#825): This code should be moved to ReflexionGraph. It updates a subgraph.
-            // Clearly, what this update requires is an implementation detail of ReflexionGraph.
-
             (Graph graph, GraphRenderer renderer) = await LoadGraphAsync(path, projectFolder == null);
             if (projectFolder != null)
             {
@@ -229,36 +732,14 @@ namespace SEE.Game.City
             /// Attention: At this point, the root node must come from the graph's nodes list <see cref="Graph.nodes"/>.
             /// If the <see cref="ReflexionGraph.ImplementationRoot"/> or <see cref="ReflexionGraph.ArchitectureRoot"/> is used,
             /// loading doesn't work because, the children are not added to <see cref="Graph.nodes"/>.
-            Node root = ReflexionGraph.GetNode(projectFolder == null? ReflexionGraph.ArchitectureRoot.ID : ReflexionGraph.ImplementationRoot.ID);
+            Node root = ReflexionGraph.GetNode(projectFolder == null ? ReflexionGraph.ArchitectureRoot.ID : ReflexionGraph.ImplementationRoot.ID);
 
             // Draws the graph.
             await renderer.DrawGraphAsync(graph, root.GameObject(), doNotAddUniqueRoot: true);
             // Adds the graph to the existing reflexion graph.
-            graph.Nodes().ForEach(node =>
-            {
-                node.ItsGraph = null;
-                if (projectFolder != null)
-                {
-                    ReflexionGraph.AddToImplementation(node);
-                }
-                else
-                {
-                    ReflexionGraph.AddToArchitecture(node);
-                }
-            });
-            graph.GetRoots().ForEach(subRoot => root.AddChild(subRoot));
-            graph.Edges().ForEach((edge) =>
-            {
-                edge.ItsGraph = null;
-                if (projectFolder != null)
-                {
-                    ReflexionGraph.AddToImplementation(edge);
-                }
-                else
-                {
-                    ReflexionGraph.AddToArchitecture(edge);
-                }
-            });
+            // The edges of the loaded graph should not be highlighted as changes.
+            visualization.WithoutHighlighting
+                (() => ReflexionGraph.AddSubgraphInContext(graph, root, projectFolder != null));
 
             // Ensures that the newly drawn graph is displayed.
             root.GameObject().SetActive(false);
@@ -295,12 +776,19 @@ namespace SEE.Game.City
                     graphProvider.Implementation = path;
                 }
 
-                /// Notify <see cref="RuntimeConfigMenu"/> about changes.
+                UpdateRuntimeMenu().Forget();
+
+                return (graph, (GraphRenderer)Renderer);
+            }
+
+            async UniTask UpdateRuntimeMenu()
+            {
+                // We need to wait for the changes to occur.
+                await UniTask.Yield();
                 if (LocalPlayer.TryGetRuntimeConfigMenu(out RuntimeConfigMenu runtimeConfigMenu))
                 {
-                    runtimeConfigMenu.PerformRebuildOnNextOpening();
+                    runtimeConfigMenu.PerformUpdate(this);
                 }
-                return (graph, (GraphRenderer)Renderer);
             }
 
             void AddMissingNodeTypes(Graph graph, GraphRenderer renderer)
@@ -316,6 +804,42 @@ namespace SEE.Game.City
             }
         }
 
-        #endregion SEEReflexionCity creation during in play mode
+        #endregion SEEReflexionCity creation during play mode
+
+        #region Config I/O
+
+        /// <summary>
+        /// Label of attribute <see cref="ArchitectureSnapshotPath"/> in the configuration file.
+        /// </summary>
+        private const string architectureSnapshotPathLabel = "ArchitectureSnapshotPath";
+
+        /// <summary>
+        /// Label of attribute <see cref="MappingSnapshotPath"/> in the configuration file.
+        /// </summary>
+        private const string mappingSnapshotPathLabel = "MappingSnapshotPath";
+
+        /// <summary>
+        /// Saves the attributes of this instance in a configuration file
+        /// </summary>
+        /// <param name="writer">Writer for the configuration file.</param>
+        protected override void Save(ConfigWriter writer)
+        {
+            base.Save(writer);
+            ArchitectureSnapshotPath.Save(writer, architectureSnapshotPathLabel);
+            MappingSnapshotPath.Save(writer, mappingSnapshotPathLabel);
+        }
+
+        /// <summary>
+        /// Restores the attributes from a given configuration <paramref name="attributes"/>.
+        /// </summary>
+        /// <param name="attributes">The configuration to load the attributes from.</param>
+        protected override void Restore(Dictionary<string, object> attributes)
+        {
+            base.Restore(attributes);
+            ArchitectureSnapshotPath.Restore(attributes, architectureSnapshotPathLabel);
+            MappingSnapshotPath.Restore(attributes, mappingSnapshotPathLabel);
+        }
+
+        #endregion
     }
 }

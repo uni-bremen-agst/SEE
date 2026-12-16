@@ -1,8 +1,10 @@
-﻿using SEE.Game.Drawable.ValueHolders;
-using SEE.GO;
+﻿using SEE.Game.Drawable.Line;
+using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SEE.Game.Drawable.Configurations
@@ -11,7 +13,7 @@ namespace SEE.Game.Drawable.Configurations
     /// The configuration class for a drawable line.
     /// </summary>
     [Serializable]
-    public class LineConf : DrawableType, ICloneable
+    public class LineConf : DrawableType, ILineVisualConf
     {
         /// <summary>
         /// The renderer positions of the drawn points.
@@ -19,10 +21,14 @@ namespace SEE.Game.Drawable.Configurations
         public Vector3[] RendererPositions;
 
         /// <summary>
-        /// The configurations of the drawn points.
-        /// Will be needed for correct saving / loading.
+        /// The original start anchor of the line before line caps are applied.
         /// </summary>
-        private readonly List<Vector3Config> rendererPositionConfigs = new();
+        public Vector3 OriginalStartAnchor;
+
+        /// <summary>
+        /// The original end anchor of the line before line caps are applied.
+        /// </summary>
+        public Vector3 OriginalEndAnchor;
 
         /// <summary>
         /// If true, the line should loop.
@@ -30,91 +36,227 @@ namespace SEE.Game.Drawable.Configurations
         public bool Loop;
 
         /// <summary>
+        /// Serialized backing field for <see cref="PrimaryColor"/>.
+        /// </summary>
+        [SerializeField]
+        private Color primaryColor;
+
+        /// <summary>
         /// The primary color of the line.
         /// </summary>
-        public Color PrimaryColor;
+        public Color PrimaryColor
+        {
+            get => primaryColor;
+            set => primaryColor = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="SecondaryColor"/>.
+        /// </summary>
+        [SerializeField]
+        private Color secondaryColor;
 
         /// <summary>
         /// The secondary color of the line.
         /// </summary>
-        public Color SecondaryColor;
+        public Color SecondaryColor
+        {
+            get => secondaryColor;
+            set => secondaryColor = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="ColorKind"/>.
+        /// </summary>
+        [SerializeField]
+        private ColorKind colorKind;
 
         /// <summary>
         /// The color kind of the line (Monochrome/Gradient/Two-color dashed).
         /// </summary>
-        public GameDrawer.ColorKind ColorKind;
+        public ColorKind ColorKind
+        {
+            get => colorKind;
+            set => colorKind = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="Thickness"/>.
+        /// </summary>
+        [SerializeField]
+        private float thickness;
 
         /// <summary>
         /// The thickness of the line.
         /// </summary>
-        public float Thickness;
+        public float Thickness
+        {
+            get => thickness;
+            set => thickness = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="LineKind"/>.
+        /// </summary>
+        [SerializeField]
+        private LineKind lineKind;
 
         /// <summary>
         /// The line kind of the line (Solid/Dashed/Dashed25/Dashed50/Dashed75/Dashed100)
         /// </summary>
-        public GameDrawer.LineKind LineKind;
+        public LineKind LineKind
+        {
+            get => lineKind;
+            set => lineKind = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="Tiling"/>.
+        /// </summary>
+        [SerializeField]
+        private float tiling;
 
         /// <summary>
         /// The tiling of a dashed line. Only used for "Dashed" line kind.
         /// </summary>
-        public float Tiling;
+        public float Tiling
+        {
+            get => tiling;
+            set => tiling = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="FillOutStatus"/>.
+        /// </summary>
+        [SerializeField]
+        private bool fillOutStatus;
 
         /// <summary>
         /// Whether the fill out is active or not.
         /// </summary>
-        public bool FillOutStatus;
+        public bool FillOutStatus
+        {
+            get => fillOutStatus;
+            set => fillOutStatus = value;
+        }
+
+        /// <summary>
+        /// Serialized backing field for <see cref="FillOutColor"/>.
+        /// </summary>
+        [SerializeField]
+        private Color fillOutColor;
 
         /// <summary>
         /// The fill out color; null if the line has no fill out.
         /// </summary>
-        public Color FillOutColor;
+        public Color FillOutColor
+        {
+            get => fillOutColor;
+            set => fillOutColor = value;
+        }
+
+        /// <summary>
+        /// The configuration of the start cap of the line.
+        /// </summary>
+        public LineCapConf LineCapStart;
+
+        /// <summary>
+        /// The configuration of the end cap of the line.
+        /// </summary>
+        public LineCapConf LineCapEnd;
+
+        /// <summary>
+        /// Whether this line was created by freehand drawing.
+        /// Freehand lines do not support line caps because their first and last
+        /// segments can be too short or unstable for reliable cap calculation.
+        /// </summary>
+        public bool FreehandLine;
+
+        /// <summary>
+        /// Whether an open line retains the end cap of a previously split loop.
+        /// If its final segment is too short, the preceding longer segment
+        /// may be used to determine the end cap's visual geometry.
+        /// The original logical positions must remain unchanged.
+        /// </summary>
+        public bool UsePreviousSegmentForEndCap;
 
         /// <summary>
         /// Creates a <see cref="LineConf"/> for the given game object.
+        /// If the visible renderer geometry differs from the logical geometry,
+        /// the stored original positions are returned instead.
         /// </summary>
-        /// <param name="lineGameObject">The game object with the <see cref="LineRenderer"/> component</param>
-        /// <returns>The created <see cref="LineConf"/> object</returns>
+        /// <param name="lineGameObject">
+        /// The game object with the <see cref="LineRenderer"/> component.
+        /// </param>
+        /// <returns>
+        /// The created line configuration, or null for an invalid line object.
+        /// </returns>
         public static LineConf GetLine(GameObject lineGameObject)
         {
             LineConf line = null;
+
             if (lineGameObject != null && lineGameObject.CompareTag(Tags.Line))
             {
                 LineRenderer renderer = lineGameObject.GetComponent<LineRenderer>();
-                GameObject fillout = GameFinder.FindChild(lineGameObject, ValueHolder.FillOut);
+
+                LineAnchorValueHolder anchorHolder = lineGameObject.GetComponent<LineAnchorValueHolder>();
+
+                bool hasStoredOriginalPositions =
+                    anchorHolder != null
+                    && anchorHolder.OriginalRendererPositions != null;
+
+                bool usesExplicitLoopCapGeometry =
+                    hasStoredOriginalPositions
+                    && anchorHolder.UsesExplicitLoopCapGeometry;
+
+                Vector3[] rendererPositions;
+
+                if (hasStoredOriginalPositions)
+                {
+                    rendererPositions = new Vector3[anchorHolder.OriginalRendererPositions.Length];
+
+                    Array.Copy(anchorHolder.OriginalRendererPositions, rendererPositions, rendererPositions.Length);
+                }
+                else
+                {
+                    rendererPositions = new Vector3[renderer.positionCount];
+                    renderer.GetPositions(rendererPositions);
+                }
+
                 line = new()
                 {
-                    Id = lineGameObject.name,
+                    ID = lineGameObject.name,
                     AssociatedPage = lineGameObject.GetComponent<AssociatedPageHolder>().AssociatedPage,
                     Position = lineGameObject.transform.localPosition,
                     Scale = lineGameObject.transform.localScale,
                     OrderInLayer = lineGameObject.GetComponent<OrderInLayerValueHolder>().OrderInLayer,
-                    Thickness = renderer.startWidth,
-                    Tiling = renderer.textureScale.x,
-                    LineKind = lineGameObject.GetComponent<LineValueHolder>().LineKind,
-                    Loop = renderer.loop,
+                    Loop = renderer.loop || usesExplicitLoopCapGeometry,
                     EulerAngles = lineGameObject.transform.localEulerAngles,
-                    ColorKind = lineGameObject.GetComponent<LineValueHolder>().ColorKind,
-                    RendererPositions = new Vector3[renderer.positionCount],
-                    FillOutStatus = fillout != null,
-                    FillOutColor = fillout != null ? GameFinder.FindChild(lineGameObject, ValueHolder.FillOut).GetColor() : Color.clear
+                    RendererPositions = rendererPositions,
+                    LineCapStart = LineCapConf.GetLineStartCapConf(lineGameObject),
+                    LineCapEnd = LineCapConf.GetLineEndCapConf(lineGameObject),
+                    FreehandLine =
+                        lineGameObject.TryGetComponent(out LineValueHolder holder)
+                        && holder.FreehandLine,
+                    UsePreviousSegmentForEndCap =
+                        anchorHolder != null
+                        && anchorHolder.UsePreviousSegmentForEndCap
                 };
-                renderer.GetPositions(line.RendererPositions);
-                switch (line.ColorKind)
+
+                if (anchorHolder != null && anchorHolder.HasOriginalAnchors)
                 {
-                    case GameDrawer.ColorKind.Monochrome:
-                        line.PrimaryColor = renderer.material.color;
-                        line.SecondaryColor = Color.clear;
-                        break;
-                    case GameDrawer.ColorKind.Gradient:
-                        line.PrimaryColor = renderer.startColor;
-                        line.SecondaryColor = renderer.endColor;
-                        break;
-                    case GameDrawer.ColorKind.TwoDashed:
-                        line.PrimaryColor = renderer.materials[0].color;
-                        line.SecondaryColor = renderer.materials[1].color;
-                        break;
+                    line.OriginalStartAnchor = anchorHolder.OriginalStartAnchor;
+                    line.OriginalEndAnchor = anchorHolder.OriginalEndAnchor;
                 }
+                else if (line.RendererPositions.Length > 0)
+                {
+                    line.OriginalStartAnchor = line.RendererPositions[0];
+                    line.OriginalEndAnchor = line.RendererPositions[line.RendererPositions.Length - 1];
+                }
+
+                LineVisualConfFactory.ApplyVisualProperties(lineGameObject, renderer, line);
             }
+
             return line;
         }
 
@@ -135,7 +277,7 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// Gets the fill out of the <see cref="LineConf"/>
         /// </summary>
-        /// <param name="conf">The line conf</param>
+        /// <param name="conf">The line conf.</param>
         /// <returns>The fill out color or null.</returns>
         public static Color? GetFillOutColor(LineConf conf)
         {
@@ -143,17 +285,20 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Clones this line object.
+        /// Returns an independent clone of this <see cref="LineConf"/>.
+        /// Mutable renderer positions and line-cap configurations are copied.
+        /// The state used to preserve the end cap after splitting a loop is
+        /// retained as well.
         /// </summary>
-        /// <returns>A copy of this line object.</returns>
-        public object Clone()
+        /// <returns>An independent copy of this line configuration.</returns>
+        public LineConf Clone()
         {
             return new LineConf
             {
-                Id = this.Id,
+                ID = this.ID,
                 AssociatedPage = this.AssociatedPage,
                 Position = this.Position,
-                RendererPositions = this.RendererPositions,
+                RendererPositions = this.RendererPositions?.ToArray(),
                 Loop = this.Loop,
                 PrimaryColor = this.PrimaryColor,
                 SecondaryColor = this.SecondaryColor,
@@ -166,6 +311,12 @@ namespace SEE.Game.Drawable.Configurations
                 Tiling = this.Tiling,
                 FillOutStatus = this.FillOutStatus,
                 FillOutColor = this.FillOutColor,
+                LineCapStart = this.LineCapStart?.Clone(),
+                LineCapEnd = this.LineCapEnd?.Clone(),
+                OriginalStartAnchor = this.OriginalStartAnchor,
+                OriginalEndAnchor = this.OriginalEndAnchor,
+                FreehandLine = this.FreehandLine,
+                UsePreviousSegmentForEndCap = this.UsePreviousSegmentForEndCap
             };
         }
 
@@ -175,6 +326,16 @@ namespace SEE.Game.Drawable.Configurations
         /// Label in the configuration file for the positions of the line renderer for a line.
         /// </summary>
         private const string rendererPositionsLabel = "RendererPositions";
+
+        /// <summary>
+        /// Label in the configuration file for the original start anchor of a line.
+        /// </summary>
+        private const string originalStartAnchorLabel = "OriginalStartAnchor";
+
+        /// <summary>
+        /// Label in the configuration file for the original end anchor of a line.
+        /// </summary>
+        private const string originalEndAnchorLabel = "OriginalEndAnchor";
 
         /// <summary>
         /// Label in the configuration file for the loop option of a line.
@@ -222,55 +383,85 @@ namespace SEE.Game.Drawable.Configurations
         private const string fillOutColorLabel = "FillOutColorLabel";
 
         /// <summary>
-        /// Saves this instance's attributes using the given <see cref="ConfigWriter"/>.
+        /// Label in the configuration file for the start cap configuration of a line.
         /// </summary>
-        /// <param name="writer">The <see cref="ConfigWriter"/> to write the attributes.</param>
+        private const string lineCapStartLabel = "LineCapStart";
+
+        /// <summary>
+        /// Label in the configuration file for the end cap configuration of a line.
+        /// </summary>
+        private const string lineCapEndLabel = "LineCapEnd";
+
+        /// <summary>
+        /// Label in the configuration file for whether a line was created by freehand drawing.
+        /// </summary>
+        private const string freehandLineLabel = "FreehandLine";
+
+        /// <summary>
+        /// Label for preserving the end-cap geometry of a split loop.
+        /// </summary>
+        private const string usePreviousSegmentForEndCapLabel = "UsePreviousSegmentForEndCap";
+
+        /// <summary>
+        /// Saves this instance's attributes using the given
+        /// <see cref="ConfigWriter"/>.
+        /// </summary>
+        /// <param name="writer">
+        /// The <see cref="ConfigWriter"/> to write the attributes.
+        /// </param>
         protected override void SaveAttributes(ConfigWriter writer)
         {
             writer.Save(ColorKind.ToString(), colorKindLabel);
-            writer.Save(PrimaryColor, primaryColorLabel);
-            writer.Save(SecondaryColor, secondaryColorLabel);
+            writer.SaveColor(PrimaryColor, primaryColorLabel);
+            writer.SaveColor(SecondaryColor, secondaryColorLabel);
             writer.Save(FillOutStatus, fillOutStatusLabel);
-            writer.Save(FillOutColor, fillOutColorLabel);
+            writer.SaveColor(FillOutColor, fillOutColorLabel);
             writer.Save(Thickness, thicknessLabel);
             writer.Save(Loop, loopLabel);
             writer.Save(LineKind.ToString(), lineKindLabel);
             writer.Save(Tiling, tilingLabel);
-            foreach(Vector3 pos in RendererPositions)
-            {
-                rendererPositionConfigs.Add(new Vector3Config() { Value = pos });
-            }
+            writer.SaveVector(OriginalStartAnchor, originalStartAnchorLabel);
+            writer.SaveVector(OriginalEndAnchor, originalEndAnchorLabel);
+            writer.Save(FreehandLine, freehandLineLabel);
+            writer.Save(UsePreviousSegmentForEndCap, usePreviousSegmentForEndCapLabel);
+
+            List<Vector3Config> rendererPositionConfigs = RendererPositions
+                .Select(pos => new Vector3Config { Value = pos })
+                .ToList();
+
             writer.Save(rendererPositionConfigs, rendererPositionsLabel);
+
+            LineCapStart.SaveAttributes(writer, lineCapStartLabel);
+            LineCapEnd.SaveAttributes(writer, lineCapEndLabel);
         }
 
         /// <summary>
-        /// Given the representation of a <see cref="LineConf"/> as created by the <see cref="ConfigWriter"/>, this
-        /// method parses the attributes from that representation and puts them into this <see cref="LineConf"/>
-        /// instance.
+        /// Restores the attributes of this <see cref="LineConf"/> from their
+        /// configuration representation. The end-cap preservation flag is
+        /// optional for compatibility with older saved configurations.
         /// </summary>
-        /// <param name="attributes">A list of labels (strings) of attributes and their values (objects). This
-        /// has to be the representation of a <see cref="LineConf"/> as created by
-        /// <see cref="ConfigWriter"/>.</param>
-        /// <returns>Whether or not the <see cref="LineConf"/> was loaded without errors.</returns>
+        /// <param name="attributes">
+        /// The attribute labels and values produced by the configuration writer.
+        /// </param>
+        /// <returns>Whether the configuration was restored without errors.</returns>
         new internal bool Restore(Dictionary<string, object> attributes)
         {
             bool errors = base.Restore(attributes);
 
-            /// Try to restore the color kind
             if (attributes.TryGetValue(colorKindLabel, out object cKind)
-                && Enum.TryParse((string)cKind, out GameDrawer.ColorKind colorResult))
+                && Enum.TryParse((string)cKind, out ColorKind colorResult))
             {
                 ColorKind = colorResult;
             }
             else
             {
-                ColorKind = GameDrawer.ColorKind.Monochrome;
+                ColorKind = ColorKind.Monochrome;
                 errors = true;
             }
 
-            /// Try to restore the primary color.
             Color loadedColor = Color.black;
-            if (ConfigIO.Restore(attributes, primaryColorLabel, ref loadedColor))
+            if (UnityConfigIO.RestoreColor(
+                attributes, primaryColorLabel, ref loadedColor))
             {
                 PrimaryColor = loadedColor;
             }
@@ -280,9 +471,9 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the secondary color.
             Color loadedSecColor = Color.black;
-            if (ConfigIO.Restore(attributes, secondaryColorLabel, ref loadedSecColor))
+            if (UnityConfigIO.RestoreColor(
+                attributes, secondaryColorLabel, ref loadedSecColor))
             {
                 SecondaryColor = loadedSecColor;
             }
@@ -292,8 +483,8 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the fill out status.
-            if (attributes.TryGetValue(fillOutStatusLabel, out object loadedFillOutStatus))
+            if (attributes.TryGetValue(
+                fillOutStatusLabel, out object loadedFillOutStatus))
             {
                 FillOutStatus = (bool)loadedFillOutStatus;
             }
@@ -303,9 +494,9 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the fill out color.
             Color loadedFOColor = Color.black;
-            if (ConfigIO.Restore(attributes, fillOutColorLabel, ref loadedFOColor))
+            if (UnityConfigIO.RestoreColor(
+                attributes, fillOutColorLabel, ref loadedFOColor))
             {
                 FillOutColor = loadedFOColor;
             }
@@ -315,7 +506,6 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the thickness.
             if (attributes.TryGetValue(thicknessLabel, out object thick))
             {
                 Thickness = (float)thick;
@@ -326,7 +516,6 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the loop.
             if (attributes.TryGetValue(loopLabel, out object loadedLoop))
             {
                 Loop = (bool)loadedLoop;
@@ -337,21 +526,67 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
+            UsePreviousSegmentForEndCap =
+                attributes.TryGetValue(
+                    usePreviousSegmentForEndCapLabel,
+                    out object loadedEndCapPreservation)
+                && (bool)loadedEndCapPreservation;
+
             List<Vector3> listRendererPositions = new();
-            /// Try to restore the line position points.
-            if (attributes.TryGetValue(rendererPositionsLabel, out object positionList))
+
+            if (attributes.TryGetValue(
+                rendererPositionsLabel, out object positionList))
             {
-                foreach (object item in (List<object>) positionList)
+                foreach (object item in (List<object>)positionList)
                 {
                     Dictionary<string, object> dict = (Dictionary<string, object>)item;
+
                     Vector3Config config = new();
                     config.Restore(dict);
                     listRendererPositions.Add(config.Value);
                 }
+
                 RendererPositions = listRendererPositions.ToArray();
             }
 
-            /// Try to restore the tiling.
+            Vector3 loadedOriginalStartAnchor = Vector3.zero;
+
+            if (UnityConfigIO.RestoreVector(
+                attributes,
+                originalStartAnchorLabel,
+                ref loadedOriginalStartAnchor))
+            {
+                OriginalStartAnchor = loadedOriginalStartAnchor;
+            }
+            else
+            {
+                OriginalStartAnchor =
+                    RendererPositions != null && RendererPositions.Length > 0
+                        ? RendererPositions[0]
+                        : Vector3.zero;
+
+                errors = true;
+            }
+
+            Vector3 loadedOriginalEndAnchor = Vector3.zero;
+
+            if (UnityConfigIO.RestoreVector(
+                attributes,
+                originalEndAnchorLabel,
+                ref loadedOriginalEndAnchor))
+            {
+                OriginalEndAnchor = loadedOriginalEndAnchor;
+            }
+            else
+            {
+                OriginalEndAnchor =
+                    RendererPositions != null && RendererPositions.Length > 0
+                        ? RendererPositions[RendererPositions.Length - 1]
+                        : Vector3.zero;
+
+                errors = true;
+            }
+
             if (attributes.TryGetValue(tilingLabel, out object til))
             {
                 Tiling = (float)til;
@@ -362,21 +597,71 @@ namespace SEE.Game.Drawable.Configurations
                 errors = true;
             }
 
-            /// Try to restore the line kind.
             if (attributes.TryGetValue(lineKindLabel, out object kind)
-                && Enum.TryParse<GameDrawer.LineKind>((string)kind, out GameDrawer.LineKind result))
+                && Enum.TryParse<LineKind>((string)kind, out LineKind result))
             {
                 LineKind = result;
             }
             else
             {
-                LineKind = GameDrawer.LineKind.Solid;
+                LineKind = LineKind.Solid;
+                errors = true;
+            }
+
+            FreehandLine =
+                attributes.TryGetValue(
+                    freehandLineLabel,
+                    out object loadedFreehandLine)
+                && (bool)loadedFreehandLine;
+
+            if (attributes.TryGetValue(
+                lineCapStartLabel, out object startCapObject))
+            {
+                Dictionary<string, object> startCapDict = (Dictionary<string, object>)startCapObject;
+
+                LineCapConf startCap = new();
+
+                if (startCap.Restore(startCapDict))
+                {
+                    LineCapStart = startCap;
+                }
+                else
+                {
+                    LineCapStart = LineCapConf.CreateNone();
+                    errors = true;
+                }
+            }
+            else
+            {
+                LineCapStart = LineCapConf.CreateNone();
+                errors = true;
+            }
+
+            if (attributes.TryGetValue(
+                lineCapEndLabel, out object endCapObject))
+            {
+                Dictionary<string, object> endCapDict = (Dictionary<string, object>)endCapObject;
+
+                LineCapConf endCap = new();
+
+                if (endCap.Restore(endCapDict))
+                {
+                    LineCapEnd = endCap;
+                }
+                else
+                {
+                    LineCapEnd = LineCapConf.CreateNone();
+                    errors = true;
+                }
+            }
+            else
+            {
+                LineCapEnd = LineCapConf.CreateNone();
                 errors = true;
             }
 
             return !errors;
         }
-
         #endregion
     }
 }

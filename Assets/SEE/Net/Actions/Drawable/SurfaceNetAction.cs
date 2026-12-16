@@ -6,9 +6,9 @@ using UnityEngine;
 namespace SEE.Net.Actions.Drawable
 {
     /// <summary>
-    /// Superclass for all surface net actions.
-    /// It clears the list of drawable types of the surface to make
-    /// the configuration smaller.
+    /// Superclass for all surface network actions.
+    /// It retains only the surface configuration and omits contained drawable type
+    /// configurations to keep the network payload small.
     /// </summary>
     public class SurfaceNetAction : AbstractNetAction
     {
@@ -29,29 +29,23 @@ namespace SEE.Net.Actions.Drawable
         protected GameObject Surface { get; private set; }
 
         /// <summary>
-        /// The id of the drawable on which the object is located
+        /// The ID of the drawable on which the object is located
         /// </summary>
         public string SurfaceID;
         /// <summary>
-        /// The id of the drawable surface parent
+        /// The ID of the drawable surface parent
         /// </summary>
         public string SurfaceParentID;
 
         /// <summary>
-        /// The constructor of this action.
-        /// It clears the drawable type object lists.
+        /// Creates a surface network action with a copy of the surface configuration
+        /// that excludes contained drawable type configurations.
         /// </summary>
         /// <param name="config">The drawable configuration.</param>
         public SurfaceNetAction(DrawableConfig config)
         {
-            DrawableConf = (DrawableConfig)config.Clone();
-            DrawableConf.LineConfigs.Clear();
-            DrawableConf.TextConfigs.Clear();
-            DrawableConf.ImageConfigs.Clear();
-            DrawableConf.MindMapNodeConfigs.Clear();
-
+            DrawableConf = config.CloneWithoutDrawableTypes();
         }
-
 
         /// <summary>
         /// Unifies the search for the Surface object for the subclasses.

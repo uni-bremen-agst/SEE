@@ -4,7 +4,7 @@ using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using MoreLinq;
 using SEE.Tools.LSP;
-using SEE.Utils;
+using SEE.Extensions;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -29,7 +29,7 @@ namespace SEE.UI.Window.CodeWindow
 
         /// <summary>
         /// Path to the file whose content is displayed in this code window.
-        /// May be <c>null</c> if the code window was filled using <see cref="EnterFromText"/> instead.
+        /// May be null if the code window was filled using <see cref="EnterFromText"/> instead.
         /// </summary>
         public string FilePath;
 
@@ -109,11 +109,18 @@ namespace SEE.UI.Window.CodeWindow
         public bool ContainsText => text != null;
 
         /// <summary>
+        /// Whether <see cref="EnterFromFileAsync"/> is still loading the file, that is, whether the code window
+        /// shows only a placeholder text. Lines of the file must not be marked or scrolled to until then.
+        /// Remains true if the file could not be loaded, because the placeholder is never replaced in that case.
+        /// </summary>
+        public bool IsLoading { get; private set; }
+
+        /// <summary>
         /// Visually highlights the line number at the given <paramref name="lineNumber"/> and scrolls to it.
         /// Will also unhighlight any other line. Sets <see cref="markedLine"/> to <paramref name="lineNumber"/>.
         /// Clears the markers for line numbers smaller than 1.
         /// </summary>
-        /// <param name="line">The line number of the line to highlight and scroll to (1-indexed)</param>
+        /// <param name="line">The line number of the line to highlight and scroll to (1-indexed).</param>
         public void MarkLine(int lineNumber)
         {
             const string markColor = "<color=#FF0000>";
@@ -147,7 +154,7 @@ namespace SEE.UI.Window.CodeWindow
         /// Excess lines are defined as lines which can't be accessed by the scrollbar, so
         /// they're all lines which are visible when scrolling to the lowest point of the window (except for the
         /// first line, as that one is still accessible by the scrollbar).
-        /// In our case, this can be calculated by <c>ceil(window_height/line_height)</c>.
+        /// In our case, this can be calculated by ceil(window_height/line_height).
         /// </summary>
         private int excessLines;
 
@@ -235,6 +242,12 @@ namespace SEE.UI.Window.CodeWindow
 
         #region Value Object
 
+        /// <summary>
+        /// The visible line most recently received over the network while the file was still loading.
+        /// Will be scrolled to once the file is loaded.
+        /// </summary>
+        private int receivedVisibleLine = 1;
+
         protected override void InitializeFromValueObject(WindowValues valueObject)
         {
             if (valueObject is not CodeWindowValues codeValues)
@@ -244,7 +257,8 @@ namespace SEE.UI.Window.CodeWindow
 
             if (codeValues.Path != null)
             {
-                EnterFromFileAsync(codeValues.Path).ContinueWith(() => ScrolledVisibleLine = codeValues.VisibleLine).Forget();
+                receivedVisibleLine = codeValues.VisibleLine;
+                EnterFromFileAsync(codeValues.Path).ContinueWith(ScrollToReceivedLine).Forget();
             }
             else if (codeValues.Text != null)
             {
@@ -255,6 +269,16 @@ namespace SEE.UI.Window.CodeWindow
             {
                 throw new ArgumentException("Invalid value object. Either FilePath or Text must not be null.");
             }
+            return;
+
+            void ScrollToReceivedLine()
+            {
+                // If the file could not be loaded, there is nothing to scroll to.
+                if (this != null && !IsLoading)
+                {
+                    ScrolledVisibleLine = receivedVisibleLine;
+                }
+            }
         }
 
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
@@ -263,16 +287,23 @@ namespace SEE.UI.Window.CodeWindow
             {
                 throw new UnsupportedTypeException(typeof(CodeWindowValues), valueObject.GetType());
             }
-            ScrolledVisibleLine = codeValues.VisibleLine;
+            if (IsLoading)
+            {
+                receivedVisibleLine = codeValues.VisibleLine;
+            }
+            else
+            {
+                ScrolledVisibleLine = codeValues.VisibleLine;
+            }
             // TODO: Text merge between windowValue.Text and window.Text
         }
 
         /// <summary>
         /// Generates and returns a <see cref="CodeWindowValues"/> struct for this code window.
-        /// If <see cref="FilePath"/> is <c>null</c>, the resulting <see cref="CodeWindowValues"/>
+        /// If <see cref="FilePath"/> is null, the resulting <see cref="CodeWindowValues"/>
         /// is created with <see cref="text"/>; otherwise with <see cref="FilePath"/>.
         /// </summary>
-        /// <returns>The newly created <see cref="CodeWindowValues"/>, matching this class</returns>
+        /// <returns>The newly created <see cref="CodeWindowValues"/>, matching this class.</returns>
         public override WindowValues ToValueObject()
         {
             string attachedTo = gameObject.name;
@@ -289,14 +320,14 @@ namespace SEE.UI.Window.CodeWindow
         public class CodeWindowValues : WindowValues
         {
             /// <summary>
-            /// Text of the code window. May be <c>null</c>, in which case <see cref="Path"/> is not <c>null</c>.
+            /// Text of the code window. May be null, in which case <see cref="Path"/> is not null.
             /// </summary>
             [field: SerializeField]
             public string Text { get; private set; }
 
             /// <summary>
-            /// Path to the file displayed in the code window. May be <c>null</c>, in which case <see cref="Text"/> is not
-            /// <c>null</c>.
+            /// Path to the file displayed in the code window. May be null, in which case <see cref="Text"/> is not
+            /// null.
             /// </summary>
             [field: SerializeField]
             public string Path { get; private set; }
@@ -309,17 +340,17 @@ namespace SEE.UI.Window.CodeWindow
 
             /// <summary>
             /// Creates a new CodeWindowValues object from the given parameters.
-            /// Note that either <paramref name="text"/> or <paramref name="title"/> must not be <c>null</c>.
+            /// Note that either <paramref name="text"/> or <paramref name="title"/> must not be null.
             /// </summary>
             /// <param name="title">The title of the code window.</param>
             /// <param name="visibleLine">The line currently at the top of the code window which is fully visible.</param>
             /// <param name="attachedTo">Name of the game object the code window is attached to.</param>
-            /// <param name="text">The text of the code window. May be <c>null</c>, in which case
+            /// <param name="text">The text of the code window. May be null, in which case
             /// <paramref name="path"/> may not be.</param>
             /// <param name="path">The path to the file which should be displayed in the code window.
-            /// May be <c>null</c>, in which case <paramref name="text"/> may not.</param>
+            /// May be null, in which case <paramref name="text"/> may not.</param>
             /// <exception cref="ArgumentException">Thrown when both <paramref name="path"/> and
-            /// <paramref name="text"/> are <c>null</c>.</exception>
+            /// <paramref name="text"/> are null.</exception>
             internal CodeWindowValues(string title, int visibleLine, string attachedTo = null, string text = null, string path = null) : base(title, attachedTo)
             {
                 if (text == null && path == null)

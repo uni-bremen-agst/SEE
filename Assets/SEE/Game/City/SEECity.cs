@@ -1,25 +1,34 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
 using Cysharp.Threading.Tasks;
 using MoreLinq;
-using SEE.DataModel.DG;
+using SEE.Graphs;
+using SEE.Graphs.IO.GXL;
+using SEE.Game.CityRendering;
+using SEE.Extensions;
+using SEE.GraphElementRefs;
+using SEE.GraphProviders;
+using SEE.Layout;
+using SEE.Layout.IO;
+using SEE.Net;
+using SEE.Net.Util;
+using SEE.UI;
+using SEE.UI.Notification;
 using SEE.UI.RuntimeConfigMenu;
-using SEE.GO;
+using SEE.UserSettings;
 using SEE.Utils;
+using SEE.Utils.Paths;
 using Sirenix.OdinInspector;
+using Sirenix.Serialization;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Assertions;
-using SEE.Game.CityRendering;
-using SEE.UI;
-using SEE.Utils.Config;
-using Sirenix.Serialization;
-using SEE.GraphProviders;
-using SEE.UI.Notification;
-using SEE.DataModel.DG.IO;
-using SEE.DataModel;
-using SEE.GameObjects;
+using SEE.Cities;
+using SEE.Components.GameNodes.BranchCity;
+using SEE.Graphs.Utils;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -40,8 +49,17 @@ namespace SEE.Game.City
         [OdinSerialize, ShowInInspector,
          Tooltip("A graph provider yielding the data to be visualized as a code city."),
          TabGroup(DataFoldoutGroup), RuntimeTab(DataFoldoutGroup),
-         HideReferenceObjectPicker]
+         HideReferenceObjectPicker, RuntimeGroupOrder(DataProviderOrder)]
         public SingleGraphPipelineProvider DataProvider = new();
+
+        /// <summary>
+        /// The path where a graph snapshot in GXL format is stored.
+        /// </summary>
+        [TabGroup(DataFoldoutGroup), RuntimeTab(DataFoldoutGroup), ShowInInspector]
+        [RuntimeGroupOrder(SourceCodeDirectoryOrder)]
+        [PropertyTooltip("File path where a graph snapshot will be saved to.")]
+        [HideReferenceObjectPicker]
+        public DataPath GraphSnapshotPath = new();
 
         /// <summary>
         /// The graph that is visualized in the scene and whose visualization settings are
@@ -162,7 +180,7 @@ namespace SEE.Game.City
 
             if (!gameObject.IsCodeCityDrawn())
             {
-                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n");
+                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n", gameObject);
                 return;
             }
             LoadAsync().Forget();
@@ -171,24 +189,28 @@ namespace SEE.Game.City
             async UniTaskVoid LoadAsync()
             {
                 await LoadDataAsync();
-                InitializeAfterDrawn();
+                InitializeAfterDrawn(true);
                 BoardSettings.LoadBoard();
             }
         }
 
         /// <summary>
-        /// Sets the <see cref="NodeRef"/> and <see cref="EdgeRef"/>, respectively, for all
-        /// game objects representing nodes or edges in the <see cref="VisualizedSubGraph"/>.
-        ///
         /// Sets the toggle attribute <see cref="GraphElement.IsVirtualToggle"/> for all
         /// nodes and edges in <see cref="LoadedGraph"/> that are not in the <see cref="VisualizedSubGraph"/>.
         /// This toggle prevents them to be drawn. This is necessary because <see cref="LoadedGraph"/>
         /// and <see cref="VisualizedSubGraph"/> co-exist and the latter may only be a subgraph
         /// of the former.
         ///
+        /// If <paramref name="updateGraphElementRefs"/> is true, this method also sets the
+        /// <see cref="NodeRef"/> or <see cref="EdgeRef"/>, respectively, for all
+        /// game objects representing nodes or edges in the <see cref="VisualizedSubGraph"/>.
+        /// In addition, <see cref="GraphElementIDMap"/> will be updated with all graph elements
+        /// in rendered graph elements using method <see cref="UpdateGraphElementIDMap(GameObject)"/>
+        /// if <paramref name="updateGraphElementRefs"/> is true.
+        ///
         /// Note that this method may only be called after the code city has been drawn.
         /// </summary>
-        protected virtual void InitializeAfterDrawn()
+        protected virtual void InitializeAfterDrawn(bool updateGraphElementRefs)
         {
             Assert.IsTrue(gameObject.IsCodeCityDrawn());
             Graph subGraph = VisualizedSubGraph;
@@ -204,7 +226,10 @@ namespace SEE.Game.City
                     graphElement.SetToggle(GraphElement.IsVirtualToggle);
                 }
 
-                SetNodeEdgeRefs(subGraph, gameObject);
+                if (updateGraphElementRefs)
+                {
+                    SetNodeEdgeRefs(subGraph, gameObject);
+                }
             }
             else
             {
@@ -212,34 +237,18 @@ namespace SEE.Game.City
                 return;
             }
 
-            // Set the hidden edges according to the EdgeLayoutSettings.
-            subGraph.Edges().Where(x => HiddenEdges.Contains(x.Type))
-                    .ForEach(edge => edge.SetToggle(Edge.IsHiddenToggle));
-
-            // Add EdgeMeshScheduler to convert edge lines to meshes over time.
-            EdgeMeshScheduler edgeMeshScheduler = gameObject.AddOrGetComponent<EdgeMeshScheduler>();
-            edgeMeshScheduler.Init(EdgeLayoutSettings, EdgeSelectionSettings, subGraph);
-            edgeMeshScheduler.OnInitialEdgesDone += HideHiddenEdges;
+            SetHiddenEdges(subGraph);
+            ConvertEdgeLinesToMeshes(subGraph);
 
             // This must be loadedGraph. It must not be LoadedGraph. The latter would reset the graph.
             loadedGraph = subGraph;
 
-            UpdateGraphElementIDMap(gameObject);
-            return;
-
-            void HideHiddenEdges()
+            if (updateGraphElementRefs)
             {
-                if (EdgeLayoutSettings.AnimationKind is EdgeAnimationKind.None or EdgeAnimationKind.Buildup)
-                {
-                    // If None: Nothing needs to be done.
-                    // If Buildup: The edges are already hidden by the EdgeMeshScheduler.
-                    return;
-                }
-                foreach (Edge edge in subGraph.Edges().Where(x => x.HasToggle(Edge.IsHiddenToggle)))
-                {
-                    edge.Operator().Hide(EdgeLayoutSettings.AnimationKind);
-                }
+                UpdateGraphElementIDMap(gameObject);
             }
+
+            return;
         }
 
         /// <summary>
@@ -270,13 +279,18 @@ namespace SEE.Game.City
         /// defined to be immediate children of this SEECity. Moreover, we assume a child
         /// game object's name is the ID of the corresponding graph node/edge.
         /// </summary>
-        /// <param name="graph">graph giving us the nodes/edges who should be the
-        /// target of the NodeRefs and EdgeRefs, respectively</param>
+        /// <param name="graph">Graph giving us the nodes/edges who should be the
+        /// target of the NodeRefs and EdgeRefs, respectively.</param>
         protected static void SetNodeEdgeRefs(Graph graph, GameObject parent)
         {
             foreach (Transform childTransform in parent.transform)
             {
                 GameObject child = childTransform.gameObject;
+                if (child.TryGetComponent(out AuthorSphere _))
+                {
+                    // Do not set NodeRef/EdgeRef for AuthorSpheres.
+                    continue;
+                }
                 if (child.TryGetComponent(out NodeRef nodeRef))
                 {
                     nodeRef.Value = graph.GetNode(child.name);
@@ -315,18 +329,21 @@ namespace SEE.Game.City
             DrawGraph();
         }
 
+        #region Load/Save Data
         /// <summary>
         /// First, if a graph was already loaded (<see cref="LoadedGraph"/> is not null),
         /// everything will be reset by calling <see cref="Reset"/>.
-        /// Second, the graph data from the GXL file with GXLPath() and the metrics
-        /// from the CSV file with CSVPath() are loaded. The loaded graph is available
-        /// in <see cref="LoadedGraph"/> afterwards.
+        /// Second, the graph data are loaded using the <see cref="DataProvider"/>.
+        /// The loaded graph is available in <see cref="LoadedGraph"/> afterwards.
         ///
         /// This method loads only the data, but does not actually render the graph.
         /// </summary>
+        /// <returns>True if the menus need to be adjusted; otherwise, false.
+        /// Required for <see cref="SEEReflexionCity"/>.</returns>
         [Button(ButtonSizes.Small, Name = "Load Data")]
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Data")]
-        [PropertyOrder(DataButtonsGroupOrderLoad)]
+        [PropertyOrder(DataButtonsGroupOrderLoad), RuntimeGroupOrder(DataButtonsGroupOrderLoad)]
+        [Tooltip("Loads the data (but does not draw them).")]
         public virtual async UniTask LoadDataAsync()
         {
             if (DataProvider != null)
@@ -338,21 +355,23 @@ namespace SEE.Game.City
                     {
                         IsPipelineRunning = true;
 
-                        void ReportProgress(float x)
-                        {
-                            ProgressBar = x;
-                            reportProgress(x);
-                        }
-
                         ReportProgress(0.01f);
 
                         LoadedGraph = await DataProvider.ProvideAsync(new Graph(""), this, ReportProgress,
-                            cancellationTokenSource.Token);
+                                                                      cancellationTokenSource.Token);
                         IsPipelineRunning = false;
+
+                        void ReportProgress(float progress)
+                        {
+                            ProgressBar = progress;
+                            reportProgress?.Invoke(progress);
+                        }
                     }
+                    ShowNotification.Success("Data loaded", $"City \"{gameObject.name}\" data loaded successfully.", duration: 3f);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException ex)
                 {
+                    Debug.LogException(ex);
                     ShowNotification.Warn("Data loading cancelled", "Data loading was cancelled.\n", log: true);
                     throw;
                 }
@@ -362,6 +381,10 @@ namespace SEE.Game.City
                     ShowNotification.Error("Data failure", $"Graph provider failed with: {ex.Message}\n", log: false);
                     throw;
                 }
+                finally
+                {
+                    IsPipelineRunning = false;
+                }
             }
             else
             {
@@ -370,21 +393,36 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Saves the graph data to a GXL file.
+        /// Saves the graph data to a GXL file which will be written at <see cref="GraphSnapshotPath"/>.
         /// </summary>
         [Button(ButtonSizes.Small)]
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Save Data")]
-        [PropertyOrder(DataButtonsGroupOrderSave)]
-        [EnableIf(nameof(IsGraphLoaded))]
+        [PropertyOrder(DataButtonsGroupOrderSave), RuntimeGroupOrder(DataButtonsGroupOrderSave)]
+        [EnableIf(nameof(IsGraphLoaded)), RuntimeEnableIf(nameof(IsGraphLoaded))]
+        [Tooltip("Saves the current city (as GXL).")]
         public virtual void SaveData()
         {
-            string outputFile = Application.streamingAssetsPath + "/output.gxl";
+            SaveData(GraphSnapshotPath.Path);
+        }
+
+        /// <summary>
+        /// Saves the graph to a GXL file written at <paramref name="outputFile"/>.
+        /// </summary>
+        /// <param name="outputFile">The path to which the file will be written.</param>
+        private void SaveData(string outputFile)
+        {
             if (LoadedGraph != null)
             {
+                if (string.IsNullOrEmpty(outputFile))
+                {
+                    ShowNotification.Error("Save Data", $"{nameof(GraphSnapshotPath)} must be set.");
+                    return;
+                }
                 GraphWriter.Save(outputFile, LoadedGraph, HierarchicalEdges.First());
                 Debug.Log($"Data was saved to '{outputFile}'.\n");
             }
         }
+        #endregion Load/Save Data
 
         /// <summary>
         /// Returns whether the graph has been loaded.
@@ -393,12 +431,13 @@ namespace SEE.Game.City
 
         /// <summary>
         /// Draws the graph.
-        /// Precondition: The graph and its metrics have been loaded.
+        /// Precondition: The graph data have been loaded.
         /// </summary>
         [Button(ButtonSizes.Small, Name = "Draw Data")]
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Draw Data")]
-        [PropertyOrder(DataButtonsGroupOrderDraw)]
-        [EnableIf(nameof(IsGraphLoaded))]
+        [PropertyOrder(DataButtonsGroupOrderDraw), RuntimeGroupOrder(DataButtonsGroupOrderDraw)]
+        [EnableIf(nameof(IsGraphLoaded)), RuntimeEnableIf(nameof(IsGraphLoaded))]
+        [Tooltip("Draws the data as a code city. Data must have been loaded.")]
         public virtual void DrawGraph()
         {
             if (IsPipelineRunning)
@@ -420,8 +459,8 @@ namespace SEE.Game.City
         /// Draws <paramref name="graph"/>.
         /// Precondition: The <paramref name="graph"/> and its metrics have been loaded.
         /// </summary>
-        /// <param name="graph">graph to be drawn</param>
-        protected async UniTaskVoid DrawGraphAsync(Graph graph)
+        /// <param name="graph">Graph to be drawn.</param>
+        protected async UniTask DrawGraphAsync(Graph graph)
         {
             GraphRenderer renderer = new(this, graph);
             try
@@ -447,7 +486,7 @@ namespace SEE.Game.City
             // game starts. Otherwise, in playmode, we have to call it ourselves.
             if (Application.isPlaying)
             {
-                InitializeAfterDrawn();
+                InitializeAfterDrawn(true);
             }
         }
 
@@ -458,15 +497,10 @@ namespace SEE.Game.City
 
         /// <summary>
         /// Re-draws the graph without deleting the underlying loaded graph.
-        /// Only the game objects generated for the nodes and edges are deleted first
-        /// and then they are re-created.
+        /// Only the game objects generated for the nodes are deleted first.
         /// Precondition: The graph and its metrics have been loaded.
         /// </summary>
-        [Button(ButtonSizes.Small, Name = "Re-Draw Data")]
-        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Re-Draw Data")]
-        [PropertyOrder(DataButtonsGroupOrderDraw)]
-        [EnableIf(nameof(IsGraphDrawn))]
-        public void ReDrawGraph()
+        public virtual void ReDrawGraph()
         {
             if (LoadedGraph == null)
             {
@@ -484,7 +518,7 @@ namespace SEE.Game.City
         ///
         /// Neither serialized nor saved to the config file.
         /// </summary>
-        private GraphRenderer graphRenderer;
+        protected GraphRenderer graphRenderer;
 
         /// <summary>
         /// Yields the graph renderer that draws this city.
@@ -493,6 +527,12 @@ namespace SEE.Game.City
         public override IGraphRenderer Renderer => graphRenderer ??= new GraphRenderer(this, VisualizedSubGraph);
 
         /// <summary>
+        /// True if the graph has been loaded and drawn.
+        /// </summary>
+        protected bool IsGraphLoadedAndDrawn => IsGraphLoaded && IsGraphDrawn;
+
+        #region Save/Load Layout
+        /// <summary>
         /// Saves the current layout of the city in a file named <see cref="LayoutPath"/>.
         /// The format of the written file depends upon the file extension. If the extension
         /// is <see cref="Filenames.GVLExtension"/> it is saved in the GVL format; otherwise
@@ -500,21 +540,220 @@ namespace SEE.Game.City
         /// </summary>
         [Button(ButtonSizes.Small)]
         [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Save Layout")]
-        [PropertyOrder(DataButtonsGroupOrderSaveLayout)]
+        [PropertyOrder(DataButtonsGroupOrderSaveLayout), RuntimeGroupOrder(DataButtonsGroupOrderSaveLayout)]
+        [Tooltip("Saves the current layout of the city.")]
+        [EnableIf(nameof(IsGraphLoadedAndDrawn)), RuntimeEnableIf(nameof(IsGraphLoadedAndDrawn))]
         public void SaveLayout()
         {
             string path = NodeLayoutSettings.LayoutPath.Path;
             Debug.Log($"Saving layout data to {path}.\n");
-            if (Filenames.HasExtension(path, Filenames.GVLExtension))
+            SaveLayout(path);
+        }
+
+        /// <summary>
+        /// Saves the current layout of the city in a file at <paramref name="filePath"/>.
+        /// The format of the written file depends upon the file extension. If the extension
+        /// is <see cref="Filenames.GVLExtension"/>, it is saved in the GVL format; otherwise
+        /// the file is saved in the SLD format.
+        /// </summary>
+        /// <param name="filePath">To path to which write the file to.</param>
+        public void SaveLayout(string filePath)
+        {
+            Writer.Save(filePath, LoadedGraph.Name, AllNodeDescendants(gameObject));
+        }
+
+        /// <summary>
+        /// Loads the layout of the city from a file at <see cref="LayoutPath"/> and maps it on the
+        /// currently loaded graph.
+        ///
+        /// Precondition: The graph must be fully loaded and drawn before calling this method.
+        /// </summary>
+        [Button(ButtonSizes.Small)]
+        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Layout")]
+        [PropertyOrder(DataButtonsGroupOrderLoadLayout)]
+        [Tooltip("Loads the layout and applies it to the city.")]
+        [EnableIf(nameof(IsGraphLoaded)), RuntimeEnableIf(nameof(IsGraphLoaded))]
+        public void LoadLayout()
+        {
+            if (!IsGraphDrawn)
             {
-                Layout.IO.GVLWriter.Save(path, LoadedGraph.Name, AllNodeDescendants(gameObject));
+                ShowNotification.Error("Load Layout", "The graph must be fully loaded and drawn before loading a layout.");
+                return;
             }
-            else
+
+            string path = NodeLayoutSettings.LayoutPath.Path;
+            if (string.IsNullOrEmpty(path))
             {
-                Layout.IO.SLDWriter.Save(path, AllNodeDescendants(gameObject));
+                ShowNotification.Error("Load Layout", $"The {nameof(NodeLayoutSettings.LayoutPath)} must be set.");
+                return;
+            }
+            if (!File.Exists(path))
+            {
+                ShowNotification.Error("Load Layout", $"The layout file {path} does not exist.");
+                return;
+            }
+
+            LoadLayout(path);
+        }
+
+        /// <summary>
+        /// Loads a given layout file and updates the city.
+        /// </summary>
+        /// <param name="filePath">The path to the layout file.</param>
+        private void LoadLayout(string filePath)
+        {
+            Debug.Log($"Loading layout data from {filePath}.\n");
+            using (LoadingSpinner.ShowIndeterminate($"Apply layout to city \"{gameObject.name}\""))
+            {
+                LayoutReader.Read(filePath, GraphRenderer.ToLayoutNodes(AllNodeDescendants(gameObject), (Node node, GameObject go) => new LayoutGameNode(go)).Values.Cast<IGameNode>().ToList());
+
+                // Update the edge layout because the nodes may have moved.
+                foreach (Node node in loadedGraph.Nodes())
+                {
+                    node.Operator().UpdateEdgeLayout(0f);
+                }
             }
         }
 
+        #endregion Save/Load Layout
+
+        #region Save/Load Snapshot
+
+        /// <summary>
+        /// Extracts a given snapshot zip file at <paramref name="path"/> in a
+        /// temporary directory and loads its content. The temporary directory
+        /// will be deleted afterward.
+        /// </summary>
+        /// <param name="path">The path of the snapshot zip file.</param>
+        /// <returns>An empty task.</returns>
+        public virtual async UniTask LoadServerSnapshotAsync(string path)
+        {
+            string tmpSnapshotDir = null;
+            try
+            {
+                tmpSnapshotDir = ExtractSnapshotInTmpDirectory(path);
+                await LoadExtractedDataAsync(tmpSnapshotDir);
+            }
+
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                Net.Util.Logger.LogException(e);
+            }
+            finally
+            {
+                Filenames.DeleteDirectory(tmpSnapshotDir);
+            }
+        }
+
+        /// <summary>
+        /// Loads the data extracted in <paramref name="tmpSnapshotDir"/>.
+        /// </summary>
+        /// <param name="tmpSnapshotDir">The path to the temporary directory in which the
+        /// data were extracted.</param>
+        /// <returns>Task.</returns>
+        protected virtual async UniTask LoadExtractedDataAsync(string tmpSnapshotDir)
+        {
+            Load(Path.Join(tmpSnapshotDir, "Configuration.cfg"));
+            LoadedGraph = await LoadGraphFromGXLFileAsync(new DataPath(Path.Join(tmpSnapshotDir, "Graph.gxl")));
+            await DrawGraphAsync(VisualizedSubGraph);
+            LoadLayout(Path.Join(tmpSnapshotDir, "Layout.sld"));
+        }
+
+        /// <summary>
+        /// Saves both the data and the layout of the city. Equivalent to calling
+        /// <see cref="SaveData"/> and <see cref="SaveLayout"/>.
+        ///
+        /// When a backend server is available, the snapshot will also be sent to it.
+        /// </summary>
+        [Button(ButtonSizes.Small, Name = "Save Snapshot")]
+        [ButtonGroup(SnapshotButtonsGroup), RuntimeButton(SnapshotButtonsGroup, "Save Snapshot")]
+        [Tooltip("Saves both the data (as GXL) and the layout of the city.")]
+        [PropertyOrder(DataButtonsGroupOrderSaveSnapshot)]
+        [EnableIf(nameof(IsGraphLoadedAndDrawn)), RuntimeEnableIf(nameof(IsGraphLoadedAndDrawn))]
+        public virtual void SaveSnapshot()
+        {
+            SaveData();
+            SaveLayout();
+            if (!string.IsNullOrEmpty(UserSetting.BackendServerAPI))
+            {
+                SEECitySnapshot snapshot = new()
+                {
+                    CityName = name,
+                    ConfigPath = ConfigurationPath.Path,
+                    GraphPath = GraphSnapshotPath.Path,
+                    LayoutPath = NodeLayoutSettings.LayoutPath.Path
+                };
+                BackendSyncUtil.SaveSnapshotsAsync(snapshot).Forget();
+            }
+        }
+
+        /// <summary>
+        /// Extracts a given snapshot <paramref name="snapshotPath"/> into a tmp directory whose path is returned.
+        /// </summary>
+        /// <param name="snapshotPath">The path of the zip snapshot file.</param>
+        /// <returns>The path to the extracted snapshot.</returns>
+        /// <exception cref="ArgumentException">When the snapshot file <paramref name="snapshotPath"/> doesn't exist</exception>
+        /// <exception cref="IOException">When the snapshot can't be extracted.</exception>
+        protected string ExtractSnapshotInTmpDirectory(string snapshotPath)
+        {
+            string tmpSnapshotDir = Path.Join(Path.GetTempPath(), Path.GetRandomFileName());
+            Directory.CreateDirectory(tmpSnapshotDir);
+            Archiver.ExtractArchive(snapshotPath, tmpSnapshotDir);
+            return tmpSnapshotDir;
+
+        }
+
+        /// <summary>
+        /// Loads a given gxl file into a Graph.
+        /// </summary>
+        /// <param name="gxlPath">The <see cref="DataPath"/> to the gxl file. Must exist.</param>
+        /// <returns>The loaded graph.</returns>
+        private async UniTask<Graph> LoadGraphFromGXLFileAsync(DataPath gxlPath)
+        {
+            GXLSingleGraphProvider gxlProvider = new()
+            {
+                Path = gxlPath
+            };
+            return await gxlProvider.ProvideAsync(new Graph(""), this);
+        }
+
+        /// <summary>
+        /// Loads both the data (in GXL format) and the layout of the city.
+        /// </summary>
+        /// <returns>An empty task.</returns>
+        [Button(ButtonSizes.Small, Name = "Load Snapshot")]
+        [ButtonGroup(SnapshotButtonsGroup), RuntimeButton(SnapshotButtonsGroup, "Load Snapshot")]
+        [Tooltip("Loads both the data (as GXL) and the layout of the city.")]
+        [PropertyOrder(DataButtonsGroupOrderLoadSnapshot)]
+        public virtual async UniTask LoadSnapshotAsync()
+        {
+            string snapshotGraphPath = GraphSnapshotPath.Path;
+            if (string.IsNullOrEmpty(snapshotGraphPath))
+            {
+                ShowNotification.Error("Load Snapshot", $"{nameof(GraphSnapshotPath)} must be set.");
+                return;
+            }
+
+            if (!File.Exists(snapshotGraphPath))
+            {
+                ShowNotification.Error("Load Snapshot", $"The graph snapshot file {snapshotGraphPath} does not exist.");
+                return;
+            }
+
+            Reset();
+            Debug.Log($"Loading snapshot graph from {snapshotGraphPath}.\n");
+
+            LoadedGraph = await LoadGraphFromGXLFileAsync(GraphSnapshotPath);
+            await DrawGraphAsync(VisualizedSubGraph);
+            LoadLayout();
+        }
+        #endregion Save/Load Snapshot
+
+        #region Reset Data
         /// <summary>
         /// This method will cancel any running graph provider pipeline and delete the currently
         /// loaded graph.
@@ -535,21 +774,22 @@ namespace SEE.Game.City
         /// <summary>
         /// Resets everything that is specific to a given graph. Here: the selected node types,
         /// the underlying and visualized graph, and all game objects visualizing information about it.
+        /// And enables the <see cref="CitySelectionManager"/> to add a new <see cref="AbstractSEECity"/>.
         /// </summary>
         /// <remarks>This method should be called whenever <see cref="loadedGraph"/> is re-assigned.</remarks>
         [Button(ButtonSizes.Small, Name = "Reset Data")]
         [ButtonGroup(ResetButtonsGroup), RuntimeButton(ResetButtonsGroup, "Reset Data")]
-        [PropertyOrder(ResetButtonsGroupOrderReset)]
+        [PropertyOrder(ResetButtonsGroupOrderReset), RuntimeGroupOrder(ResetButtonsGroupOrderReset)]
         public override void Reset()
         {
             base.Reset();
             ResetGraphData();
-            // Remove the poller.
-            if (TryGetComponent(out GitPoller poller))
+            if (TryGetComponent(out CitySelectionManager csm))
             {
-                Destroyer.Destroy(poller);
+                csm.enabled = true;
             }
         }
+        #endregion Reset Data
 
         /// <summary>
         /// Returns the names of all node metrics that truly exist in the underlying
@@ -558,7 +798,7 @@ namespace SEE.Game.City
         ///
         /// If no graph has been loaded yet, the empty list will be returned.
         /// </summary>
-        /// <returns>names of all existing node metrics</returns>
+        /// <returns>Names of all existing node metrics.</returns>
         public override ISet<string> AllExistingMetrics()
         {
             if (LoadedGraph == null)
@@ -586,6 +826,21 @@ namespace SEE.Game.City
             }
         }
 
+        /// <summary>
+        /// Checks whether the <see cref="Graph.UnknownType"/> is present in <see cref="AbstractSEECity.NodeTypes"/>
+        /// and adds it with a magenta color if missing.
+        /// </summary>
+        public void CheckAndAddUnknownNodeType()
+        {
+            if (!NodeTypes.TryGetValue(Graph.UnknownType, out VisualNodeAttributes _))
+            {
+                VisualNodeAttributes visualNodeAttributes = new();
+                visualNodeAttributes.ColorProperty.TypeColor = Color.magenta;
+                visualNodeAttributes.ShowNames = true;
+                NodeTypes[Graph.UnknownType] = visualNodeAttributes;
+            }
+        }
+
         #region Config I/O
 
         /// <summary>
@@ -593,10 +848,16 @@ namespace SEE.Game.City
         /// </summary>
         private const string dataProviderPathLabel = "data";
 
+        /// <summary>
+        /// Label of attribute <see cref="GraphSnapshotPath"/> in the configuration file.
+        /// </summary>
+        private const string graphSnapshotPathLabel = "GraphSnapshotPath";
+
         protected override void Save(ConfigWriter writer)
         {
             base.Save(writer);
             DataProvider?.Save(writer, dataProviderPathLabel);
+            GraphSnapshotPath.Save(writer, graphSnapshotPathLabel);
         }
 
         protected override void Restore(Dictionary<string, object> attributes)
@@ -604,6 +865,7 @@ namespace SEE.Game.City
             base.Restore(attributes);
             DataProvider =
                 SingleGraphProvider.Restore(attributes, dataProviderPathLabel) as SingleGraphPipelineProvider;
+            GraphSnapshotPath.Restore(attributes, graphSnapshotPathLabel);
         }
 
         #endregion

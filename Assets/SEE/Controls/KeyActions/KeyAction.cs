@@ -99,6 +99,10 @@
         /// </summary>
         Pointing,
         /// <summary>
+        /// Toggles the hand animations on and off.
+        /// </summary>
+        HandAnimations,
+        /// <summary>
         /// Boosts the speed of the player movement. While pressed, movement is faster.
         /// </summary>
         BoostCameraSpeed,
@@ -230,6 +234,24 @@
         /// <summary>
         /// Opens/closes the drawable manager view.
         /// </summary>
-        DrawableManagerView
+        DrawableManagerView,
+        /// <summary>
+        /// Opens the snapshot window.
+        /// </summary>
+        OpenSnapshotWindow,
+        /// <summary>
+        /// Toggles the EchoFace facial animation on/off.
+        /// </summary>
+        ToggleEchoFace,
+        /// <summary>
+        /// Toggles the transcription of the local player's voice chat.
+        /// </summary>
+        ToggleTranscription,
+        /// <summary>
+        /// Opens the Ask SEE box, in which the user can ask an AI agent about the code.
+        /// Together with Ctrl, Alt or Shift, it triggers the debug keys of the agent's city effects.
+        /// Only bound in the Editor and in development builds.
+        /// </summary>
+        AskSee,
     }
 }

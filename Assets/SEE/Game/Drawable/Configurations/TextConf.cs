@@ -1,4 +1,6 @@
-﻿using SEE.Game.Drawable.ValueHolders;
+﻿using SEE.Game.Drawable.Text;
+using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -11,7 +13,7 @@ namespace SEE.Game.Drawable.Configurations
     /// The configuration class for a drawable text.
     /// </summary>
     [Serializable]
-    public class TextConf : DrawableType, ICloneable
+    public class TextConf : DrawableType
     {
         /// <summary>
         /// The written text.
@@ -52,8 +54,8 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// Creates a <see cref="TextConf"/> for the given game object.
         /// </summary>
-        /// <param name="textObject">The game object with the <see cref="TextMeshPro"/> component</param>
-        /// <returns>The created <see cref="TextConf"/> object</returns>
+        /// <param name="textObject">The game object with the <see cref="TextMeshPro"/> component.</param>
+        /// <returns>The created <see cref="TextConf"/> object.</returns>
         public static TextConf GetText(GameObject textObject)
         {
             TextConf text = null;
@@ -62,7 +64,7 @@ namespace SEE.Game.Drawable.Configurations
                 TextMeshPro tmp = textObject.GetComponent<TextMeshPro>();
                 text = new()
                 {
-                    Id = textObject.name,
+                    ID = textObject.name,
                     AssociatedPage = textObject.GetComponent<AssociatedPageHolder>().AssociatedPage,
                     Position = textObject.transform.localPosition,
                     EulerAngles = textObject.transform.localEulerAngles,
@@ -70,7 +72,7 @@ namespace SEE.Game.Drawable.Configurations
                     Text = tmp.text,
                     FontColor = tmp.color,
                     OutlineColor = tmp.outlineColor,
-                    IsOutlined = tmp.fontMaterial.IsKeywordEnabled(GameTexter.OutlineKeyWord),
+                    IsOutlined = GameTextAppearance.IsOutlineEnabled(tmp),
                     OutlineThickness = tmp.outlineWidth,
                     FontStyles = tmp.fontStyle,
                     FontSize = tmp.fontSize,
@@ -82,14 +84,16 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Returns a clone of this <see cref="TextConf"/> object.
+        /// Returns an independent clone of this <see cref="TextConf"/>.
+        /// This configuration contains only value type and immutable string data,
+        /// so no mutable nested state is shared.
         /// </summary>
         /// <returns>A new <see cref="TextConf"/> with the values of this object.</returns>
-        public object Clone()
+        public TextConf Clone()
         {
             return new TextConf
             {
-                Id = this.Id,
+                ID = this.ID,
                 AssociatedPage = this.AssociatedPage,
                 Position = this.Position,
                 EulerAngles = this.EulerAngles,
@@ -149,9 +153,9 @@ namespace SEE.Game.Drawable.Configurations
         protected override void SaveAttributes(ConfigWriter writer)
         {
             writer.Save(Text, textLabel);
-            writer.Save(FontColor, fontColorLabel);
+            writer.SaveColor(FontColor, fontColorLabel);
             writer.Save(IsOutlined, outlineStatusLabel);
-            writer.Save(OutlineColor, outlineColorLabel);
+            writer.SaveColor(OutlineColor, outlineColorLabel);
             writer.Save(OutlineThickness, outlineThicknessColorLabel);
             writer.Save(FontSize, fontSizeLabel);
             writer.Save(FontStyles.ToString(), fontStylesLabel);
@@ -182,7 +186,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the font color.
             Color loadedFontColor = Color.black;
-            if (ConfigIO.Restore(attributes, fontColorLabel, ref loadedFontColor))
+            if (UnityConfigIO.RestoreColor(attributes, fontColorLabel, ref loadedFontColor))
             {
                 FontColor = loadedFontColor;
             }
@@ -194,7 +198,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the outline color.
             Color loadedOutlineColor = Color.clear;
-            if (ConfigIO.Restore(attributes, outlineColorLabel, ref loadedOutlineColor))
+            if (UnityConfigIO.RestoreColor(attributes, outlineColorLabel, ref loadedOutlineColor))
             {
                 OutlineColor = loadedOutlineColor;
             }

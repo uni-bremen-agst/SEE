@@ -18,7 +18,7 @@ namespace SEE.Scanner.Antlr
         /// Creates a new <see cref="AntlrToken"/> from the given <paramref name="token"/> scanned by the given
         /// Antlr <paramref name="lexer"/>.
         /// </summary>
-        /// <param name="token">The token which shall be converted to an <see cref="AntlrToken"/></param>
+        /// <param name="token">The token which shall be converted to an <see cref="AntlrToken"/>.</param>
         /// <param name="lexer">The Antlr lexer with which the token was created.</param>
         /// <param name="language">The language of the <paramref name="token"/>.
         /// If this is not given, the language will be inferred from the given <paramref name="lexer"/>'s grammar.</param>
@@ -28,6 +28,18 @@ namespace SEE.Scanner.Antlr
             return new AntlrToken(token.Text,
                                   AntlrTokenType.FromAntlrType(language, lexer.Vocabulary.GetSymbolicName(token.Type)),
                                   language ?? AntlrLanguage.FromLexerFileName(lexer.GrammarFileName));
+        }
+
+        /// <summary>
+        /// Returns the <see cref="AntlrLanguage"/> corresponding to the file extension of the given
+        /// <paramref name="filePath"/>.
+        /// </summary>
+        /// <param name="filePath">Path to the source code file.</param>
+        /// <returns>The <see cref="AntlrLanguage"/> corresponding to the file extension of the given
+        /// <paramref name="filePath"/>.</returns>
+        public static AntlrLanguage GetLanguage(string filePath)
+        {
+            return AntlrLanguage.FromFileExtension(Path.GetExtension(filePath)?.TrimStart('.'));
         }
 
         /// <summary>
@@ -44,8 +56,23 @@ namespace SEE.Scanner.Antlr
         /// </remarks>
         public static async UniTask<IEnumerable<AntlrToken>> FromFileAsync(string filePath)
         {
-            AntlrLanguage language = AntlrLanguage.FromFileExtension(Path.GetExtension(filePath)?[1..]);
+            AntlrLanguage language = GetLanguage(filePath);
             Lexer lexer = language.CreateLexer(await File.ReadAllTextAsync(filePath));
+            CommonTokenStream tokenStream = new(lexer);
+            tokenStream.Fill();
+            // Generate list of SEETokens using the token stream and its language
+            return tokenStream.GetTokens().Select(x => FromAntlrIToken(x, lexer, language));
+        }
+
+        /// <summary>
+        /// Returns a stream of <see cref="AntlrToken"/>s created by parsing the <paramref name="stream"/>.
+        /// </summary>
+        /// <param name="stream">The stream containing the source code to be parsed.</param>
+        /// <param name="language">The language of the source code in the stream.</param>
+        /// <returns>A list of tokens created from the source code in the stream.</returns>
+        public static IEnumerable<AntlrToken> FromStream(Stream stream, AntlrLanguage language)
+        {
+            Lexer lexer = language.CreateLexer(stream);
             CommonTokenStream tokenStream = new(lexer);
             tokenStream.Fill();
             // Generate list of SEETokens using the token stream and its language
@@ -57,7 +84,7 @@ namespace SEE.Scanner.Antlr
         /// it's in the given <paramref name="language"/>.
         /// </summary>
         /// <param name="text">Text from which the token stream shall be created.</param>
-        /// <param name="language">Language the given <paramref name="text"/> is written in</param>
+        /// <param name="language">Language the given <paramref name="text"/> is written in.</param>
         /// <returns>A list of tokens created from the source code file.</returns>
         public static IList<AntlrToken> FromString(string text, AntlrLanguage language)
         {

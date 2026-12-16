@@ -19,8 +19,7 @@
 // TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 // SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-using SEE.Controls;
-using SEE.GO;
+using SEE.UserSettings;
 using SEE.Utils;
 using UnityEngine;
 
@@ -170,7 +169,7 @@ namespace SEE.Game.Charts
         /// </summary>
         private void Start()
         {
-            isVirtualReality = SceneSettings.InputType == PlayerInputType.VRPlayer;
+            isVirtualReality = UserSetting.IsVR;
             if (!isVirtualReality)
             {
                 chartsOpen = GameObject.Find("ChartCanvas") != null
@@ -208,7 +207,7 @@ namespace SEE.Game.Charts
         /// <summary>
         /// Whether the charts are opened.
         /// </summary>
-        /// <returns></returns>
+        /// <returns>True if the charts are open; otherwise, false.</returns>
         public bool IsOpened()
         {
             return chartsOpen.activeInHierarchy;

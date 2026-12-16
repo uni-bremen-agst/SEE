@@ -5,10 +5,10 @@ using System.Text.RegularExpressions;
 using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.UI.Window.CodeWindow;
 using UnityEngine;
-using Range = SEE.DataModel.DG.Range;
+using Range = SEE.Graphs.Range;
 
 namespace SEE.Net.Dashboard.Model.Issues
 {
@@ -193,7 +193,7 @@ namespace SEE.Net.Dashboard.Model.Issues
         /// Returns a string suitable for display in a TextMeshPro which describes this issue.
         /// TextMeshPro's rich tags are used in here, so the string shouldn't be displayed elsewhere.
         /// </summary>
-        /// <returns>A string describing this issue which is suitable for display in a TextMeshPro</returns>
+        /// <returns>A string describing this issue which is suitable for display in a TextMeshPro.</returns>
         public abstract UniTask<string> ToDisplayStringAsync();
 
         /// <summary>

@@ -1,4 +1,4 @@
-﻿using SEE.DataModel.DG;
+﻿using SEE.Graphs;
 using SEE.Layout;
 using UnityEngine;
 
@@ -33,7 +33,7 @@ namespace SEE.Game.CityRendering
         /// <summary>
         /// Constructor setting the graph <paramref name="node"/> corresponding to this layout node.
         /// </summary>
-        /// <param name="node">graph node corresponding to this layout node</param>
+        /// <param name="node">Graph node corresponding to this layout node.</param>
         protected AbstractLayoutNode(Node node)
         {
             Node = node;
@@ -42,24 +42,17 @@ namespace SEE.Game.CityRendering
         /// <summary>
         /// Implementation of <see cref="ILayoutNode{T}.HasType(string)"/>.
         /// </summary>
-        /// <param name="typeName">Name of a node type</param>
+        /// <param name="typeName">Name of a node type.</param>
         /// <returns>True if this node has a type with the given <paramref name="typeName"/>.</returns>
         public override bool HasType(string typeName)
         {
             return Node.Type == typeName;
         }
 
-        /// <summary>
-        /// Human-readable representation of this layout node for debugging purposes.
-        /// </summary>
-        /// <returns>combination of <see cref="ID"/>, <see cref="ILayoutNode.Level"/>,
-        /// <see cref="ILayoutNode.IsLeaf"/> and <see cref="ILayoutNode.Parent"/></returns>
         public override string ToString()
         {
             string result = base.ToString();
-            result += " ID=" + ID + " Level=" + Level + " IsLeaf=" + IsLeaf
-                + " Parent=" + (Parent != null ? Parent.ID : "<NO PARENT>");
-            return result;
+            return result + " " + Node.ToString();
         }
     }
 }

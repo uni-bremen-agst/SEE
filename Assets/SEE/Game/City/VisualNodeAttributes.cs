@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using Sirenix.Serialization;
 using Sirenix.OdinInspector;
 using UnityEngine;
-using SEE.Utils.Config;
+using SEE.Components.GraphElements;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -124,7 +125,7 @@ namespace SEE.Game.City
         [OdinSerialize]
         [HideReferenceObjectPicker]
         [Tooltip("How the color of a node of this type should be determined.")]
-        public ColorProperty ColorProperty = new ColorProperty();
+        public ColorProperty ColorProperty = new();
         /// <summary>
         /// This parameter determines the minimal width, depth, and height of each block
         /// representing a graph node visually. Must not be greater than <see cref="MaximalBlockLength"/>.
@@ -144,32 +145,32 @@ namespace SEE.Game.City
         [Tooltip("The antenna settings.")]
         public AntennaAttributes AntennaSettings = new();
         /// <summary>
-        /// The settings for the labels appearing when a node is hovered over.
-        /// </summary>
-        [OdinSerialize]
-        [Tooltip("The settings for labels drawn during hovering.")]
-        public LabelAttributes LabelSettings = new();
-        /// <summary>
         /// Width of the outline for leaf and inner nodes.
         /// </summary>
         [Tooltip("The outline width when a node is hovered.")]
-        public float OutlineWidth = Controls.Interactables.Outline.DefaultWidth;
+        public float OutlineWidth = Outline.DefaultWidth;
         /// <summary>
         /// If true, persistent text labels will be added to the node representation.
         /// </summary>
         [Tooltip("Whether the source name will be added to a node.")]
         public bool ShowNames = false;
         /// <summary>
-        /// Defines if node type may be manually resized by users.
+        /// Should users be allowed to manually change the 2D base node size?
         /// </summary>
         [Tooltip("May users resize this type of node?")]
         public bool AllowManualResize = false;
 
         /// <summary>
+        /// Should users be allowed to manually change the node height?
+        /// </summary>
+        [Tooltip("May users resize this type of node?")]
+        public bool AllowManualHeightResize = false;
+
+        /// <summary>
         /// Saves the settings in the configuration file.
         /// </summary>
-        /// <param name="writer">to be used for writing the settings</param>
-        /// <param name="label">the outer label grouping the settings</param>
+        /// <param name="writer">To be used for writing the settings.</param>
+        /// <param name="label">The outer label grouping the settings.</param>
         public override void Save(ConfigWriter writer, string label)
         {
             writer.BeginGroup(label);
@@ -179,7 +180,6 @@ namespace SEE.Game.City
             ColorProperty.Save(writer, colorPropertyLabel);
             writer.Save(MinimalBlockLength, minimalBlockLengthLabel);
             writer.Save(MaximalBlockLength, maximalBlockLengthLabel);
-            LabelSettings.Save(writer, labelSettingsLabel);
             AntennaSettings.Save(writer, antennaSettingsLabel);
             writer.Save(OutlineWidth, outlineWidthLabel);
             writer.Save(ShowNames, showNamesLabel);
@@ -192,8 +192,8 @@ namespace SEE.Game.City
         /// The latter must be the label under which the settings were grouped, i.e., the same
         /// value originally passed in <see cref="Save(ConfigWriter, string)"/>.
         /// </summary>
-        /// <param name="attributes">dictionary of attributes from which to retrieve the settings</param>
-        /// <param name="label">the label for the settings (a key in <paramref name="attributes"/>)</param>
+        /// <param name="attributes">Dictionary of attributes from which to retrieve the settings.</param>
+        /// <param name="label">The label for the settings (a key in <paramref name="attributes"/>).</param>
         public override void Restore(Dictionary<string, object> attributes, string label)
         {
             if (attributes.TryGetValue(label, out object dictionary))
@@ -206,7 +206,7 @@ namespace SEE.Game.City
         /// <summary>
         /// Restores the settings from <paramref name="values"/>.
         /// </summary>
-        /// <param name="values">dictionary of attributes from which to retrieve the settings</param>
+        /// <param name="values">Dictionary of attributes from which to retrieve the settings.</param>
         internal virtual void Restore(Dictionary<string, object> values)
         {
             ConfigIO.RestoreEnum(values, nodeShapeLabel, ref Shape);
@@ -215,7 +215,6 @@ namespace SEE.Game.City
             ColorProperty.Restore(values, colorPropertyLabel);
             ConfigIO.Restore(values, minimalBlockLengthLabel, ref MinimalBlockLength);
             ConfigIO.Restore(values, maximalBlockLengthLabel, ref MaximalBlockLength);
-            LabelSettings.Restore(values, labelSettingsLabel);
             AntennaSettings.Restore(values, antennaSettingsLabel);
             ConfigIO.Restore(values, outlineWidthLabel, ref OutlineWidth);
             ConfigIO.Restore(values, showNamesLabel, ref ShowNames);
@@ -247,10 +246,6 @@ namespace SEE.Game.City
         /// </summary>
         private const string maximalBlockLengthLabel = "MaximalBlockLength";
         /// <summary>
-        /// Label in the configuration file for <see cref="LabelSettings"/>.
-        /// </summary>
-        private const string labelSettingsLabel = "LabelSettings";
-        /// <summary>
         /// Label in the configuration file for <see cref="AntennaSettings"/>.
         /// </summary>
         private const string antennaSettingsLabel = "AntennnaSettings";
@@ -262,7 +257,6 @@ namespace SEE.Game.City
         /// Label in the configuration file for <see cref="ShowNames"/>.
         /// </summary>
         private const string showNamesLabel = "ShowNames";
-
         /// <summary>
         /// Label in the configuration file for <see cref="AllowManualResize"/>.
         /// </summary>

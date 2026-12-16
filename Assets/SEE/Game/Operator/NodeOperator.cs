@@ -1,17 +1,17 @@
+using DG.Tweening;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using DG.Tweening;
-using MoreLinq;
-using SEE.DataModel.DG;
-using SEE.Game.City;
-using SEE.GameObjects;
-using SEE.GO;
-using SEE.Layout;
-using SEE.Tools.ReflexionAnalysis;
-using SEE.Utils;
 using UnityEngine;
 using UnityEngine.Assertions;
+using SEE.Graphs;
+using SEE.Game.City;
+using SEE.Extensions;
+using SEE.GraphElementRefs;
+using SEE.Layout;
+using SEE.SceneManipulation;
+using SEE.Graphs.Reflexion;
+using SEE.Controls.Interactables;
 
 namespace SEE.Game.Operator
 {
@@ -79,8 +79,15 @@ namespace SEE.Game.Operator
         /// </summary>
         public Node Node
         {
-            get;
-            private set;
+            get
+            {
+                // We allow a null value for artificial nodes, but at least a NodeRef must be attached.
+                if (!gameObject.TryGetComponent(out NodeRef nodeRef))
+                {
+                    throw new InvalidOperationException($"NodeOperator-operated object {gameObject.FullName()} must have {nameof(NodeRef)} attached!");
+                }
+                return nodeRef.Value;
+            }
         }
 
         /// <summary>
@@ -117,122 +124,204 @@ namespace SEE.Game.Operator
         /// <summary>
         /// Moves the node to the <paramref name="newXPosition"/> in world space.
         /// </summary>
-        /// <param name="newXPosition">the desired new target X coordinate in world space</param>
+        /// <param name="newXPosition">The desired new target X coordinate in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> MoveXTo(float newXPosition, float factor = 1, bool updateEdges = true)
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> MoveXTo(
+            float newXPosition,
+            float factor = 1,
+            bool updateEdges = true,
+            bool updateLayers = true)
         {
             float duration = ToDuration(factor);
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
-            return positionX.AnimateTo(newXPosition, duration);
+            IOperationCallback<Action> animation = positionX.AnimateTo(newXPosition, duration);
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Updates the interaction layer of the game object, and optionally its children.
+        /// </summary>
+        /// <param name="gameObject">The affected game object.</param>
+        /// <param name="recurse">Should children be updated as well?.</param>
+        private static void UpdateInteractableLayers(GameObject gameObject, bool recurse = true)
+        {
+            if (gameObject.TryGetComponent(out InteractableObjectBase io))
+            {
+                io.UpdateLayer();
+            }
+            else
+            {
+                Debug.LogWarning($"GameObject {gameObject.name} is not an interactable object!");
+            }
+
+            if (recurse)
+            {
+                InteractableObjectBase[] children = gameObject.transform.GetComponentsInChildren<InteractableObjectBase>();
+                foreach (InteractableObjectBase child in children)
+                {
+                    child.UpdateLayer();
+                }
+            }
         }
 
         /// <summary>
         /// Moves the node to the <paramref name="newYPosition"/> in world space.
         /// </summary>
-        /// <param name="newYPosition">the desired new target Y coordinate in world space</param>
+        /// <param name="newYPosition">The desired new target Y coordinate in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> MoveYTo(float newYPosition, float factor = 1, bool updateEdges = true)
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> MoveYTo(
+            float newYPosition,
+            float factor = 1,
+            bool updateEdges = true,
+            bool updateLayers = true)
         {
             float duration = ToDuration(factor);
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
-            return positionY.AnimateTo(newYPosition, duration);
+            IOperationCallback<Action> animation = positionY.AnimateTo(newYPosition, duration);
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Moves the node to the <paramref name="newZPosition"/> in world space.
         /// </summary>
-        /// <param name="newZPosition">the desired new target Z coordinate in world space</param>
+        /// <param name="newZPosition">The desired new target Z coordinate in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> MoveZTo(float newZPosition, float factor = 1, bool updateEdges = true)
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> MoveZTo(
+            float newZPosition,
+            float factor = 1,
+            bool updateEdges = true,
+            bool updateLayers = true)
         {
             float duration = ToDuration(factor);
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
-            return positionZ.AnimateTo(newZPosition, duration);
+            IOperationCallback<Action> animation = positionZ.AnimateTo(newZPosition, duration);
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Moves the node to the <paramref name="newPosition"/> in world space.
         /// </summary>
-        /// <param name="newPosition">the desired new target position in world space</param>
+        /// <param name="newPosition">The desired new target position in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> MoveTo(Vector3 newPosition, float factor = 1, bool updateEdges = true)
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> MoveTo(
+            Vector3 newPosition,
+            float factor = 1,
+            bool updateEdges = true,
+            bool updateLayers = true)
         {
             float duration = ToDuration(factor);
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
-            return new AndCombinedOperationCallback<Action>(new[]
+            IOperationCallback<Action> animation = new AndCombinedOperationCallback<Action>(new[]
             {
                 positionX.AnimateTo(newPosition.x, duration),
                 positionY.AnimateTo(newPosition.y, duration),
                 positionZ.AnimateTo(newPosition.z, duration)
             }, a => a);
+            animation.OnComplete(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Moves and scales the node at the same time.
         /// <para>
-        /// If <paramref name="reparentChildren"/> is <c>true></c> (default), children are not scaled and moved along.
+        /// If <paramref name="reparentChildren"/> is true (default), children are not scaled and moved along.
         /// For this purpose they are reparented to their grandparent during the animation and back to the original
         /// parent after the animation has completed.
         /// </para>
         /// </summary>
-        /// <param name="newLocalScale">the desired new local scale</param>
-        /// <param name="newPosition">the desired new target position in world space</param>
+        /// <param name="newLocalScale">The desired new local scale.</param>
+        /// <param name="newPosition">The desired new target position in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="reparentChildren">if <c>true</c>, the children are not moved and scaled along with their parent</param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> ResizeTo
-            (Vector3 newLocalScale,
+        /// <param name="reparentChildren">If true, the children are not moved and scaled along with their parent.</param>
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> ResizeTo(
+            Vector3 newLocalScale,
             Vector3 newPosition,
             float factor = 1,
             bool updateEdges = true,
-            bool reparentChildren = true)
+            bool reparentChildren = true,
+            bool updateLayers = true)
         {
             float duration = ToDuration(factor);
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
 
-            List<Transform> children = null;
+            IList<Transform> children = null;
             Transform originalParent = transform;
-            Transform tempParent = transform.parent;
             if (reparentChildren)
             {
-                children = new(transform.childCount);
-                foreach (Transform child in transform)
-                {
-                    if (child.gameObject.IsNodeAndActiveSelf())
-                    {
-                        children.Add(child);
-                    }
-                }
-                reparent(tempParent);
+                children = transform.ReparentChildren(transform.parent, child => child.gameObject.IsNodeAndActiveSelf());
             }
 
             IOperationCallback<Action> animation = new AndCombinedOperationCallback<Action>
@@ -244,19 +333,21 @@ namespace SEE.Game.Operator
                     scale.AnimateTo(newLocalScale, duration)
                   },
                  a => a);
-            animation.OnComplete(() => reparent(originalParent));
-            animation.OnKill(() => reparent(originalParent));
+            animation.OnComplete(() => OnEnd(originalParent));
+            animation.OnKill(() => OnEnd(originalParent));
             return animation;
 
-            void reparent(Transform newParent)
+            void OnEnd(Transform originalParent)
             {
-                if (!reparentChildren)
+                if (reparentChildren)
                 {
-                    return;
+                    originalParent.SetChildren(children);
+                    reparentChildren = false;
                 }
-                foreach (Transform child in children)
+                if (updateLayers)
                 {
-                    child.SetParent(newParent);
+                    UpdateInteractableLayers(transform.gameObject);
+                    updateLayers = false;
                 }
             }
         }
@@ -264,63 +355,109 @@ namespace SEE.Game.Operator
         /// <summary>
         /// Rotates the node to the given quaternion <paramref name="newRotation"/>.
         /// </summary>
-        /// <param name="newRotation">the desired new target rotation in world space</param>
+        /// <param name="newRotation">The desired new target rotation in world space.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> RotateTo(Quaternion newRotation, float factor = 1)
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> RotateTo(
+            Quaternion newRotation,
+            float factor = 1,
+            bool updateLayers = true)
         {
-            return rotation.AnimateTo(newRotation, ToDuration(factor));
+            IOperationCallback<Action> animation = rotation.AnimateTo(newRotation, ToDuration(factor));
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Rotates the node around the given <paramref name="axis"/> by the given <paramref name="angle"/>.
         /// </summary>
-        /// <param name="axis">the axis to rotate around</param>
-        /// <param name="angle">the angle to rotate by</param>
+        /// <param name="axis">The axis to rotate around.</param>
+        /// <param name="angle">The angle to rotate by.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> RotateTo(Vector3 axis, float angle, float factor = 1)
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> RotateTo(
+            Vector3 axis,
+            float angle,
+            float factor = 1,
+            bool updateLayers = true)
         {
             Quaternion rotation = Quaternion.AngleAxis(angle, axis);
-            return RotateTo(rotation, factor);
+            IOperationCallback<Action> animation = RotateTo(rotation, factor);
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Scales the node to the given <paramref name="newLocalScale"/>.
         /// </summary>
-        /// <param name="newLocalScale">the desired new target scale, more precisely, factor by which the game object
-        /// should be scaled relative to its parent (i.e., local scale)</param>
+        /// <param name="newLocalScale">The desired new target scale, more precisely, factor by which the game object
+        /// should be scaled relative to its parent (i.e., local scale).</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <param name="updateEdges">if true, the connecting edges will be moved along with the node</param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> ScaleTo(Vector3 newLocalScale, float factor = 1, bool updateEdges = true)
+        /// <param name="updateEdges">If true, the connecting edges will be moved along with the node.</param>
+        /// <param name="updateLayers">If true, layers will be updated via <see cref="InteractableObject.UpdateLayer"/>.</param>
+        /// <returns>An operation callback for the requested animation.</returns>
+        public IOperationCallback<Action> ScaleTo(
+            Vector3 newLocalScale,
+            float factor = 1,
+            bool updateEdges = true,
+            bool updateLayers = true)
         {
-            float duration = ToDuration(factor);
+            float duration = factor > 0 ? ToDuration(factor) : 0;
             updateLayoutDuration = duration;
             this.updateEdges = updateEdges;
-            return scale.AnimateTo(newLocalScale, duration);
+            IOperationCallback<Action> animation = scale.AnimateTo(newLocalScale, duration);
+            animation.OnComplete(() => OnEnd());
+            animation.OnKill(() => OnEnd());
+            return animation;
+
+            void OnEnd()
+            {
+                if (updateLayers)
+                {
+                    UpdateInteractableLayers(transform.gameObject);
+                }
+            }
         }
 
         /// <summary>
         /// Shows the label with given <paramref name="alpha"/> value if it is greater than zero.
-        /// Otherwise, hides the label.
+        /// Otherwise, hides the label. If the label is hidden, it will also be deactivated.
         /// </summary>
-        /// <param name="alpha">the desired target alpha value for the label.</param>
+        /// <param name="alpha">The desired target alpha value for the label.</param>
         /// <param name="factor">Factor to apply to the <see cref="BaseAnimationDuration"/>
         /// that controls the animation duration.
         /// If set to 0, will execute directly, that is, the value is set before control is returned to the caller.
         /// </param>
-        /// <returns>An operation callback for the requested animation</returns>
-        public IOperationCallback<Action> FadeLabel(float alpha, Vector3? labelBase = null, float factor = 1)
+        public void FadeLabel(float alpha, Vector3? labelBase = null, float factor = 1)
         {
             float duration = ToDuration(factor);
 
@@ -328,7 +465,14 @@ namespace SEE.Game.Operator
             {
                 DesiredLabelStartLinePosition = labelBase.Value;
             }
-            return new AndCombinedOperationCallback<Action>(new[]
+            /// We may have deactivated <see cref="nodeLabel"/> before. Hence,
+            /// we may need to re-activate it before we start the animation. Otherwise
+            /// the animation could not be seen.
+            if (alpha > 0)
+            {
+                LabelOnOff(true);
+            }
+            AndCombinedOperationCallback<Action> tween = new(new[]
             {
                 // NOTE: Order is important, because the line's end position target depends on the text position target,
                 //       and the text position target depends on the alpha value's target!
@@ -337,6 +481,19 @@ namespace SEE.Game.Operator
                 labelStartLinePosition.AnimateTo(DesiredLabelStartLinePosition, duration),
                 labelEndLinePosition.AnimateTo(DesiredLabelEndLinePosition, duration)
             });
+            // If the change is supposed to be immediate, that is, without animation,
+            // DoTween will not trigger any callback OnKill or OnComplete. That is why
+            // we need to set the visibility here if duration == 0.
+            if (duration == 0)
+            {
+                SetLabelVisibility();
+            }
+            tween.OnComplete(SetLabelVisibility);
+
+            void SetLabelVisibility()
+            {
+                LabelOnOff(alpha > 0);
+            }
         }
 
         #endregion
@@ -354,31 +511,12 @@ namespace SEE.Game.Operator
                 {
                     // If we are moving the root node, the whole graph will be moved,
                     // hence, the layout of the edges does not need to be updated.
-                    if (updateEdges && City.EdgeLayoutSettings.Kind != EdgeLayoutKind.None)
+                    if (updateEdges)
                     {
-                        // The edge layout needs to be updated only if we actually have an edge layout.
-                        UpdateEdgeLayout(duration);
-
-                        // If the operator was invoked in a BranchCity, the author-sphere edges should be moved, too.
-                        if (City is BranchCity)
+                        if (City.EdgeLayoutSettings.Kind != EdgeLayoutKind.None)
                         {
-                            if (gameObject.TryGetComponent(out AuthorRef authorRef))
-                            {
-                                foreach ((GameObject, int) edge in authorRef.Edges)
-                                {
-                                    SEESpline seeSpline = edge.Item1.GetComponent<SEESpline>();
-                                    seeSpline.UpdateEndPosition(gameObject.transform.position);
-                                }
-                            }
-                            else
-                            {
-                                foreach (AuthorRef child in gameObject.GetComponentsInChildren<AuthorRef>())
-                                {
-                                    child.Edges.ForEach(x =>
-                                        x.Item1.GetComponent<SEESpline>()
-                                            .UpdateEndPosition(child.gameObject.transform.position));
-                                }
-                            }
+                            // The edge layout needs to be updated only if we actually have an edge layout.
+                            UpdateEdgeLayout(duration);
                         }
                     }
                 }
@@ -390,7 +528,7 @@ namespace SEE.Game.Operator
         /// This involves recalculating the edge layout for each attached edge.
         /// </summary>
         /// <param name="duration">Time in seconds the animation should take.</param>
-        private void UpdateEdgeLayout(float duration)
+        public void UpdateEdgeLayout(float duration)
         {
             // We remember the old position and scale, and move the node to the new position and scale so that
             // edge layouts (dependent on position and scale) can be correctly calculated.
@@ -441,8 +579,8 @@ namespace SEE.Game.Operator
         /// <summary>
         /// Morphs all <paramref name="edges"/> while the node is moving.
         /// </summary>
-        /// <param name="edges">edges to be morphed</param>
-        /// <param name="duration">the duration of the animation in seconds</param>
+        /// <param name="edges">Edges to be morphed.</param>
+        /// <param name="duration">The duration of the animation in seconds.</param>
         private void MorphEdges(IEnumerable<Edge> edges, float duration)
         {
             // All game edges corresponding to the graph edges.
@@ -494,7 +632,7 @@ namespace SEE.Game.Operator
 
             material.color = Color.TargetValue;
 
-            if (count != 0)
+            if (count > 0)
             {
                 return new Tween[]
                 {
@@ -523,7 +661,7 @@ namespace SEE.Game.Operator
             // because it is used in InitializeColorOperation().
             material = GetRenderer(gameObject).material;
             base.OnEnable();
-            Node = GetNode(gameObject);
+
             Vector3 currentPosition = transform.position;
             Vector3 currentScale = transform.localScale;
             Quaternion currentRotation = transform.rotation;
@@ -534,38 +672,51 @@ namespace SEE.Game.Operator
             rotation = new TweenOperation<Quaternion>(AnimateToRotationAction, currentRotation);
             scale = new TweenOperation<Vector3>(AnimateToScaleAction, currentScale);
 
-            PrepareLabel();
-            labelAlpha = new TweenOperation<float>(AnimateLabelAlphaAction, 0f);
-            labelTextPosition = new TweenOperation<Vector3>(AnimateLabelTextPositionAction, DesiredLabelTextPosition);
-            labelStartLinePosition = new TweenOperation<Vector3>(AnimateLabelStartLinePositionAction, DesiredLabelStartLinePosition);
-            labelEndLinePosition = new TweenOperation<Vector3>(AnimateLabelEndLinePositionAction, DesiredLabelEndLinePosition);
+            NodeRef nodeRef = null;
+
+            // A valid NodeRef is one whose Value differs from null.
+            // For the BranchCity (if created in the Editor) it can happen that we
+            // create a NodeOperator before the graph is actually deserialized and all
+            // NodeRefs properly set, that is, when the NodeRef is not yet valid.
+            // In that case, we postpone the label preparation until it becomes
+            // available. The label preparation needs to know the node to retrieve
+            // the name of the node to be shown.
+            if (Node != null)
+            {
+                PrepareLabel();
+            }
+            else
+            {
+                //  At this point in the code, we know that Node returned null. Since the
+                //  Node property getter throws an exception if NodeRef is not attached,
+                //  we can only reach this else block if NodeRef exists but its Value
+                //  is null. Therefore, the GetComponent call here will always succeed.
+                nodeRef = gameObject.GetComponent<NodeRef>();
+                nodeRef.OnValueSet += DelayedPrepareLabel;
+            }
+
             return;
+
+            void DelayedPrepareLabel(Node node)
+            {
+                nodeRef.OnValueSet -= DelayedPrepareLabel;
+                PrepareLabel();
+            }
 
             Tween[] AnimateToXAction(float x, float d) => new Tween[] { transform.DOMoveX(x, d).Play() };
             Tween[] AnimateToYAction(float y, float d) => new Tween[] { transform.DOMoveY(y, d).Play() };
             Tween[] AnimateToZAction(float z, float d) => new Tween[] { transform.DOMoveZ(z, d).Play() };
             Tween[] AnimateToRotationAction(Quaternion r, float d) => new Tween[] { transform.DORotateQuaternion(r, d).Play() };
             Tween[] AnimateToScaleAction(Vector3 s, float d) => new Tween[] { transform.DOScale(s, d).Play() };
-
-            static Node GetNode(GameObject gameObject)
-            {
-                // We allow a null value for artificial nodes, but at least a NodeRef must be attached.
-                if (!gameObject.TryGetComponent(out NodeRef nodeRef))
-                {
-                    throw new InvalidOperationException($"NodeOperator-operated object {gameObject.FullName()} must have {nameof(NodeRef)} attached!");
-                }
-
-                return nodeRef.Value;
-            }
         }
 
         /// <summary>
         /// Returns the <see cref="Renderer"/> of the given <paramref name="gameObject"/>.
         /// </summary>
-        /// <param name="gameObject">the <see cref="GameObject"/> whose <see cref="Renderer"/> to return</param>
-        /// <returns>the <see cref="Renderer"/> of the given <paramref name="gameObject"/></returns>
+        /// <param name="gameObject">The <see cref="GameObject"/> whose <see cref="Renderer"/> to return.</param>
+        /// <returns>The <see cref="Renderer"/> of the given <paramref name="gameObject"/>.</returns>
         /// <exception cref="InvalidOperationException">
-        /// if the <paramref name="gameObject"/> has no <see cref="Renderer"/>
+        /// If the <paramref name="gameObject"/> has no <see cref="Renderer"/>.
         /// </exception>
         private static Renderer GetRenderer(GameObject gameObject)
         {
@@ -573,30 +724,29 @@ namespace SEE.Game.Operator
             {
                 throw new InvalidOperationException($"NodeOperator-operated object {gameObject.FullName()} must have a Renderer component!");
             }
-
             return renderer;
         }
 
         protected override void OnDisable()
         {
             base.OnDisable();
-            positionX.KillAnimator();
+            positionX?.KillAnimator();
             positionX = null;
-            positionY.KillAnimator();
+            positionY?.KillAnimator();
             positionY = null;
-            positionZ.KillAnimator();
+            positionZ?.KillAnimator();
             positionZ = null;
-            rotation.KillAnimator();
+            rotation?.KillAnimator();
             rotation = null;
-            scale.KillAnimator();
+            scale?.KillAnimator();
             scale = null;
-            labelAlpha.KillAnimator();
+            labelAlpha?.KillAnimator();
             labelAlpha = null;
-            labelTextPosition.KillAnimator();
+            labelTextPosition?.KillAnimator();
             labelTextPosition = null;
-            labelStartLinePosition.KillAnimator();
+            labelStartLinePosition?.KillAnimator();
             labelStartLinePosition = null;
-            labelEndLinePosition.KillAnimator();
+            labelEndLinePosition?.KillAnimator();
             labelEndLinePosition = null;
             // NOTE: Calling Destroy(nodeLabel) will not lead to the nodeLabel being immediately destroyed.
             //       Instead, it will be destroyed at the end of the frame. Thus, if PrepareLabel() is called

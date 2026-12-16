@@ -1,8 +1,8 @@
 ﻿using UnityEngine;
-using SEE.GO;
-using SEE.Utils;
 using System;
-using UnityEngine.Serialization;
+using SEE.Utils;
+using SEE.Controls.Interactables;
+using SEE.Factories;
 
 namespace SEE.Game.Avatars
 {
@@ -13,12 +13,6 @@ namespace SEE.Game.Avatars
     public class LaserPointer : MonoBehaviour
     {
         /// <summary>
-        /// Maximal length of laser beam.
-        /// </summary>
-        [Tooltip("Maximal length of laser beam.")]
-        public float LaserLength = 2.0f;
-
-        /// <summary>
         /// The width of the laser beam.
         /// </summary>
         [Tooltip("Width of laser beam.")]
@@ -28,13 +22,13 @@ namespace SEE.Game.Avatars
         /// Color of the laser beam when it hits anything.
         /// </summary>
         [Tooltip("Color of the laser beam when it hits anything.")]
-        public Color HitColor = Color.green;
+        public static Color HitColor = Color.green;
 
         /// <summary>
         /// Color of the laser beam when it does not hit anything.
         /// </summary>
         [Tooltip("Color of the laser beam when it does not hit anything.")]
-        public Color MissColor = Color.red;
+        public static Color MissColor = Color.red;
 
         /// <summary>
         /// The last point where the laser beam hit something.
@@ -74,7 +68,7 @@ namespace SEE.Game.Avatars
         /// </summary>
         private void Awake()
         {
-            laserMaterial = Materials.New(Materials.ShaderType.PortalFree, MissColor);
+            laserMaterial = MaterialsFactory.New(MaterialsFactory.ShaderType.PortalFreeLine, Color.white);
             GameObject laserBeam = new()
             {
                 name = $"Laser {Guid.NewGuid()}"
@@ -87,7 +81,7 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// Draws a line from <see cref="Source"/> to <paramref name="position"/>.
         /// </summary>
-        /// <param name="position">the end of the line</param>
+        /// <param name="position">The end of the line.</param>
         /// <remarks>This method is intended for replicating a pointing gesture
         /// of a remote player for its local representative (avatar).</remarks>
         internal void Draw(Vector3 position)
@@ -103,28 +97,30 @@ namespace SEE.Game.Avatars
         /// The end point will be the hit point using a ray cast from the
         /// pointing device of the user towards the direction in which this
         /// pointing device is directing. If nothing is hit, the end of the drawn
-        /// line is <see cref="LaserLength"/> units away from the pointing device's
-        /// origin (again into the direction the pointing device is pointing to).
+        /// line is <see cref="Raycasting.InteractionRadius"/> units away from the pointing
+        /// device's origin (again into the direction the pointing device is pointing to).
         /// </summary>
-        /// <returns>the end of the line drawn, that is, the point where it hit
-        /// anything or the end point of the length-restricted beam, respectively</returns>
+        /// <returns>The end of the line drawn, that is, the point where it hit
+        /// anything or the end point of the length-restricted beam, respectively.</returns>
         /// <remarks>This method is intended for local interaction of the local player.</remarks>
         internal Vector3 Point()
         {
             Vector3 result;
             Color color;
-            if (Raycasting.RaycastAnything(out RaycastHit raycastHit, LaserLength))
+            if (Raycasting.RaycastInteractableObjectBase(out RaycastHit raycastHit, out InteractableObjectBase io, false)
+                && (io.IsInteractable(raycastHit.point)
+                    || raycastHit.collider.gameObject.CompareTag(Tags.Drawable)))
             {
                 result = LastHit = raycastHit.point;
-                color = HitColor;
+                color = io.HitColor != null ? io.HitColor.Value : HitColor;
             }
             else
             {
                 Ray ray = Raycasting.UserPointsTo();
-                result = ray.origin + ray.direction * LaserLength;
+                result = ray.origin + ray.direction * Raycasting.InteractionRadius;
                 color = MissColor;
             }
-            laserMaterial.color = color;
+            laserLine.startColor = laserLine.endColor = color;
             Draw(result);
             return result;
         }
@@ -132,11 +128,11 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// The laser beam is to be directed towards given <paramref name="direction"/>.
         /// </summary>
-        /// <param name="direction">requested direction of the laser beam in world space</param>
-        /// <returns>the position of the tip of the laser beam in world space</returns>
+        /// <param name="direction">Requested direction of the laser beam in world space.</param>
+        /// <returns>The position of the tip of the laser beam in world space.</returns>
         internal Vector3 PointTowards(Vector3 direction)
         {
-            Vector3 target = Source.position + direction * LaserLength;
+            Vector3 target = Source.position + direction * Raycasting.InteractionRadius;
             Draw(target);
             return target;
         }

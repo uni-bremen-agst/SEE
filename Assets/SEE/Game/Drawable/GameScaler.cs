@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+﻿using SEE.Game.Drawable.Line;
+using UnityEngine;
 
 namespace SEE.Game.Drawable
 {
@@ -12,7 +13,7 @@ namespace SEE.Game.Drawable
         /// </summary>
         /// <param name="objectToScale">The drawable type object that should be scaled.</param>
         /// <param name="scaleFactor">The current chosen scale factor.</param>
-        /// <returns>The new scale of the object</returns>
+        /// <returns>The new scale of the object.</returns>
         public static Vector3 Scale(GameObject objectToScale, float scaleFactor)
         {
             Transform transform = objectToScale.transform;
@@ -26,7 +27,7 @@ namespace SEE.Game.Drawable
             /// because it is not scaled along with it.
             if (objectToScale.CompareTag(Tags.Line))
             {
-                GameDrawer.RefreshCollider(objectToScale);
+                GameLineGeometry.RefreshCollider(objectToScale);
             }
             return newScale;
         }
@@ -45,7 +46,7 @@ namespace SEE.Game.Drawable
             /// because it is not scaled along with it.
             if (objectToScale.CompareTag(Tags.Line))
             {
-                GameDrawer.RefreshCollider(objectToScale);
+                GameLineGeometry.RefreshCollider(objectToScale);
             }
         }
     }

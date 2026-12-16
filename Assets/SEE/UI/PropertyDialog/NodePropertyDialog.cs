@@ -1,17 +1,15 @@
-﻿using SEE.Controls;
-using SEE.Controls.Actions;
+﻿using SEE.Controls.ReversibleActions;
+using SEE.Graphs;
 /// Reference in comment.
-using SEE.DataModel.DG;
-using SEE.Game.SceneManipulation;
-using SEE.GO;
-using SEE.Net.Actions;
-using SEE.Tools.ReflexionAnalysis;
+using SEE.SceneManipulation;
+using SEE.Extensions;
+using SEE.Net.Actions.GraphElement;
 using SEE.Utils;
-using Sirenix.Serialization;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
+using SEE.Controls.KeyActions;
 
 namespace SEE.UI.PropertyDialog
 {
@@ -23,7 +21,7 @@ namespace SEE.UI.PropertyDialog
         /// <summary>
         /// Constructor.
         /// </summary>
-        /// <param name="node">the graph node to be manipulated</param>
+        /// <param name="node">The graph node to be manipulated.</param>
         public NodePropertyDialog(Node node)
         {
             this.node = node;
@@ -51,6 +49,12 @@ namespace SEE.UI.PropertyDialog
         private GameObject dialog;
 
         /// <summary>
+        /// The confirmation callback registered with the underlying property dialog.
+        /// Required to deregister it when the dialog is closed.
+        /// </summary>
+        private UnityAction confirmCallback;
+
+        /// <summary>
         /// The dialog property for the name of the node to be entered in the dialog.
         /// </summary>
         private StringProperty nodeName;
@@ -72,6 +76,7 @@ namespace SEE.UI.PropertyDialog
         public void Open(bool useLastUsed = false)
         {
             dialog = new GameObject("Node attributes");
+            GameObject openedDialog = dialog;
 
             // Name of the node
             nodeName = dialog.AddComponent<StringProperty>();
@@ -86,7 +91,8 @@ namespace SEE.UI.PropertyDialog
                 nodeType.Name = "Node type";
 
                 nodeType.AddOptions(GetNonRootTypes().OrderBy(t => t));
-                if (!useLastUsed || string.IsNullOrEmpty(lastUsed))
+                if (!useLastUsed || string.IsNullOrEmpty(lastUsed)
+                    || !node.GameObject().ContainingCity().NodeTypes.Types.Contains(lastUsed))
                 {
                     nodeType.Value = node.Type;
                 }
@@ -118,7 +124,8 @@ namespace SEE.UI.PropertyDialog
             propertyDialog.AddGroup(group);
 
             // Register listeners
-            propertyDialog.OnConfirm.AddListener(OKButtonPressed);
+            confirmCallback = OKButtonPressed;
+            propertyDialog.OnConfirm.AddListener(confirmCallback);
             propertyDialog.OnCancel.AddListener(CancelButtonPressed);
 
             SEEInput.KeyboardShortcutsEnabled = false;
@@ -128,22 +135,27 @@ namespace SEE.UI.PropertyDialog
             /// <summary>
             /// Sets the attributes of <see cref="node"/> to the trimmed values entered in the dialog,
             /// notifies all listeners on <see cref="OnConfirm"/>, and closes the dialog.
+            /// Ignores confirmation if this dialog is no longer open.
             /// </summary>
             void OKButtonPressed()
             {
+                if (dialog == null || dialog != openedDialog)
+                {
+                    return;
+                }
+
                 GameNodeEditor.ChangeName(node, nodeName.Value);
                 if (nodeType != null)
                 {
                     GameNodeEditor.ChangeType(node, nodeType.Value);
                 }
 
-                /// Updates the <see cref="lastUsed"/> attribute.
+                // Updates the last used node type.
                 if (useLastUsed)
                 {
                     lastUsed = nodeType.Value;
                 }
                 OnConfirm.Invoke();
-                SEEInput.KeyboardShortcutsEnabled = true;
                 Close();
             }
         }
@@ -153,32 +165,51 @@ namespace SEE.UI.PropertyDialog
         /// except for the root types.
         /// </summary>
         /// <returns>The node types execpt the root types.</returns>
-        private ISet<string> GetNonRootTypes()
+        private IEnumerable<string> GetNonRootTypes()
         {
-            ISet<string> types = node.GameObject().ContainingCity().NodeTypes.Types;
-            types.Remove(Graph.RootType);
-            types.Remove(ReflexionGraph.ArchitectureType);
-            types.Remove(ReflexionGraph.ImplementationType);
+            IEnumerable<string> types = node.GameObject().ContainingCity().NodeTypes.Types
+                .Where(type => !Graph.RootTypes.Contains(type));
             return types;
         }
 
         /// <summary>
-        /// Notifies all listeners on <see cref="OnCancel"/> and closes the dialog.
+        /// Notifies all listeners on <see cref="OnCancel"/> and closes the dialog if it is still open.
         /// </summary>
         private void CancelButtonPressed()
         {
+            if (dialog == null)
+            {
+                return;
+            }
+
             OnCancel.Invoke();
-            SEEInput.KeyboardShortcutsEnabled = true;
             Close();
         }
 
         /// <summary>
-        /// Destroys <see cref="dialog"/>. <see cref="dialog"/> will be null afterwards.
+        /// Closes the dialog without confirming or canceling the operation.
+        /// Immediately deregisters its input callbacks and restores keyboard shortcuts.
+        /// Repeated calls have no effect. The dialog reference is null before destruction is scheduled.
         /// </summary>
-        private void Close()
+        internal void Close()
         {
-            Destroyer.Destroy(dialog);
+            if (dialog == null)
+            {
+                return;
+            }
+
+            GameObject dialogToClose = dialog;
             dialog = null;
+
+            if (dialogToClose.TryGetComponent(out PropertyDialog propertyDialog))
+            {
+                propertyDialog.OnConfirm.RemoveListener(confirmCallback);
+                propertyDialog.OnCancel.RemoveListener(CancelButtonPressed);
+            }
+
+            confirmCallback = null;
+            SEEInput.KeyboardShortcutsEnabled = true;
+            Destroyer.Destroy(dialogToClose);
         }
     }
 }

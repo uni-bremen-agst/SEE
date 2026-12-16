@@ -377,11 +377,18 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             actions.Enqueue(() =>
             {
-                if (IsRunning)
+                // Unlike the other requests, pausing makes sense only while the program is running.
+                if (!IsRunning)
                 {
                     return;
                 }
-                adapterHost.SendRequest(new PauseRequest { ThreadId = MainThread.Id }, _ => { });
+                // The debug adapter may not have reported any thread yet.
+                if (MainThread is not { } thread)
+                {
+                    ConsoleWindow.AddMessage("Cannot pause yet: no thread is known.\n", "Adapter", "Warning");
+                    return;
+                }
+                adapterHost.SendRequest(new PauseRequest { ThreadId = thread.Id }, _ => { });
             });
         }
 

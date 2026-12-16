@@ -1,0 +1,46 @@
+using SEE.SceneManipulation;
+
+namespace SEE.Net.Actions.GraphElement
+{
+    /// <summary>
+    /// This class is responsible for adding a specific edge via
+    /// network from one client to all others and to the server, in
+    /// order to solve a divergence.
+    /// </summary>
+    public class AcceptDivergenceNetAction : EdgeNetAction
+    {
+        /// <summary>
+        /// The ID of the server's edge to ensure they match
+        /// between server and clients.
+        /// </summary>
+        public string EdgeId;
+
+        /// <summary>
+        /// The type of the edge that should be created in order to
+        /// solve the divergence.
+        /// </summary>
+        public string Type;
+
+        /// <summary>
+        /// Constructor.
+        /// </summary>
+        /// <param name="fromId">ID of the source node of the edge.</param>
+        /// <param name="toId">ID for target node of the edge.</param>
+        /// <param name="edgeId">ID of the edge to be propagated to the clients.</param>
+        /// <param name="type">The type of the created edge.</param>
+        public AcceptDivergenceNetAction(string fromId, string toId, string edgeId, string type)
+            : base(fromId, toId)
+        {
+            EdgeId = edgeId;
+            Type = type;
+        }
+
+        /// <summary>
+        /// Creates a new GameObject on each client.
+        /// </summary>
+        public override void ExecuteOnClient()
+        {
+            AcceptDivergence.Accept(Find(GraphElementID), Find(TargetGameNodeId), Type, EdgeId);
+        }
+    }
+}

@@ -1,9 +1,9 @@
 ﻿using UnityEngine;
 using RootMotion.FinalIK;
-using SEE.GO;
-using SEE.Controls;
+using SEE.Extensions;
 using SEE.Net.Actions;
 using Unity.Netcode;
+using SEE.Controls.KeyActions;
 
 namespace SEE.Game.Avatars
 {
@@ -92,7 +92,7 @@ namespace SEE.Game.Avatars
         /// otherwise turned off.
         /// This parameter is also propagated to all clients.
         /// </summary>
-        /// <param name="activate">whether pointing is to be activated</param>
+        /// <param name="activate">Whether pointing is to be activated.</param>
         /// <remarks>This method is called either as a interaction request of the local
         /// player or from <see cref="TogglePointingNetAction"/> from a remote player via
         /// the network.</remarks>
@@ -122,6 +122,37 @@ namespace SEE.Game.Avatars
             if (IsLocallyControlled && gameObject.TryGetComponentOrLog(out networkObject))
             {
                 new TogglePointingNetAction(networkObject.NetworkObjectId, IsPointing).Execute();
+            }
+        }
+
+        /// <summary>
+        /// If <paramref name="activate"/> is true, the laser will be turned on;
+        /// otherwise turned off.
+        /// This parameter is propagated to the server.
+        /// </summary>
+        /// <param name="activate">Whether pointing is to be activated.</param>
+        public void SetPointingForServer(bool activate)
+        {
+            IsPointing = activate;
+            // The pointing animation only overrides the upper body animation while pointing.
+            Animator.SetLayerWeight(1, System.Convert.ToSingle(activate));
+            if (aimIK == null)
+            {
+                gameObject.TryGetComponentOrLog(out aimIK);
+            }
+            // Laser beam should be active only while we are pointing.
+            if (Laser == null)
+            {
+                Laser = gameObject.AddOrGetComponent<LaserPointer>();
+                Laser.Source = aimIK.solver.transform;
+            }
+            UnityEngine.Assertions.Assert.IsNotNull(Laser);
+            Laser.On = IsPointing;
+
+            // Activate the aimed target. FIXME: What for?
+            if (aimIK != null && aimIK.solver != null && aimIK.solver.target != null)
+            {
+                aimIK.solver.target.gameObject.SetActive(IsPointing);
             }
         }
 
@@ -241,7 +272,7 @@ namespace SEE.Game.Avatars
         /// Takes a pose aiming towards <paramref name="localDirection"/> (cross-fading towards
         /// this direction).
         /// </summary>
-        /// <param name="localDirection">direction to aim at relative to the avatar</param>
+        /// <param name="localDirection">Direction to aim at relative to the avatar.</param>
         private void AimTowards(Vector3 localDirection)
         {
             // Get the Pose from AimPoser
@@ -287,8 +318,8 @@ namespace SEE.Game.Avatars
         /// <summary>
         /// Uses Mecanim's Direct blend trees for cross-fading.
         /// </summary>
-        /// <param name="pose">the pose parameter of the <see cref="Animator"/></param>
-        /// <param name="target">target to be reached</param>
+        /// <param name="pose">The pose parameter of the <see cref="Animator"/>.</param>
+        /// <param name="target">Target to be reached.</param>
         private void DirectCrossFade(string pose, float target)
         {
             float newStateValue = Mathf.MoveTowards(Animator.GetFloat(pose), target, Time.deltaTime * (1f / CrossfadeTime));

@@ -1,10 +1,11 @@
 ﻿using Cysharp.Threading.Tasks;
-using SEE.Controls.Actions.Drawable;
+using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.ActionHelpers;
 using SEE.Game.Drawable.Configurations;
 using SEE.Utils;
 using System.IO;
+using System;
 using UnityEngine;
 
 namespace SEE.Net.Actions.Drawable
@@ -32,13 +33,19 @@ namespace SEE.Net.Actions.Drawable
         /// <summary>
         /// The constructor of this action. All it does is assign the value you pass it to a field.
         /// </summary>
-        /// <param name="drawableID">The id of the drawable on which the object should be placed.</param>
-        /// <param name="parentDrawableID">The id of the drawable parent.</param>
+        /// <param name="drawableID">The ID of the drawable on which the object should be placed.</param>
+        /// <param name="parentDrawableID">The ID of the drawable parent.</param>
         /// <param name="imageConf">The image configuration of the image that should be added.</param>
+        /// <exception cref="ArgumentNullException">Thrown if <paramref name="imageConf"/> is null.</exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown if <paramref name="imageConf"/> does not contain file data.
+        /// </exception>
         public AddImageNetAction(string drawableID, string parentDrawableID, ImageConf imageConf)
             : base(drawableID, parentDrawableID)
         {
-            Conf = (ImageConf)imageConf.Clone();
+            ValidateImageConfiguration(imageConf);
+
+            Conf = imageConf.Clone();
             if (!string.IsNullOrEmpty(Conf.URL))
             {
                 Size = new FileInfo(Conf.Path).Length;
@@ -52,13 +59,37 @@ namespace SEE.Net.Actions.Drawable
         }
 
         /// <summary>
+        /// Validates whether the given image configuration contains the data required to add the image.
+        /// </summary>
+        /// <param name="imageConf">The image configuration to validate.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Thrown if <paramref name="imageConf"/> is null.
+        /// </exception>
+        /// <exception cref="ArgumentException">
+        /// Thrown if <paramref name="imageConf"/> does not contain non-empty file data.
+        /// </exception>
+        /// <remarks>Is not made private because this method is used in our tests, too.</remarks>
+        internal static void ValidateImageConfiguration(ImageConf imageConf)
+        {
+            if (imageConf == null)
+            {
+                throw new ArgumentNullException(nameof(imageConf));
+            }
+
+            if (imageConf.FileData == null || imageConf.FileData.Length == 0)
+            {
+                throw new ArgumentException("The image configuration must contain file data.", nameof(imageConf));
+            }
+        }
+
+        /// <summary>
         /// Adds the image on each client.
         /// </summary>
-        /// <exception cref="System.Exception">will be thrown, if the <see cref="DrawableID"/> or <see cref="Conf.id"/> don't exists.</exception>
+        /// <exception cref="System.Exception">Will be thrown, if the <see cref="DrawableID"/> or <see cref="Conf.ID"/> don't exists.</exception>
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
-            if (Conf != null && Conf.Id != "")
+            if (Conf != null && Conf.ID != "")
             {
                 if (!Web)
                 {

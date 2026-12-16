@@ -1,5 +1,5 @@
-using SEE.Controls.Actions;
-using SEE.GO;
+using SEE.Controls.ReversibleActions;
+using SEE.Extensions;
 using System.Collections.Generic;
 using System.Linq;
 using TMPro;
@@ -9,6 +9,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using SEE.Utils;
 using System;
+using SEE.ReversibleActionHistory;
 
 namespace SEE.XR
 {
@@ -283,7 +284,7 @@ namespace SEE.XR
         /// <summary>
         /// This method activates the selected action, or opens a submenu/mainmenu.
         /// </summary>
-        /// <param name="i">the current selected radialPart.</param>
+        /// <param name="i">The current selected radialPart.</param>
         public void SelectAction(int i)
         {
             if (menuEntries.Count != 0)

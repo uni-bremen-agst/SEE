@@ -1,8 +1,7 @@
-﻿using SEE.Controls.Actions.Drawable;
-using SEE.Game.Drawable;
+﻿using SEE.Controls.ReversibleActions.Drawable;
+using SEE.Controls.ReversibleActions.Drawable.DrawShapes;
 using SEE.Game.Drawable.Configurations;
-using SEE.UI.Notification;
-using UnityEngine;
+using SEE.Game.Drawable.Line;
 
 namespace SEE.Net.Actions.Drawable
 {
@@ -20,8 +19,8 @@ namespace SEE.Net.Actions.Drawable
         /// <summary>
         /// The constructor of this action. All it does is assign the value you pass it to a field.
         /// </summary>
-        /// <param name="drawableID">The id of the drawable on which the line should be drawn.</param>
-        /// <param name="parentDrawableID">The id of the drawable parent.</param>
+        /// <param name="drawableID">The ID of the drawable on which the line should be drawn.</param>
+        /// <param name="parentDrawableID">The ID of the drawable parent.</param>
         /// <param name="line">The line that should be drawn.</param>
         public DrawNetAction(string drawableID, string parentDrawableID, LineConf line)
             : base(drawableID, parentDrawableID)
@@ -32,13 +31,13 @@ namespace SEE.Net.Actions.Drawable
         /// <summary>
         /// Draws the line on each client.
         /// </summary>
-        /// <exception cref="System.Exception">will be thrown, if the <see cref="DrawableID"/> or <see cref="Line"/> don't exists.</exception>
+        /// <exception cref="System.Exception">Will be thrown, if the <see cref="DrawableID"/> or <see cref="Line"/> don't exists.</exception>
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
-            if (Line != null && Line.Id != "")
+            if (Line != null && Line.ID != "")
             {
-                GameDrawer.ReDrawLine(Surface, Line);
+                GameLineDrawer.ReDrawLine(Surface, Line);
             }
             else
             {

@@ -1,25 +1,25 @@
+using Cysharp.Threading.Tasks;
+using DG.Tweening;
+using Michsky.MUIP;
+using SEE.Graphs;
+using SEE.Extensions;
+using SEE.UI.Notification;
+using SEE.UI.PopupMenus;
+using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Cysharp.Threading.Tasks;
-using DG.Tweening;
-using Michsky.UI.ModernUIPack;
-using SEE.Controls;
-using SEE.Controls.Actions;
-using SEE.DataModel.DG;
-using SEE.Game;
-using SEE.GO;
-using SEE.UI.Notification;
-using SEE.UI.PopupMenu;
-using SEE.Utils;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
-using SEE.XR;
 using ArgumentException = System.ArgumentException;
-using Edge = SEE.DataModel.DG.Edge;
-using Node = SEE.DataModel.DG.Node;
+using Edge = SEE.Graphs.Edge;
+using Node = SEE.Graphs.Node;
+using SEE.GraphElementRefs;
+using SEE.Controls.KeyActions;
 
 namespace SEE.UI.Window.TreeWindow
 {
@@ -65,17 +65,17 @@ namespace SEE.UI.Window.TreeWindow
         /// <summary>
         /// The button that opens the filter menu.
         /// </summary>
-        private ButtonManagerBasic filterButton;
+        private ButtonManager filterButton;
 
         /// <summary>
         /// The button that opens the grouping menu.
         /// </summary>
-        private ButtonManagerBasic groupButton;
+        private ButtonManager groupButton;
 
         /// <summary>
         /// The button that opens the sorting menu.
         /// </summary>
-        private ButtonManagerBasic sortButton;
+        private ButtonManager sortButton;
 
         /// <summary>
         /// Orders the tree below the given <paramref name="orderBelow"/> group according to the graph hierarchy.
@@ -393,7 +393,7 @@ namespace SEE.UI.Window.TreeWindow
             {
                 if (item.TryGetComponentOrLog(out PointerHelper pointerHelper))
                 {
-                    if (SceneSettings.InputType == PlayerInputType.VRPlayer)
+                    if (UserSetting.IsVR)
                     {
                         pointerHelper.EnterEvent.AddListener(_ =>
                         {
@@ -463,7 +463,7 @@ namespace SEE.UI.Window.TreeWindow
                         }, Icons.Hide)
                     };
 
-                    IEnumerable<PopupMenuEntry> actions = ContextMenuAction
+                    IEnumerable<PopupMenuEntry> actions = ContextMenu
                         .GetOptionsForTreeView(contextMenu.ContextMenu, position, representedGraphElement, representedGameObject, appends);
 
                     return actions.Concat(appends);
@@ -739,7 +739,7 @@ namespace SEE.UI.Window.TreeWindow
                         expandItem: (_, _) => RevealElementAsync(node).Forget());
             }
 
-            if (SceneSettings.InputType == PlayerInputType.DesktopPlayer)
+            if (UserSetting.IsDesktop)
             {
                 items.position = items.position.WithXYZ(y: 0);
             }
@@ -889,19 +889,19 @@ namespace SEE.UI.Window.TreeWindow
             searchField.onDeselect.AddListener(_ => SEEInput.KeyboardShortcutsEnabled = true);
             searchField.onValueChanged.AddListener(SearchFor);
 
-            filterButton = root.Find("Search/Filter").gameObject.MustGetComponent<ButtonManagerBasic>();
-            filterButton.clickEvent.AddListener(() => {
+            filterButton = root.Find("Search/Filter").gameObject.MustGetComponent<ButtonManager>();
+            filterButton.onClick.AddListener(() => {
                 XRSEEActions.OnSelectToggle = true;
             });
-            sortButton = root.Find("Search/Sort").gameObject.MustGetComponent<ButtonManagerBasic>();
-            sortButton.clickEvent.AddListener(() => {
+            sortButton = root.Find("Search/Sort").gameObject.MustGetComponent<ButtonManager>();
+            sortButton.onClick.AddListener(() => {
                 XRSEEActions.OnSelectToggle = true;
             });
-            groupButton = root.Find("Search/Group").gameObject.MustGetComponent<ButtonManagerBasic>();
-            groupButton.clickEvent.AddListener(() => {
+            groupButton = root.Find("Search/Group").gameObject.MustGetComponent<ButtonManager>();
+            groupButton.onClick.AddListener(() => {
                 XRSEEActions.OnSelectToggle = true;
             });
-            PopupMenu.PopupMenu popupMenu = gameObject.AddComponent<PopupMenu.PopupMenu>();
+            PopupMenu popupMenu = gameObject.AddComponent<PopupMenu>();
             contextMenu = new TreeWindowContextMenu(popupMenu, searcher, grouper, Rebuild,
                                                     filterButton, sortButton, groupButton);
 
