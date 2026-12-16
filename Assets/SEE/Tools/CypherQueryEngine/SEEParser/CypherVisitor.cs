@@ -606,7 +606,7 @@ namespace Cypher
             return signNode;
         }
 
-        public override ASTNode VisitExpression2([NotNull] Expression2Context context)
+        public override ASTNode VisitExpression2([NotNull] Expression2Context context) // changed for CypherQueryEngine
         {
             // if there is only one child there is no need to evaluate this later
             if (context.ChildCount == 1)
@@ -614,7 +614,7 @@ namespace Cypher
                 return VisitExpression1(context.expression1());
             }
 
-            // SEE only supports one property // Das funktioniert nicht richtig TODO
+            // SEE only supports one property
             var postfixes = context.postFix();
             string pName = ""; // working
             if (postfixes.Count() >= 1) // vorher != 1

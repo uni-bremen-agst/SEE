@@ -32,10 +32,10 @@ namespace SEE.UI.Window.CypherQueryWindow
         private List<Cypher.QueryResult> allQueryResults = new();
 
         /// <summary>
-        /// List that stores all graphs in the current scene. // Not currently
+        /// List that stores all graphs in the current scene.
         /// ExecuteQuery() runs on all graphs in this List.
         /// </summary>
-        private List<Graph> allLoadedGraphs = new List<Graph>(); // TODO just specific graphs per user request?
+        private List<Graph> allLoadedGraphs = new List<Graph>();
 
         /// <summary>
         /// List that contains all GraphElements in allQueryResults.
@@ -194,8 +194,6 @@ namespace SEE.UI.Window.CypherQueryWindow
             allLoadedGraphs = new List<Graph>();
             ClearResult();
 
-
-            /*Working*/
             // copied from Network.cs InitializeGame()
             SEECity[] cities = UnityEngine.Object.FindObjectsByType<SEECity>(FindObjectsSortMode.None);
             refs = new();
@@ -217,14 +215,11 @@ namespace SEE.UI.Window.CypherQueryWindow
                     edgeRef.gameObject.SetHighlight(false);
                 }
             }
-            //
-
 
             // GRAPH INPUT
             if (allLoadedGraphs.Count == 0) // No Input Graph found, use following test graph
             {
                 allLoadedGraphs = CreateTestGraphs();
-                //allLoadedGraphs = CreateRunTimeGraphs(100,100);
             }
 
             // ENGINE
@@ -254,7 +249,6 @@ namespace SEE.UI.Window.CypherQueryWindow
 
             // HIGHLIGHT
 
-            /*working*/
             // Gather GraphElement Lists
 
             foundGraphElementList = new();
@@ -274,7 +268,7 @@ namespace SEE.UI.Window.CypherQueryWindow
                     // highlight g
 
                     //g.SetHighlight(true);
-                    g.EnableGlowOutline(); // working
+                    g.EnableGlowOutline();
                     highlight_counter += 1;
                 }
                 else
@@ -413,7 +407,6 @@ namespace SEE.UI.Window.CypherQueryWindow
             ClearResult();
 
             // reset Window Text
-            //queryInput.text = "";
             outputText.text = helpText;
 
         }
@@ -533,7 +526,7 @@ namespace SEE.UI.Window.CypherQueryWindow
             // Attribute
             n4.SetString("Name", "FunctionA");
             n4.SetInt("TestInt", 100);
-            n4.SetInt("TestInt.Test", 100); // TODO
+            n4.SetInt("TestInt.Test", 100);
 
             n5.SetString("Name", "FunctionD");
             n5.SetInt("TestInt", 20);
@@ -565,46 +558,5 @@ namespace SEE.UI.Window.CypherQueryWindow
             return result;
         }
         #endregion
-        // Graphgenerator für Laufzeitanalyse
-        private List<Graph> CreateRunTimeGraphs(int nNodes, int nEdges)
-        {
-            List<Graph> gs = new();
-            Graph g = new();
-            int counter = 1;
-            Node n = new();
-            while (counter <= nNodes || counter <= nEdges)
-            {
-
-                if (counter <= nNodes)
-                {
-                    n = new()
-                    {
-                        ID = $"n{counter}",
-                        SourceName = $"n{counter}",
-                        Type = "Type1"
-                    };
-                    n.SetInt("TestInt", 20);
-                    g.AddNode(n);
-                }
-
-                if (counter <= nEdges)
-                {
-
-                    Edge e = new()
-                    {
-                        ID = $"e{counter}",
-                        Type = "Type2",
-                        Source = n,
-                        Target = n
-                    };
-                    e.SetInt("TestInt", 20);
-                    g.AddEdge(e);
-                }
-
-                counter += 1;
-            }
-            gs.Add(g);
-            return gs;
-        }
     }
 }

@@ -72,7 +72,7 @@ namespace Cypher
 
 
                 }
-            } // TODO check if more than three patternsNodes are in MatchNode
+            }
             if (start == null)
             {
                 throw new NotSupportedException(
@@ -94,7 +94,7 @@ namespace Cypher
             {
                 switch (expr.Operator.ToUpper())
                 {
-                    case "NOT": // anders machen // TODO
+                    case "NOT":
                             if (expr.leftNode == null)
                             {
                                 throw new InvalidOperationException(

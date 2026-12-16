@@ -21,7 +21,7 @@ using HighlightPlus;
 namespace SEE.UI.Window.CypherQueryWindow
 {
     /// <summary>
-    /// Represents a snapshot item, which will be displayed in a list in the snapshot window.
+    /// Represents cell of the result table of a query.
     /// </summary>
     public class CypherQueryWindowCell : MonoBehaviour //: PlatformDependentComponent
     {
@@ -96,6 +96,10 @@ namespace SEE.UI.Window.CypherQueryWindow
             layoutElement.preferredWidth = width;
         }
 
+        /// <summary>
+        ///  Clicking on the cell will highlight the game object in if this cell has a reference to it.
+        ///  Clicking the cell again will make the highlight yellow again.
+        /// </summary>
         private void HighlightFromCell()
         {
             if (Reference != null) {

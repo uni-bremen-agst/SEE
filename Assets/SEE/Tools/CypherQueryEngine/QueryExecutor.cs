@@ -92,7 +92,7 @@ namespace Cypher
         }
 
         /// <summary>
-        /// Extension for FindPattern() // TODO combine them into one
+        /// Extension for FindPattern()
         /// </summary>
         public List<MatchResult> FindNodes(Graph graph, Pattern pattern)
         {
@@ -198,7 +198,7 @@ namespace Cypher
         #endregion
 
         #region Exceptions
-        // Throw Exceptions /////////////////////////////////////////////////////// // TODO need to be integrated into Window
+        // Throw Exceptions ///////////////////////////////////////////////////////
         public void CompareReturnVariableWithPattern(Pattern pattern, ReturnRequest returns)
         {
             foreach (ReturnColumn column in returns.Requests)
@@ -267,17 +267,9 @@ namespace Cypher
         /// <param name="query">User Input</param>
         public void PrepareExecute(string query)
         {
-            Stopwatch stopwatch = Stopwatch.StartNew();
-
             Cypher.ParseTree pt = new Cypher.ParseTree(query);
             Cypher.ASTRoot root = pt.GetTypedTree();
-
-            stopwatch.Stop();
-            double elapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"Parsing: {elapsedMilliseconds:F4} ms");
             // ASTRoot Evaluation ////////////////////////////////
-            stopwatch.Restart();
-
             Cypher.MatchASTNode parsePattern = root.Match;
             Cypher.ExpressionASTNode? parseCondition = root.Match.Where;
             Cypher.ReturnASTNode parseReturns = root.Return;
@@ -291,13 +283,7 @@ namespace Cypher
             }
             returns = ConvertAST.ConvertReturn(parseReturns);
 
-            stopwatch.Stop();
-            elapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"ConvertAST: {elapsedMilliseconds:F4} ms");
-
             // Throw Exceptions //////////////////////////////////
-            stopwatch.Restart();
-
             // check if all variables in returns exist in pattern
             CompareReturnVariableWithPattern(pattern, returns);
             // check if the condition variable exist in pattern
@@ -307,9 +293,6 @@ namespace Cypher
             }
             // check if a variable in pattern is used more than once
             CompareVariablesInPattern(pattern);
-            stopwatch.Stop();
-            elapsedMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"Exceptions: {elapsedMilliseconds:F4} ms");
         }
         /// <summary>
         /// Gathers QueryResult tables for each Graph in graphs
@@ -322,36 +305,20 @@ namespace Cypher
             List<QueryResult> result = new List<QueryResult>();
             QueryResult qr;
 
-            Stopwatch watchmatch = new Stopwatch();
-            Stopwatch watchwhere = new Stopwatch();
-            Stopwatch watchreturn = new Stopwatch();
             foreach (Graph graph in graphs)
             {
                 // MATCH
-                watchmatch.Start();
                 List<MatchResult> foundPatterns = FindPattern(graph, pattern);
-                watchmatch.Stop();
                 // WHERE
                 if (whereExists)
                 {
-                    watchwhere.Start();
                     foundPatterns = FilterPatternsWhereCondition(foundPatterns, condition!);
-                    watchwhere.Stop();
                 }
                 // RETURN
-                watchreturn.Start();
                 qr = ExecuteReturn(foundPatterns, returns);
-                watchreturn.Stop();
                 qr.graphName = graph.Name;
                 result.Add(qr);
             }
-
-            double match_elapsedMilliseconds = watchmatch.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"MATCH: {match_elapsedMilliseconds:F4} ms");
-            double where_elapsedMilliseconds = watchwhere.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"WHERE: {where_elapsedMilliseconds:F4} ms");
-            double return_elapsedMilliseconds = watchreturn.Elapsed.TotalMilliseconds;
-            UnityEngine.Debug.Log($"RETURN: {return_elapsedMilliseconds:F4} ms");
             return result;
         }
         /// <summary>

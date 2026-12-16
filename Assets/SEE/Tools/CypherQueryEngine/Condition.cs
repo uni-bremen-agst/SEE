@@ -90,9 +90,6 @@ namespace Cypher
                 case "NOT":
                     return !CheckCondition(c.Left!, match);
 
-                // TODO fälle für unterschiedliche object von GetValue()
-                // z.B. WHERE n > n.Lines
-                // es bracht Fehlermeldung
                 case "=":
                     left = GetValue(c.Left!, match);
                     right = GetValue(c.Right!, match);
@@ -168,106 +165,5 @@ namespace Cypher
             throw new Exception("Faulty WHERE Condition");
         }
 
-    /*
-
-
-
-    */
-    /*
-        Previous Evalute from the parser.
-        public object Evaluate ()
-        {
-            var l = leftNode.Evaluate();
-            var r = rightNode.Evaluate();
-
-            switch (Operator.ToUpper())
-            {
-                case "OR":                  // Expression (TOP)
-                    return (bool)l || (bool)r;
-                case "XOR":                 // Expression11
-                    return (bool)l ^ (bool)r;
-                case "AND":                 // Expression10
-                    return (bool)l && (bool)r;
-                case "NOT":                 // Expression9
-                    return !((bool)l);
-                case "==":                  // Expression8 (BEGIN)
-                    return l == r;
-                case "!=":
-                    return l != r;
-                case "<>":
-                    return l != r;
-                case "<=":
-                    return (decimal)l <= (decimal)r;
-                case ">=":
-                    return (decimal)l >= (decimal)r;
-                case "<":
-                    return (decimal)l < (decimal)r;
-                case ">":
-                    return (decimal)l > (decimal)r;
-                case "IS NULL":             // Expression7
-                    return l is null;
-                case "IS NOT NULL":
-                        return l is null;
-                case ":":
-                    if (l is Node node1)
-                    {
-                        return node1.Type == Value;
-                    }
-                    else if (l is Edge edge1)
-                    {
-                        return edge1.Type == Value;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "IS":
-                    if (l is Node node2)
-                    {
-                        return node2.Type == Value;
-                    }
-                    else if (l is Edge edge2)
-                    {
-                        return edge2.Type == Value;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "SIGN":                // Expression3 (Exp6-Exp4 are not supported)
-                    var neg = -(decimal)l;
-                    l = Convert.ChangeType(neg, l.GetType());
-                    return l;
-                case "PROPERTYACCESS":      // Expression2
-                    if (l is Node node3)
-                    {
-                        if (node3.TryGetNumeric(Value, out float numeric)) return numeric;
-                        if (node3.TryGetString(Value, out string property)) return property;
-                        return null;
-                    }
-                    else if (l is Edge edge3)
-                    {
-                        if (edge3.TryGetNumeric(Value, out float numeric)) return numeric;
-                        if (edge3.TryGetString(Value, out string property)) return property;
-                        return null;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "BOOLEAN":             // Expression1
-                    return ((ExpressionASTNode)l).Value.ToUpper() == "TRUE" ? true : false;
-                case "KEYWORD":
-                    return null;
-                case "NUMERIC":
-                    var numericValue = ((ExpressionASTNode)l).Value;
-                    return numericValue.Contains(".") ? double.Parse(numericValue) : int.Parse(numericValue);
-                case "VARIABLE":
-                    if (Type == "Node")
-                    {
-                        return (Node) CurrentGraphElement;
-                    }
-                    else if (Type == "Edge")
-                    {
-                        return (Edge) CurrentGraphElement;
-                    }
-                    return null;
-                case "COUNT*":
-                    return "COUNT*";
-                default:
-                    throw new NotSupportedException($"Operator {Operator} nicht unterstützt");
-            }
-        }*/
     }
 }
