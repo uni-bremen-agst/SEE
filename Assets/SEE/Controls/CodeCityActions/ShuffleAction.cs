@@ -118,7 +118,7 @@ namespace SEE.Controls.CodeCityActions
                         nodeOperator = cityRootNode.gameObject.NodeOperator();
 
                         // Where exactly have we hit the plane containing cityRootNode (if at all)?
-                        if (Raycasting.RaycastPlane(new UnityEngine.Plane(Vector3.up, cityRootNode.position), out Vector3 cityPlaneHitPoint))
+                        if (Raycasting.TryRaycastPlane(new UnityEngine.Plane(Vector3.up, cityRootNode.position), out Vector3 cityPlaneHitPoint))
                         {
                             gizmo.gameObject.SetActive(true);
                             dragStartTransformPosition = originalPosition;
@@ -131,7 +131,7 @@ namespace SEE.Controls.CodeCityActions
 
                 // Continue shuffling.
                 if (shuffling
-                    && Raycasting.RaycastPlane(new UnityEngine.Plane(Vector3.up, cityRootNode.position), out Vector3 planeHitPoint))
+                    && Raycasting.TryRaycastPlane(new UnityEngine.Plane(Vector3.up, cityRootNode.position), out Vector3 planeHitPoint))
                 {
                     // The plane in which the cityRoodNode lies is hit. We accept movements
                     // only within this area.
