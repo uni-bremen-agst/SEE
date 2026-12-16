@@ -52,6 +52,12 @@ namespace SEE.UserSettings
         public PlayerInputType InputType = PlayerInputType.DesktopPlayer;
 
         /// <summary>
+        /// The input preference to persist while a temporary environment, such as the desktop opening
+        /// menu, is active. Null means that the active <see cref="InputType"/> is also the preference.
+        /// </summary>
+        internal PlayerInputType? InputTypeToPersist { get; set; }
+
+        /// <summary>
         /// Settings for telemetry.
         /// </summary>
         [Tooltip("Telemetry settings.")]
@@ -192,7 +198,7 @@ namespace SEE.UserSettings
         {
             try
             {
-                Instance.Save();
+                Save();
             }
             catch (Exception e)
             {
@@ -371,7 +377,7 @@ namespace SEE.UserSettings
             Player.Save(writer, playerLabel);
             writer.Save(VoiceChat.ToString(), voiceChatLabel);
             Telemetry.Save(writer, telemetryLabel);
-            writer.Save(InputType.ToString(), inputTypeLabel);
+            writer.Save((InputTypeToPersist ?? InputType).ToString(), inputTypeLabel);
             Video.Save(writer, videoLabel);
             Audio.Save(writer, audioLabel);
             try

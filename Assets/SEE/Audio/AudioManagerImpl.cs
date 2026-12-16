@@ -113,6 +113,9 @@ namespace SEE.Audio
         /// </summary>
         private AudioSource soundEffectPlayer;
 
+        /// <summary>The cached menu click clip.</summary>
+        private AudioClip menuClick;
+
         /// <summary>
         /// Stores the current state of the music player.
         /// </summary>
@@ -124,7 +127,7 @@ namespace SEE.Audio
         /// <returns>The AudioManager singleton instance.</returns>
         public static AudioManagerImpl Instance()
         {
-            return instance;
+            return instance != null ? instance : null;
         }
 
         /// <summary>
@@ -304,7 +307,14 @@ namespace SEE.Audio
             {
                 UserSetting.Instance.Audio.MusicMuted = value;
                 TriggerVolumeChanges();
-                PauseMusic();
+                if (value)
+                {
+                    PauseMusic();
+                }
+                else
+                {
+                    ResumeMusic();
+                }
             }
         }
 
@@ -486,6 +496,7 @@ namespace SEE.Audio
         private AudioClip GetAudioClipFromSoundEffectName(SoundEffect soundEffect) => soundEffect switch
         {
             SoundEffect.ClickSound => ClickSoundEffect,
+            SoundEffect.MenuClickSound => menuClick != null ? menuClick : menuClick = Resources.Load<AudioClip>("Audio/MenuClick"),
             SoundEffect.DropSound => DropSoundEffect,
             SoundEffect.OkaySound => OkayButtonSoundEffect,
             SoundEffect.PickupSound => PickSoundEffect,
