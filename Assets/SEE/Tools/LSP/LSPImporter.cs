@@ -920,7 +920,7 @@ namespace SEE.Tools.LSP
             }
             else
             {
-                foreach (NodeKind nodeKind in Enum.GetValues(typeof(NodeKind)).Cast<NodeKind>().Where(x => x.HasFlag(kind)))
+                foreach (NodeKind nodeKind in Enum.GetValues(typeof(NodeKind)).Cast<NodeKind>().Where(x => x != NodeKind.None && x != NodeKind.All && kind.HasFlag(x)))
                 {
                     // This has to do the inverse to the above, i.e., log2, to get the original enum value.
                     int nodeKindValue = (int)nodeKind;
@@ -977,7 +977,7 @@ namespace SEE.Tools.LSP
             }
             else
             {
-                foreach (DiagnosticKind diagnosticKind in Enum.GetValues(typeof(DiagnosticKind)).Cast<DiagnosticKind>().Where(x => x.HasFlag(kind)))
+                foreach (DiagnosticKind diagnosticKind in Enum.GetValues(typeof(DiagnosticKind)).Cast<DiagnosticKind>().Where(x => x != DiagnosticKind.None && x != DiagnosticKind.All && kind.HasFlag(x)))
                 {
                     // This has to do the inverse to the above, i.e., log2, to get the original enum value.
                     int diagnosticKindValue = (int)diagnosticKind;
