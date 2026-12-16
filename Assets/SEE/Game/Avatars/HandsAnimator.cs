@@ -234,7 +234,7 @@ namespace SEE.Game.Avatars
         /// Maximum duration a gesture can remain undetected before it is considered unvalid
         /// and the animation of the gesture is disabled.
         /// </summary>
-        private const float maxGestureLostTime = 1f;
+        private const float maxGestureLostTime = 2f;
 
         /// <summary>
         /// Indicates whether the first set of detected left hand landmark coordinates has been received.
@@ -928,7 +928,7 @@ namespace SEE.Game.Avatars
                     leftHandGestureDetectedTime += Time.deltaTime;
                     leftHandGestureLostTime = 0f;
 
-                    if (leftHandGestureDetectedTime >= minGestureDetectedTime && leftHandGestureLostTime <= maxGestureLostTime)
+                    if (leftHandGestureDetectedTime >= minGestureDetectedTime)
                     {
                         wasLeftHandGestureRecognized = true;
 
@@ -995,7 +995,7 @@ namespace SEE.Game.Avatars
                     leftHandGestureDetectedTime += Time.deltaTime;
                     leftHandGestureLostTime = 0f;
 
-                    if (leftHandGestureDetectedTime >= minGestureDetectedTime && leftHandGestureLostTime <= maxGestureLostTime)
+                    if (leftHandGestureDetectedTime >= minGestureDetectedTime)
                     {
                         wasLeftHandGestureRecognized = true;
 
@@ -1253,7 +1253,7 @@ namespace SEE.Game.Avatars
                     rightHandGestureDetectedTime += Time.deltaTime;
                     rightHandGestureLostTime = 0f;
 
-                    if (rightHandGestureDetectedTime >= minGestureDetectedTime && rightHandGestureLostTime <= maxGestureLostTime)
+                    if (rightHandGestureDetectedTime >= minGestureDetectedTime)
                     {
                         wasRightHandGestureRecognized = true;
 
@@ -1320,7 +1320,7 @@ namespace SEE.Game.Avatars
                     rightHandGestureDetectedTime += Time.deltaTime;
                     rightHandGestureLostTime = 0f;
 
-                    if (rightHandGestureDetectedTime >= minGestureDetectedTime && rightHandGestureLostTime <= maxGestureLostTime)
+                    if (rightHandGestureDetectedTime >= minGestureDetectedTime)
                     {
                         wasRightHandGestureRecognized = true;
 
