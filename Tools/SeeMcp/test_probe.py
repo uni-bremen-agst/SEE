@@ -78,7 +78,7 @@ class InstrumentTest(unittest.TestCase):
 
     def test_blank_line_takes_indentation_from_above(self):
         result = probe.instrument("class A\n{\n    void M()\n    {\n\n    }\n}\n", [(5, 0, [])], "csharp").splitlines()
-        self.assertTrue(result[4].startswith("    System.Console.Error.WriteLine("))
+        self.assertTrue(result[4].startswith("    global::System.Console.Error.WriteLine("))
 
     def test_crlf_is_kept(self):
         result = probe.instrument("a = 1\r\nb = 2\r\n", [(2, 0, ["a"])], "python")
@@ -86,9 +86,86 @@ class InstrumentTest(unittest.TestCase):
 
     def test_csharp_statement_uses_invariant_culture(self):
         text = probe.statement("csharp", 3, ["sum", "values[i]"])
-        self.assertTrue(text.startswith('System.Console.Error.WriteLine("@@SEE-PROBE@@\\t3"'))
-        self.assertIn("System.Convert.ToString(values[i], System.Globalization.CultureInfo.InvariantCulture)", text)
+        self.assertTrue(text.startswith('global::System.Console.Error.WriteLine("@@SEE-PROBE@@\\t3"'))
+        self.assertIn('global::System.Convert.ToString((object)(values[i]) ?? "null", '
+                      "global::System.Globalization.CultureInfo.InvariantCulture)", text)
         self.assertTrue(text.endswith(");"))
+
+    def test_csharp_statement_does_not_depend_on_the_projects_names(self):
+        text = probe.statement("csharp", 0, ["x"])
+        self.assertNotRegex(text, r"(?<!global::)System\.")
+
+    def test_csharp_null_is_logged_as_null(self):
+        # Convert.ToString(object, provider) gives "" for null; the value must be replaced before.
+        text = probe.statement("csharp", 0, ["name"])
+        self.assertIn('ToString((object)(name) ?? "null",', text)
+
+    def test_form_feed_does_not_shift_lines(self):
+        text = "a = 1\n\fb = 2\nc = 3\x1c\nd = 4\n"
+        result = probe.instrument(text, [(4, 0, [])], "python").split("\n")
+        self.assertIn("@@SEE-PROBE@@", result[3])
+        self.assertEqual(result[4], "d = 4")
+        self.assertEqual(probe.split_lines("a\r\nb\rc\n\fd"), ["a\r\n", "b\r", "c\n", "\fd"])
+
+    def test_trailing_and_multi_line_block_comments_do_not_hide_the_header(self):
+        cases = {
+            "if (a) /* why */\n    Foo();\n": 2,
+            "if (a) /* one */ /* two */\n    Foo();\n": 2,
+            "while (a)\n/* a long\n   explanation */\n    Foo();\n": 4,
+            "if (a)\n    /*\n     * star comment\n     */\n    Foo();\n": 5,
+            'if (a /* ) */)\n    Foo();\n': 2,
+            "else /* none */\n    Foo();\n": 2,
+        }
+        for text, line in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "csharp")
+                self.assertIn("body of an", str(raised.exception))
+
+    def test_comment_markers_in_strings_are_not_comments(self):
+        text = 'var s = "/*";\nFoo();\nvar t = @"*/";\nBar();\n'
+        result = probe.instrument(text, [(2, 0, []), (4, 1, [])], "csharp").split("\n")
+        self.assertIn("@@SEE-PROBE@@", result[1])
+        self.assertIn("@@SEE-PROBE@@", result[4])
+
+    def test_probe_inside_multi_line_csharp_string_is_rejected(self):
+        cases = {
+            'var s = @"first\nsecond";\nFoo();\n': 2,
+            'var s = $@"first {x}\nsecond ""quoted""\nthird";\nFoo();\n': 3,
+            'var s = """\n    raw\n    """;\nFoo();\n': 3,
+            'var s = $$"""\n    {{x}}\n    """;\nFoo();\n': 2,
+        }
+        for text, line in cases.items():
+            with self.subTest(text=text):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "csharp")
+                self.assertIn("string literal", str(raised.exception))
+                # The line after the string is fine.
+                after = text.count("\n")
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(text, [(after, 0, [])], "csharp"))
+
+    def test_probe_inside_csharp_block_comment_is_rejected(self):
+        with self.assertRaises(probe.ProbeError) as raised:
+            probe.instrument("/*\nFoo();\n*/\nBar();\n", [(2, 0, [])], "csharp")
+        self.assertIn("comment", str(raised.exception))
+
+    def test_probe_inside_python_multi_line_string_is_rejected(self):
+        text = textwrap.dedent('''\
+            def f(x):
+                """Docstring
+                over lines."""
+                s = f"""a {x}
+            b"""
+                return s
+        ''')
+        for line in (3, 5):
+            with self.subTest(line=line):
+                with self.assertRaises(probe.ProbeError) as raised:
+                    probe.instrument(text, [(line, 0, [])], "python")
+                self.assertIn("string literal", str(raised.exception))
+        for line in (2, 4, 6):
+            with self.subTest(line=line):
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(text, [(line, 0, [])], "python"))
 
     UNBRACED = textwrap.dedent("""\
         void M(bool enabled, int[] values)
@@ -240,6 +317,50 @@ class RunTest(unittest.TestCase):
         self.assertTrue(answer["see"].startswith("SEE not used"), answer["see"])
         worktrees = subprocess.run(["git", "-C", self.folder, "worktree", "list"], capture_output=True, text=True).stdout
         self.assertEqual(len(worktrees.strip().splitlines()), 1)  # the temporary worktree is gone
+
+    def make_repository(self):
+        """Makes self.folder a git repository with app.py committed; returns a function running git there."""
+        def run_git(*args):
+            return subprocess.run(["git", "-C", self.folder, *args], check=True, capture_output=True, text=True).stdout
+        run_git("init", "-q")
+        run_git("add", "app.py")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "initial")
+        return run_git
+
+    def test_users_diff_configuration_does_not_change_the_copy(self):
+        run_git = self.make_repository()
+        for key, value in [("diff.external", "echo"), ("diff.noprefix", "true"), ("color.ui", "always"),
+                           ("diff.mnemonicPrefix", "true")]:
+            run_git("config", key, value)
+        with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(PROGRAM.replace("total = 0", "total = 1000"))  # uncommitted change
+
+        answer = probe.run_probes(self.arguments(), no_see)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["hits"][-1]["values"], {"total": "1183"})
+
+    def test_only_the_probes_own_worktrees_are_removed(self):
+        run_git = self.make_repository()
+        # A worktree of the user that is missing at the moment (e.g. on an unplugged drive).
+        users = tempfile.mkdtemp(prefix="user-worktree-")
+        moved = users + "-moved"
+        self.addCleanup(probe.remove_tree, moved)
+        run_git("worktree", "add", "--detach", os.path.join(users, "wt"), "HEAD")
+        os.rename(users, moved)
+        # A probe worktree left over by a run that crashed.
+        crashed = tempfile.mkdtemp(prefix="see-probe-")
+        run_git("worktree", "add", "--detach", os.path.join(crashed, "worktree"), "HEAD")
+        probe.remove_tree(crashed)
+
+        answer = probe.run_probes(self.arguments(), no_see)
+        self.assertTrue(answer["ok"], answer)
+        listed = run_git("worktree", "list", "--porcelain")
+        self.assertIn("user-worktree-", listed)  # still known, so it works again once it is back
+        self.assertNotIn(os.path.basename(crashed), listed)
+        os.rename(moved, users)
+        self.assertEqual(subprocess.run(["git", "-C", os.path.join(users, "wt"), "status"], capture_output=True).returncode, 0)
+        run_git("worktree", "remove", "--force", os.path.join(users, "wt"))
+        probe.remove_tree(users)
 
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),

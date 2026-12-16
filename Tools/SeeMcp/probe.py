@@ -15,6 +15,7 @@ Only the Python standard library is used.
 """
 
 import collections
+import io
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tokenize
 
 MARKER = "@@SEE-PROBE@@"
 """Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
@@ -58,17 +60,38 @@ class ProbeError(Exception):
 # Instrumentation
 # ---------------------------------------------------------------------------
 
+LINE_BREAK = re.compile(r"\r\n|\r|\n")
+"""A line break. str.splitlines() would also split at form feeds and other separators, which
+would shift the line numbers against those of the compiler and the editor."""
+
+
+def split_lines(text):
+    """The lines of text, each with its line break; only CR LF, CR and LF end a line."""
+    lines = []
+    start = 0
+    for line_break in LINE_BREAK.finditer(text):
+        lines.append(text[start:line_break.end()])
+        start = line_break.end()
+    if start < len(text):
+        lines.append(text[start:])
+    return lines
+
+
 def statement(language, probe_id, expressions):
     """The statement that logs the values of expressions for the probe with the given id."""
     if language == "csharp":
+        # global::System: a type or namespace "System" of the project must not hide the real one.
         parts = [f'"{MARKER}\\t{probe_id}"']
         for expression in expressions:
             # Invariant culture: 64.6 must not become "64,6" on a German system.
+            # Convert.ToString returns "" for null, so null is replaced by "null" first;
+            # the cast to object evaluates the expression only once.
             # Tabs and line breaks would break the marker line.
-            value = (f"(System.Convert.ToString({expression}, System.Globalization.CultureInfo.InvariantCulture)"
+            value = (f'(global::System.Convert.ToString((object)({expression}) ?? "null", '
+                     "global::System.Globalization.CultureInfo.InvariantCulture)"
                      f' ?? "null").Replace(\'\\t\', \' \').Replace(\'\\r\', \' \').Replace(\'\\n\', \' \')')
             parts.append(f'"\\t" + {value}')
-        return f"System.Console.Error.WriteLine({' + '.join(parts)});"
+        return f"global::System.Console.Error.WriteLine({' + '.join(parts)});"
     if language == "python":
         values = "".join(f' + "\\t" + repr({expression}).replace("\\t", " ")' for expression in expressions)
         return f'print("{MARKER}\\t{probe_id}"{values}, file=__import__("sys").stderr, flush=True)'
@@ -85,26 +108,128 @@ MAX_HEADER_LINES = 50
 """How many lines above a probe are searched for the start of a parenthesized statement header."""
 
 
+CSHARP_CHAR = re.compile(r"'(?:\\.|[^'\\\r\n])+'")
+"""A C# character literal."""
+
+
+def csharp_lines(lines):
+    """The code of each C# line and whether the line starts inside a comment or a string.
+
+    Returns one (code, inside) per line. code is the line without comments, with string and
+    character literals replaced by empty quotes, stripped. inside is None if the line starts
+    in code, "comment" if it starts inside a /* */ comment, and "string" if it starts inside
+    a verbatim (@"...") or raw (\"\"\"...\"\"\") string literal that spans several lines.
+    Interpolation holes are treated as part of their string.
+    """
+    result = []
+    state = None  # None, "comment", "verbatim" or the number of quotes closing a raw string
+    for line in lines:
+        inside = None if state is None else ("comment" if state == "comment" else "string")
+        code = []
+        i = 0
+        length = len(line)
+        while i < length:
+            if state == "comment":
+                end = line.find("*/", i)
+                if end < 0:
+                    break
+                i = end + 2
+                state = None
+            elif state == "verbatim":
+                end = line.find('"', i)
+                while end >= 0 and line.startswith('""', end):
+                    end = line.find('"', end + 2)  # "" is an escaped quote
+                if end < 0:
+                    break
+                code.append('""')
+                i = end + 1
+                state = None
+            elif isinstance(state, int):
+                end = line.find('"' * state, i)
+                if end < 0:
+                    break
+                code.append('""')
+                i = end + state
+                while i < length and line[i] == '"':
+                    i += 1
+                state = None
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                state = "comment"
+                i += 2
+            else:
+                prefix = re.match(r'\$*@\$*"|\$*"{3,}|\$?"', line[i:])
+                if prefix:
+                    token = prefix.group(0)
+                    i += len(token)
+                    quotes = token.count('"')
+                    if "@" in token:
+                        state = "verbatim"
+                    elif quotes >= 3:
+                        state = quotes
+                    else:  # a regular string ends at its closing quote or, if unterminated, the line
+                        while i < length and line[i] not in '"\r\n':
+                            i += 2 if line[i] == "\\" else 1
+                        i += 1
+                        code.append('""')
+                    continue
+                char = CSHARP_CHAR.match(line, i) if line[i] == "'" else None
+                if char:
+                    code.append("''")
+                    i = char.end()
+                else:
+                    code.append(line[i])
+                    i += 1
+        result.append(("".join(code).strip(), inside))
+    return result
+
+
 def csharp_code(line):
-    """line without string and character literals (kept as empty quotes) and without a // comment."""
-    line = re.sub(r'@"(?:""|[^"])*"', '""', line)
-    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
-    line = re.sub(r"'(?:\\.|[^'\\])+'", "''", line)
-    comment = line.find("//")
-    return (line if comment < 0 else line[:comment]).strip()
+    """line without string and character literals (kept as empty quotes) and without comments."""
+    return csharp_lines([line])[0][0]
 
 
-def unbraced_header(lines, index):
+def python_string_lines(text):
+    """The numbers (1-based) of the lines of the Python source text that start inside a string.
+
+    These are the lines after the first of a string literal spanning several lines (e.g. a
+    docstring). If the source cannot be tokenized, the lines found up to the error are returned.
+    """
+    starts = {tokenize.STRING: None}
+    for name in ("FSTRING", "TSTRING"):  # Python 3.12 and 3.14 split f- and t-strings into tokens
+        if hasattr(tokenize, name + "_START"):
+            starts[getattr(tokenize, name + "_START")] = getattr(tokenize, name + "_END")
+    ends = {end: start for start, end in starts.items() if end is not None}
+    inside = set()
+    open_strings = []
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text, newline="").readline):
+            if token.type == tokenize.STRING:
+                inside.update(range(token.start[0] + 1, token.end[0] + 1))
+            elif token.type in starts:
+                open_strings.append(token.start[0])
+            elif token.type in ends and open_strings:
+                inside.update(range(open_strings.pop() + 1, token.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError):
+        pass  # the compiler will report the error when the program runs
+    return inside
+
+
+def unbraced_header(lines, index, code_lines=None):
     """The keyword of the C# statement whose unbraced body begins at lines[index], or None.
 
     A statement inserted there would become the body instead, and the original body would no
     longer be controlled by the statement (e.g. it would run unconditionally after an if).
-    Blank lines, comment lines and preprocessor lines above the probe are skipped.
+    Blank lines, comments and preprocessor lines above the probe are skipped.
+    code_lines: csharp_lines(lines), if already computed.
     """
+    if code_lines is None:
+        code_lines = csharp_lines(lines)
     code = []  # the code of the lines above, nearest first
     for candidate in range(index - 1, max(-1, index - 1 - MAX_HEADER_LINES), -1):
-        text = csharp_code(lines[candidate])
-        if not text or text.startswith(("/*", "*", "#")):
+        text = code_lines[candidate][0]
+        if not text or text.startswith("#"):
             continue
         code.append(text)
     if not code:
@@ -143,14 +268,24 @@ def instrument(text, insertions, language):
 
     A C# line that is the unbraced body of if, else, for, foreach, while, do, using, lock or
     fixed is rejected: the inserted statement would take the place of the body and change
-    what the program does.
+    what the program does. So is a line that starts inside a string literal spanning several
+    lines (the statement would become part of the string) or inside a C# block comment.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
-    lines = text.splitlines(keepends=True)
+    lines = split_lines(text)
+    code_lines = csharp_lines(lines) if language == "csharp" else None
+    string_lines = python_string_lines(text) if language == "python" else set()
     for line, _, _ in insertions:
         if not 1 <= line <= len(lines):
             raise ProbeError(f"Line {line} is outside the file (1..{len(lines)}).")
-        keyword = unbraced_header(lines, line - 1) if language == "csharp" else None
+        inside = code_lines[line - 1][1] if code_lines else ("string" if line in string_lines else None)
+        if inside == "string":
+            raise ProbeError(f"Line {line} lies inside a string literal that spans several lines; a probe there "
+                             "would become part of the string and never run. Probe a line before or after it.")
+        if inside == "comment":
+            raise ProbeError(f"Line {line} lies inside a /* */ comment; a probe there would never run. "
+                             "Probe a line with code.")
+        keyword = unbraced_header(lines, line - 1, code_lines) if language == "csharp" else None
         if keyword:
             raise ProbeError(f"Line {line} is where the body of an '{keyword}' starts; a probe there would become "
                              f"that body and change what the program does. Probe the line of the '{keyword}' "
@@ -241,15 +376,21 @@ class DisposableCopy:
 
     def _make_worktree(self):
         """Creates a detached worktree of HEAD and copies the uncommitted and untracked changes into it."""
-        git(self.top, "worktree", "prune", check=False)  # left over from runs that crashed
+        self._remove_stale_probe_worktrees()
         self.worktree = os.path.join(self.temp, "worktree")
         git(self.top, "worktree", "add", "--detach", self.worktree, "HEAD")
+        # The administrative folder of the worktree in the repository (.git/worktrees/<name>).
+        self.admin = os.path.join(self.worktree, git(self.worktree, "rev-parse", "--git-dir").stdout.decode("utf-8").strip())
         # git gives top with links resolved (e.g. /private/var instead of /var on macOS), so
         # project_root must be resolved as well, or the relative path leads out of the worktree.
         self.root = os.path.join(self.worktree,
                                  os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top)))
 
-        changes = git(self.top, "diff", "HEAD", "--binary").stdout
+        # The options override the user's configuration (diff.external, textconv filters,
+        # color.ui=always, diff.noprefix, diff.mnemonicPrefix), which would make the patch
+        # unusable or describe something else than the changes of the files.
+        changes = git(self.top, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
+                      "--src-prefix=a/", "--dst-prefix=b/").stdout
         if changes.strip():
             git(self.worktree, "apply", "--whitespace=nowarn", input_bytes=changes)
         untracked = git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
@@ -257,6 +398,36 @@ class DisposableCopy:
             target = os.path.join(self.worktree, name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copy2(os.path.join(self.top, name), target)
+
+    def _remove_stale_probe_worktrees(self):
+        """Removes the entries of probe worktrees that earlier runs left in the repository when they crashed.
+
+        Only an entry whose worktree was the folder "worktree" in a see-probe-* folder of the
+        temporary folder, and no longer exists, is removed. git worktree prune is not used:
+        it would also remove the entries of the user's own worktrees that are missing at the
+        moment (e.g. on an unplugged drive), which makes these worktrees unusable.
+        """
+        common = git(self.top, "rev-parse", "--git-common-dir", check=False)
+        if common.returncode != 0:
+            return
+        admin_root = os.path.join(self.top, common.stdout.decode("utf-8").strip(), "worktrees")
+        temp_root = os.path.realpath(tempfile.gettempdir())
+        try:
+            names = os.listdir(admin_root)
+        except OSError:
+            return  # no worktrees
+        for name in names:
+            admin = os.path.join(admin_root, name)
+            try:
+                with open(os.path.join(admin, "gitdir"), encoding="utf-8") as stream:
+                    worktree = os.path.dirname(os.path.normpath(stream.read().strip()))  # gitdir names <worktree>/.git
+            except (OSError, UnicodeDecodeError):
+                continue
+            folder = os.path.dirname(worktree)
+            if (os.path.basename(worktree) == "worktree" and os.path.basename(folder).startswith("see-probe-")
+                    and is_inside(os.path.realpath(folder), temp_root) and not os.path.exists(worktree)
+                    and not os.path.exists(os.path.join(admin, "locked"))):
+                remove_tree(admin)
 
     def path_in_copy(self, file):
         """The copy of file, which is absolute or relative to the project folder and must lie inside it.
@@ -285,6 +456,15 @@ class DisposableCopy:
             remove_tree(self.temp)
         except OSError:
             pass  # e.g. a file still opened by a process that outlived the timeout
+        # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
+        # removed here once the folder is gone; otherwise a later run removes it.
+        admin = getattr(self, "admin", None)
+        if (admin and os.path.basename(os.path.dirname(os.path.normpath(admin))) == "worktrees"
+                and os.path.isdir(admin) and not os.path.exists(self.worktree)):
+            try:
+                remove_tree(admin)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
