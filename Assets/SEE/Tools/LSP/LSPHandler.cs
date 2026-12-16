@@ -32,7 +32,7 @@ namespace SEE.Tools.LSP
     /// This class is responsible for starting and stopping the language server, and is intended
     /// to be the primary interface for other classes to communicate with the language server.
     /// </summary>
-    public class LSPHandler : MonoBehaviour
+    public class LSPHandler : MonoBehaviour, ILSPHandler
     {
         /// <summary>
         /// The language server to be used.
@@ -107,6 +107,9 @@ namespace SEE.Tools.LSP
         /// The maximum time to wait for a response from the language server.
         /// </summary>
         public TimeSpan TimeoutSpan = TimeSpan.FromSeconds(2);
+
+        /// <inheritdoc/>
+        TimeSpan ILSPHandler.TimeoutSpan => TimeoutSpan;
 
         /// <summary>
         /// The URI of the project.
@@ -343,6 +346,8 @@ namespace SEE.Tools.LSP
             savedDiagnostics.Clear();
             unhandledDiagnostics.Clear();
             HashSet<ProgressToken> initialWork = new();
+            Stream outputLog = Stream.Null;
+            Stream inputLog = Stream.Null;
             IDisposable spinner = LoadingSpinner.ShowIndeterminate("Starting language server...");
             try
             {
@@ -454,6 +459,8 @@ namespace SEE.Tools.LSP
                 startupCancellation = null;
                 semaphore.Release();
                 spinner.Dispose();
+                outputLog?.Close();
+                inputLog?.Close();
             }
             return;
 
