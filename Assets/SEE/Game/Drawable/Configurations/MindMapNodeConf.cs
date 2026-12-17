@@ -1,6 +1,7 @@
-﻿using SEE.Game.Drawable.ValueHolders;
-using SEE.GO;
-using SEE.Utils.Config;
+﻿using SEE.Extensions;
+using SEE.Game.Drawable.MindMap;
+using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -11,7 +12,7 @@ namespace SEE.Game.Drawable.Configurations
     /// The configuration class for a drawable line.
     /// </summary>
     [Serializable]
-    public class MindMapNodeConf : DrawableType, ICloneable
+    public class MindMapNodeConf : DrawableType
     {
         /// <summary>
         /// The mind map layer of the node.
@@ -31,7 +32,7 @@ namespace SEE.Game.Drawable.Configurations
         /// <summary>
         /// The node kind of the node.
         /// </summary>
-        public GameMindMap.NodeKind NodeKind;
+        public MindMapNodeKind NodeKind;
 
         /// <summary>
         /// The configuration of the mind map border (line).
@@ -107,10 +108,13 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Clones the mind map node configuration object.
+        /// Returns an independent clone of this mind map node configuration.
+        /// Nested line and text configurations as well as the child collections are copied.
+        /// The <see cref="GameObject"/> instances contained in <see cref="Children"/> are intentionally
+        /// retained by reference because the configuration does not own the corresponding scene objects.
         /// </summary>
-        /// <returns>A copy of this configuration object.</returns>
-        public object Clone()
+        /// <returns>A new <see cref="MindMapNodeConf"/> with the values of this object.</returns>
+        public MindMapNodeConf Clone()
         {
             return new MindMapNodeConf
             {
@@ -124,11 +128,51 @@ namespace SEE.Game.Drawable.Configurations
                 ParentNode = this.ParentNode,
                 BranchLineToParent = this.BranchLineToParent,
                 NodeKind = this.NodeKind,
-                Children = this.Children,
-                childrenNames = this.childrenNames,
-                BorderConf = this.BorderConf,
-                TextConf = this.TextConf
+                Children = this.Children != null
+                    ? new Dictionary<GameObject, GameObject>(this.Children)
+                    : null,
+                childrenNames = new Dictionary<string, string>(this.childrenNames),
+                BorderConf = this.BorderConf?.Clone(),
+                TextConf = this.TextConf?.Clone(),
+                BranchLineConf = this.BranchLineConf?.Clone()
             };
+        }
+
+        /// <summary>
+        /// Updates the stored child-node and branch-line names after
+        /// imported Mind Map configurations have been renamed.
+        /// Names without a replacement remain unchanged.
+        /// </summary>
+        /// <param name="nodeNames">
+        /// Maps original node names to their final names.
+        /// </param>
+        /// <param name="branchNames">
+        /// Maps original branch-line names to their final names.
+        /// </param>
+        internal void RenameChildReferences(
+            IReadOnlyDictionary<string, string> nodeNames,
+            IReadOnlyDictionary<string, string> branchNames)
+        {
+            Dictionary<string, string> renamedChildren = new();
+
+            foreach (KeyValuePair<string, string> child in childrenNames)
+            {
+                string childName =
+                    nodeNames.TryGetValue(
+                        child.Key, out string newChildName)
+                        ? newChildName
+                        : child.Key;
+
+                string branchName =
+                    branchNames.TryGetValue(
+                        child.Value, out string newBranchName)
+                        ? newBranchName
+                        : child.Value;
+
+                renamedChildren.Add(childName, branchName);
+            }
+
+            childrenNames = renamedChildren;
         }
 
         #region Config I/O
@@ -234,13 +278,13 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the node kind.
             if (attributes.TryGetValue(nodeKindLabel, out object kind)
-                && Enum.TryParse<GameMindMap.NodeKind>((string)kind, out GameMindMap.NodeKind result))
+                && Enum.TryParse<MindMapNodeKind>((string)kind, out MindMapNodeKind result))
             {
                 NodeKind = result;
             }
             else
             {
-                NodeKind = GameMindMap.NodeKind.Theme;
+                NodeKind = MindMapNodeKind.Theme;
                 errors = true;
             }
 

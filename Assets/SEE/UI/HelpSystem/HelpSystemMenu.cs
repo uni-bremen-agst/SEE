@@ -17,7 +17,6 @@
 
 using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
-using SEE.Controls;
 using SEE.Controls.KeyActions;
 using SEE.UI.Menu;
 using SEE.UI.Notification;
@@ -47,7 +46,7 @@ namespace SEE.UI.HelpSystem
         private void Start()
         {
             mainMenu = CreateStartMenu(jsonFilePath);
-            if (!KeyBindings.TryGetKeyCode(KeyAction.Help, out KeyCode helpKey))
+            if (!KeyBindings.TryGetBindingDisplayName(KeyAction.Help, out _))
             {
                 ShowNotification.Warn("Help System", "No keybinding for help system found.");
             }

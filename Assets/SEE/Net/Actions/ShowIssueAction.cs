@@ -1,21 +1,14 @@
-﻿using Cysharp.Threading.Tasks;
-using Newtonsoft.Json.Linq;
-using SEE.DataModel.DG;
-using SEE.Game;
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
+using SEE.Controls.ReversibleActions;
 using SEE.Game.City;
 using SEE.Net.Actions;
-using SEE.UI.Notification;
 using SEE.UI.Window;
 using SEE.UI.Window.PropertyWindow;
-using SEE.UI.Window.TreeWindow;
-using SEE.Utils;
-using SEE.Utils.History;
-using SEE.XR;
-using System;
-using System.Collections.Generic;
-//using UnityEditor.Experimental.GraphView;
-using UnityEngine;
-using GraphElementRef = SEE.GO.GraphElementRef;
+using GraphElementRef = SEE.GraphElementRefs.GraphElementRef;
+using SEE.Controls.Players;
+using SEE.Graphs;
 
 namespace SEE.Controls.Actions
 {
@@ -56,7 +49,7 @@ namespace SEE.Controls.Actions
 
         public override void Awake()
         {
-            spaceManager = WindowSpaceManager.ManagerInstance;
+            spaceManager = WindowSpaceManager.Instance;
         }
 
         public override bool Update()
@@ -112,7 +105,7 @@ namespace SEE.Controls.Actions
             //gitHUbReceiver.getIssues(settings);
 
             //ShowNotification.Error($"Show Notification Issue Rows: {jiraReceiver.issuesJ.Count()}.", "Notify", 10, true);
-            //issueWindow.Title = "Issues"; 
+            //issueWindow.Title = "Issues";
 
             syncAction = new SyncWindowSpaceAction();
         }
@@ -243,7 +236,7 @@ namespace SEE.Controls.Actions
             if (!graphElementRef.TryGetComponent(out CreateIssueWindow issueWindow))
             {
                 issueWindow = graphElementRef.gameObject.AddComponent<CreateIssueWindow>();
-          
+
                 issueWindow.Title = "Create Issue";
                 // If SourceName differs from Source.File (except for its file extension), display both
                 //if (!codeWindow.Title.Replace(".", "").Equals(filename.Split('.').Reverse().Skip(1)

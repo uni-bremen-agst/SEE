@@ -1,4 +1,5 @@
-﻿using SEE.UI.Menu.Drawable;
+﻿using SEE.Graphs.Config;
+using SEE.UI.Menu.Drawable.Line;
 using SEE.Utils.Config;
 using System.Collections.Generic;
 using UnityEngine;
@@ -77,7 +78,7 @@ namespace SEE.Game.Drawable.Configurations
         {
             for (int i = 0; i < Colors.Length; i++)
             {
-                writer.Save(Colors[i], presets[i]);
+                writer.SaveColor(Colors[i], presets[i]);
             }
         }
 
@@ -93,7 +94,7 @@ namespace SEE.Game.Drawable.Configurations
             for (int i = 0; i < attributes.Count; i++)
             {
                 Color color = Color.black;
-                if (ConfigIO.Restore(attributes, presets[i], ref color))
+                if (UnityConfigIO.RestoreColor(attributes, presets[i], ref color))
                 {
                     Colors[i] = color;
                 }
@@ -101,8 +102,7 @@ namespace SEE.Game.Drawable.Configurations
 
             if (Colors.Length == 0)
             {
-                Colors = LineMenu.Instance.GameObject.GetComponent<HSVPicker.ColorPicker>()
-                    .Setup.DefaultPresetColors;
+                Colors = LineMenu.Instance.GameObject.GetComponent<HSVPicker.ColorPicker>().Setup.DefaultPresetColors;
             }
         }
     }

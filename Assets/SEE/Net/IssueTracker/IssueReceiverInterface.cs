@@ -1,14 +1,8 @@
 using Newtonsoft.Json.Linq;
-using SEE.GraphProviders;
-using SEE.UI.RuntimeConfigMenu;
-using SEE.Utils.Config;
-using Sirenix.OdinInspector;
-using Sirenix.Serialization;
+using SEE.Graphs.Config;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using UnityEngine;
-using UnityEngine.UIElements;
 
 
 //namespace SEE.Game
@@ -25,7 +19,7 @@ using UnityEngine.UIElements;
             GitLabIssueProvider,
             JiraIssueProvider
     }
-        // Interface Class 
+        // Interface Class
 
         [Serializable]
     public class Settings

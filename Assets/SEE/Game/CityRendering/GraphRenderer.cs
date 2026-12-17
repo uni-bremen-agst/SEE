@@ -3,18 +3,18 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.City;
 using SEE.Game.HolisticMetrics;
-using SEE.GO;
-using SEE.GO.Decorators;
-using SEE.GO.Factories;
-using SEE.GO.Factories.NodeFactories;
+using SEE.Extensions;
+using SEE.Factories;
+using SEE.Factories.NodeFactories;
 using SEE.Layout;
 using SEE.Layout.NodeLayouts;
 using SEE.Utils;
 using UnityEngine;
-using Plane = SEE.GO.Plane;
+using Plane = SEE.Cities.Plane;
+using SEE.MetricScales;
 
 namespace SEE.Game.CityRendering
 {
@@ -55,13 +55,14 @@ namespace SEE.Game.CityRendering
         }
 
         /// <summary>
-        /// Initializes the rendering of the <paramref name="graph"/>. Must be used
+        /// Initializes the rendering of the <paramref name="graphs"/>. Must be used
         /// if the constructor of <see cref="GraphRenderer"/> was used without a graph.
         /// </summary>
-        /// <param name="graph">The graph to be rendered; must not be null.</param>
+        /// <param name="graphs">The graphs to be rendered; must not be null.</param>
+        /// <param name="settings">The settings for the visualization.</param>
         private void SetGraph(AbstractSEECity settings, IList<Graph> graphs)
         {
-            this.Settings = settings;
+            Settings = settings;
             this.graphs = graphs;
             SetScaler(graphs);
             foreach (Graph graph in graphs)
@@ -72,7 +73,7 @@ namespace SEE.Game.CityRendering
         }
 
         /// <summary>
-        /// Returns the name of the node types for all <see cref="graphs"/>.
+        /// Returns the names of the node types for all <see cref="graphs"/>.
         /// </summary>
         /// <returns>Node types for all <see cref="graphs"/>.</returns>
         private ISet<string> AllNodeTypes()
@@ -147,19 +148,59 @@ namespace SEE.Game.CityRendering
                 }
             }
 
-            // Returns a color range where the given color is the upper color and
-            // the lower color is the given color lightened by 50 %. The number of colors
-            // in this color range is the maximal node hierarchy level of all graphs.
-            ColorRange GetColorRangeForNodeType(Color color)
+            // Returns a color range where the given baseColor is the upper color and
+            // the lower color is the given baseColor lightened by some degree.
+            // The lower color is lightened by either decreasing the saturation
+            // or by setting the brightness to the maximal value. It depends upon
+            // where baseColor sits in the color spectrum.
+            // The number of colors in the color range is the maximal node hierarchy
+            // level of all graphs plus 1.
+            ColorRange GetColorRangeForNodeType(Color baseColor)
             {
-                uint maxLevel = (uint)graphs.Max(x => x.MaxDepth);
+                const float minimalSaturation = 0.3f;
+                const float valueThreshold = 0.75f;
 
-                return new ColorRange(color.Lighter(), color, maxLevel + 1);
+                // Root has level 0. We have maxLevel + 1 many levels.
+                // Note: level is a global property of the graph independent of any
+                // node type. For instance, if we have only a root package which includes
+                // subpackages which include classes which in turn include methods, levels
+                // would be 4. Since we use levels for the number of colors we need,
+                // we create a color range of four colors using different levels of
+                // brightness and saturation. If the color is used for package-node
+                // types, but for classes and methods the color is used to depict other
+                // metrics different from the nesting level in the node hierarchy,
+                // we will have four color of which we used only the first two for
+                // package-node types. Then the color difference between the packages
+                // at different levels would be smaller than it needed to be.
+                // The alternative would be to determine the nesting level by node type,
+                // but that would further complicate our code.
+                uint levels = (uint)graphs.Max(g => g.MaxDepth + 1);
+
+                Color.RGBToHSV(baseColor, out float h, out float s, out float v);
+
+                // If v is above valueThreshold, we decrease saturation to the
+                // minimal value still acceptable.
+                if (v > valueThreshold)
+                {
+                    // Minimal saturation to make it look lighter (never increase saturation).
+                    s = Mathf.Min(s, minimalSaturation);
+                }
+                else // If v is below or equal to valueThreshold, there is enough room for increasing brightness.
+                {
+                    // Maximal Value (brightness).
+                    v = 1;
+                }
+
+                return new ColorRange(Color.HSVToRGB(h, s, v), baseColor, levels);
             }
 
-            AntennaDecorator GetAntennaDecorator(VisualNodeAttributes value)
+            /// <summary>
+            /// Returns a new <see cref="AntennaFactory"/> according to the given
+            /// value and the <see cref="Settings"/> and <see cref="scaler"/>.
+            /// </summary>
+            AntennaFactory GetAntennaDecorator(VisualNodeAttributes value)
             {
-                return new AntennaDecorator
+                return new AntennaFactory
                              (scaler,
                               value.AntennaSettings, Settings.AntennaWidth, Settings.MaximalAntennaSegmentHeight,
                               Settings.MetricToColor);
@@ -212,9 +253,9 @@ namespace SEE.Game.CityRendering
 
         /// <summary>
         /// A mapping of the name of node types of <see cref="graphs"/> onto the
-        /// <see cref="AntennaDecorator"/>s creating the antennas of those nodes.
+        /// <see cref="AntennaFactory"/>s creating the antennas of those nodes.
         /// </summary>
-        private readonly Dictionary<string, AntennaDecorator> nodeTypeToAntennaDectorator = new();
+        private readonly Dictionary<string, AntennaFactory> nodeTypeToAntennaDectorator = new();
 
         /// <summary>
         /// The scale used to normalize the metrics determining the lengths of the blocks.
@@ -286,9 +327,9 @@ namespace SEE.Game.CityRendering
         /// <param name="parent">Every game object drawn will become an immediate child to this parent.</param>
         /// <param name="updateProgress">Action to be called with the progress of the operation.</param>
         /// <param name="token">Cancellation token with which to cancel the operation.</param>
-        /// <param name="doNotAddUniqueRoot">If true, no artificial unique root node will be added if there are multiple root
-        /// nodes in <paramref name="graph"/>.</param>
-        /// <returns>The resulting layout informations of the rendering.</returns>
+        /// <param name="doNotAddUniqueRoot">If true, no artificial unique root node will be added if there are
+        /// multiple root nodes in <paramref name="graph"/>.</param>
+        /// <returns>Task.</returns>
         public async UniTask DrawGraphAsync
             (Graph graph,
              GameObject parent,
@@ -332,7 +373,20 @@ namespace SEE.Game.CityRendering
             p.End();
             Debug.Log($"Built \"{Settings.NodeLayoutSettings.Kind}\" node layout for {gameNodes.Count} nodes in {p.GetElapsedTime()} [h:m:s:ms].\n");
 
-            CreateGameNodeHierarchy(nodeMap, parent);
+            // The culling area (portal) is defined by the Plane of the code city. Usually, the
+            // parent is the code city. If it is not (e.g., a sub-root of a reflexion city into
+            // which a subgraph is loaded), the code city containing the parent is used.
+            GameObject portalRoot = parent;
+            if (!parent.TryGetComponent(out Plane _))
+            {
+                GameObject codeCity = parent.GetCodeCity();
+                if (codeCity != null)
+                {
+                    portalRoot = codeCity;
+                }
+            }
+
+            CreateGameNodeHierarchy(nodeMap, parent, portalRoot);
 
             // Decorations must be applied after the blocks have been placed, so that
             // we also know their positions.
@@ -348,7 +402,10 @@ namespace SEE.Game.CityRendering
             {
                 try
                 {
-                    edgeLayouts = await EdgeLayoutAsync(gameNodes.Values, rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
+                    // Only the edges of the nodes in graph are to be drawn. EdgeLayoutNodes() may contain an
+                    // additional root whose edges do not belong to graph.
+                    edgeLayouts = await EdgeLayoutAsync(EdgeLayoutNodes(), ConnectingEdges(gameNodes.Values),
+                                                        rootGameNode, true, x => updateProgress?.Invoke(0.5f + x * 0.5f), token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -362,7 +419,19 @@ namespace SEE.Game.CityRendering
                 }
             }
 
-            Portal.SetPortal(parent);
+            if (portalRoot == parent)
+            {
+                Portal.SetPortal(parent);
+            }
+            else
+            {
+                Portal.SetPortal(portalRoot, parent, Portal.IncludeDescendants.AllDescendants);
+                // The edges are children of rootGameNode, which is not a descendant of parent here.
+                foreach (GameObject edge in edgeLayouts)
+                {
+                    Portal.SetPortal(portalRoot, edge);
+                }
+            }
 
             // Add light to simulate emissive effect
             // AddLight(nodeToGameObject, parent);
@@ -386,6 +455,32 @@ namespace SEE.Game.CityRendering
             }
 
             updateProgress?.Invoke(1.0f);
+
+            // The nodes for the edge layout. A hierarchical edge layout needs a single root
+            // to find the lowest common ancestor of two nodes. If no unique root was added
+            // and there are several roots, the parent's node (e.g., a sub-root of a reflexion
+            // city) becomes their common root, for the edge layout only.
+            ICollection<LayoutGameNode> EdgeLayoutNodes()
+            {
+                ICollection<LayoutGameNode> layoutNodes = gameNodes.Values;
+                if (!doNotAddUniqueRoot || !parent.TryGetNode(out Node _))
+                {
+                    return layoutNodes;
+                }
+                IList<LayoutGameNode> roots = LayoutNodes.GetRoots(layoutNodes);
+                if (roots.Count <= 1)
+                {
+                    return layoutNodes;
+                }
+                LayoutGameNode commonRoot = new(parent);
+                foreach (LayoutGameNode root in roots)
+                {
+                    commonRoot.AddChild(root);
+                }
+                List<LayoutGameNode> result = new(layoutNodes) { commonRoot };
+                LayoutNodes.SetLevels(result);
+                return result;
+            }
 
             void AddGameRootNodeIfNecessary(Graph graph, IDictionary<Node, GameObject> nodeMap)
             {
@@ -443,12 +538,19 @@ namespace SEE.Game.CityRendering
         /// <param name="nodeMap">Mapping of graph nodes onto their representing game object.</param>
         /// <param name="root">The parent of every game object not nested in any other game object
         /// (must not be null).</param>
+        /// <param name="portalRoot">The object whose Plane defines the culling area (portal) of
+        /// the game nodes; if null, <paramref name="root"/> is used.</param>
         /// <exception cref="ArgumentNullException">Thrown if <paramref name="root"/> is null.</exception>
-        public static void CreateGameNodeHierarchy(IDictionary<Node, GameObject> nodeMap, GameObject root)
+        public static void CreateGameNodeHierarchy(IDictionary<Node, GameObject> nodeMap, GameObject root,
+                                                   GameObject portalRoot = null)
         {
             if (root == null)
             {
                 throw new ArgumentNullException(nameof(root));
+            }
+            if (portalRoot == null)
+            {
+                portalRoot = root;
             }
             foreach (KeyValuePair<Node, GameObject> entry in nodeMap)
             {
@@ -458,7 +560,7 @@ namespace SEE.Game.CityRendering
                 // If node is a root, it will be added to parent as a child.
                 // Otherwise, node is a child of another game node.
                 AddToParent(entry.Value, parent == null ? root : nodeMap[parent]);
-                Portal.SetPortal(root, entry.Value);
+                Portal.SetPortal(portalRoot, entry.Value);
             }
         }
 

@@ -1,21 +1,24 @@
+using MoreLinq;
+using SEE.Graphs;
+using SEE.Game.CityRendering;
+using SEE.Game.Tables;
+using SEE.Extensions;
+using SEE.Factories;
+using SEE.UI.Notification;
+using SEE.UI.RuntimeConfigMenu;
+using SEE.Utils;
+using SEE.Utils.Config;
+using SEE.Utils.Paths;
+using Sirenix.OdinInspector;
+using Sirenix.Serialization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Sirenix.Serialization;
-using SEE.DataModel.DG;
-using SEE.GO;
-using SEE.Utils;
-using Sirenix.OdinInspector;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
-using SEE.UI.RuntimeConfigMenu;
-using SEE.Game.CityRendering;
-using SEE.Utils.Config;
-using SEE.Utils.Paths;
-using UnityEngine.Rendering;
-using SEE.UI.Notification;
-using SEE.Game.Table;
-using SEE.GO.Factories;
+using Plane = SEE.Cities.Plane;
+using SEE.GraphElementRefs;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -38,7 +41,63 @@ namespace SEE.Game.City
 
         protected virtual void Start()
         {
-            // Intentionally left blank
+            // Intentionally left blank.
+        }
+
+        private void OnEnable()
+        {
+            EdgeLayoutSettings.OnShowEdgesChanged += ShowOrHideEdges;
+            EdgeLayoutSettings.OnEdgeFlowChanged += OnEdgeFlowChanged;
+        }
+
+        private void OnDisable()
+        {
+            EdgeLayoutSettings.OnShowEdgesChanged -= ShowOrHideEdges;
+            EdgeLayoutSettings.OnEdgeFlowChanged -= OnEdgeFlowChanged;
+        }
+
+        /// <summary>
+        /// Shows or hides all edges of the code city.
+        /// </summary>
+        /// <param name="showEdges">The new strategy regarding edge rendering.</param>
+        private void ShowOrHideEdges(ShowEdgeStrategy showEdges)
+        {
+            if (!Application.isPlaying)
+            {
+                // The user can change the settings in the Unity Editor while
+                // SEE is not actually playing. In that situation, the edges
+                // are still lines and the animations will not work.
+                return;
+            }
+            foreach (GameObject gameEdge in gameObject.AllEdges())
+            {
+                if (gameEdge.TryGetEdge(out Edge edge))
+                {
+                    ShowOrHideEdge(edge, showEdges);
+                }
+                else
+                {
+                    Debug.LogError($"{gameEdge.name} does not have a graph edge.\n");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Callback called when <see cref="EdgeLayoutAttributes.AnimateEdgeFlow"/>
+        /// of <see cref="EdgeLayoutSettings"/> changed. Activates or deactivates,
+        /// respectively, the animation of the edge direction for all game edges contained in
+        /// this code city.
+        /// </summary>
+        /// <param name="animateFlow">Whether to activate the edge flow.</param>
+        private void OnEdgeFlowChanged(bool animateFlow)
+        {
+            foreach (GameObject gameEdge in gameObject.AllEdges())
+            {
+                if (gameEdge.TryGetComponent(out Renderer renderer))
+                {
+                    EdgeMaterial.SetEdgeFlow(renderer.material, animateFlow);
+                }
+            }
         }
 
         protected virtual void Update()
@@ -195,6 +254,13 @@ namespace SEE.Game.City
         public bool IgnoreSelfLoopsInLifting = false;
 
         /// <summary>
+        /// The settings for the labels appearing when a node is hovered over.
+        /// </summary>
+        [NonSerialized, OdinSerialize]
+        [Tooltip("The settings for labels drawn during hovering.")]
+        public LabelAttributes LabelSettings = new();
+
+        /// <summary>
         /// The maximal height of a single antenna segment.
         /// </summary>
         [LabelText("Antenna Segment Height"), Tooltip("The maximal height of a single antenna segment.")]
@@ -210,9 +276,13 @@ namespace SEE.Game.City
         /// The base duration of an animation.
         /// Animations will only apply factors to this base duration.
         /// </summary>
-        [Tooltip("The base duration for all animations.")]
+        [Tooltip("The base duration for all animations."), TabGroup(AnimationFoldoutGroup), RuntimeTab(AnimationFoldoutGroup)]
         [Range(0.0f, 5.0f)]
         public float BaseAnimationDuration = 1.0f;
+
+        [Tooltip("The number of blinks for blinking animations."), TabGroup(AnimationFoldoutGroup), RuntimeTab(AnimationFoldoutGroup)]
+        [Range(0, 10)]
+        public int Blinks = 5;
 
         /// <summary>
         /// A mapping of node metric names onto colors.
@@ -323,6 +393,12 @@ namespace SEE.Game.City
         [Tooltip("Settings for holistic metric boards.")]
         public BoardAttributes BoardSettings = new();
 
+        /// <summary>
+        /// Settings for the hover tooltip that appears when hovering over nodes.
+        /// </summary>
+        [Tooltip("Settings for the hover tooltip."), TabGroup(TooltipFoldoutGroup), RuntimeTab(TooltipFoldoutGroup)]
+        public TooltipSettings TooltipSettings = new();
+
         #region LabelLineMaterial
 
         /// <summary>
@@ -344,8 +420,7 @@ namespace SEE.Game.City
         /// <returns>A new material for the line connecting a node and its label.</returns>
         private static Material LineMaterial(Color lineColor)
         {
-            return MaterialsFactory.New(MaterialsFactory.ShaderType.TransparentLine, lineColor, texture: null,
-                                 renderQueueOffset: (int)(RenderQueue.Transparent + 1));
+            return MaterialsFactory.New(MaterialsFactory.ShaderType.Line, lineColor, texture: null);
         }
 
         #endregion
@@ -379,6 +454,7 @@ namespace SEE.Game.City
         public void SaveConfiguration()
         {
             Save(ConfigurationPath.Path);
+            Debug.Log($"Configuration saved to {ConfigurationPath.Path}\n");
         }
 
         /// <summary>
@@ -390,6 +466,7 @@ namespace SEE.Game.City
         public virtual void LoadConfiguration()
         {
             Load(ConfigurationPath.Path);
+            Debug.Log($"Configuration loaded from {ConfigurationPath.Path}\n");
         }
 
         /// <summary>
@@ -455,30 +532,6 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Dumps the content of <see cref="GraphElementIDMap"/>.
-        /// Used for debugging.
-        /// </summary>
-        [Button(ButtonSizes.Small, Name = "Dump Map")]
-        [ButtonGroup(ResetButtonsGroup), RuntimeButton(ResetButtonsGroup, "Dump Map")]
-        [PropertyOrder(ResetButtonsGroupOrderReset + 2), RuntimeGroupOrder(ResetButtonsGroupOrderReset + 2)]
-        public void DumpGraphElementIDMap()
-        {
-            GraphElementIDMap.Dump();
-        }
-
-        /// <summary>
-        /// Clears the content of <see cref="GraphElementIDMap"/>.
-        /// Used for debugging.
-        /// </summary>
-        [Button(ButtonSizes.Small, Name = "Clear Map")]
-        [ButtonGroup(ResetButtonsGroup), RuntimeButton(ResetButtonsGroup, "Clear Map")]
-        [PropertyOrder(ResetButtonsGroupOrderReset + 3), RuntimeGroupOrder(ResetButtonsGroupOrderReset + 3)]
-        public void ClearGraphElementIDMap()
-        {
-            GraphElementIDMap.Clear();
-        }
-
-        /// <summary>
         /// Deletes all game objects that were created for rendering nodes or edges
         /// of the graph or any decoration thereof. More precisely, all transitive descendants of this
         /// game object tagged by Tags.Node, Tags.Edge, or Tags.Decoration are destroyed
@@ -520,28 +573,6 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Returns all (transitive) descendants of <paramref name="gameObject"/> tagged by any of
-        /// the <paramref name="tags"/>.
-        /// </summary>
-        /// <param name="gameObject">Game objects whose descendants are required.</param>
-        /// <param name="tags">The list of tags against which to check the descendants.</param>
-        /// <returns>(transitive) descendants of the game object this AbstractSEECity is attached to tagged by
-        /// any of the <paramref name="tags"/>.</returns>
-        private static ICollection<GameObject> AllDescendantsTaggedBy(GameObject gameObject, string[] tags)
-        {
-            List<GameObject> result = new();
-            foreach (Transform child in gameObject.transform)
-            {
-                if (tags.Contains(child.tag))
-                {
-                    result.Add(child.gameObject);
-                }
-                result.AddRange(AllDescendantsTaggedBy(child.gameObject, tags));
-            }
-            return result;
-        }
-
-        /// <summary>
         /// Returns all (transitive) descendants of <paramref name="go"/> that are tagged
         /// by Tags.Node (including <paramref name="go"/> if it is tagged by Tags.Node).
         /// </summary>
@@ -549,7 +580,7 @@ namespace SEE.Game.City
         /// <returns>All node descendants of <paramref name="go"/>.</returns>
         protected static ICollection<GameObject> AllNodeDescendants(GameObject go)
         {
-            return AllDescendantsTaggedBy(go, new string[] { Tags.Node });
+            return go.FindAllDescendantsWithTag(Tags.Node);
         }
 
         /// <summary>
@@ -686,9 +717,9 @@ namespace SEE.Game.City
         /// <returns>True if user is hovering over the code city represented by <paramref name="gameObject"/>.</returns>
         public static bool UserIsHoveringCity(GameObject gameObject)
         {
-            if (!gameObject.TryGetComponent(out GO.Plane clippingPlane) || clippingPlane == null)
+            if (!gameObject.TryGetComponent(out Plane clippingPlane) || clippingPlane == null)
             {
-                Debug.LogError($"Code city {gameObject.FullName()} has no {typeof(GO.Plane)}.\n");
+                Debug.LogError($"Code city {gameObject.FullName()} has no {typeof(Plane)}.\n");
                 return false;
             }
 
@@ -759,6 +790,95 @@ namespace SEE.Game.City
             root.ColorProperty.TypeColor = new Color(0f, 0.3412f, 0.7216f);
         }
 
+        /// <summary>
+        /// Converts the edges of the <paramref name="graph"/> currently drawn by a
+        /// <see cref="LineRenderer"/> to meshes. The converted edges are shown
+        /// only if the user does not want the edge type to be hidden (the
+        /// <see cref="Edge.IsHiddenToggle"/> is not set) and if the strategy
+        /// <see cref="EdgeLayoutSettings.ShowEdges"/> does not forbid to show
+        /// the edge initially.
+        /// </summary>
+        /// <param name="graph">The graph whose edges are to be converted.</param>
+        /// <remarks>The conversion is not instantly but distributed over multiple frames.</remarks>
+        public void ConvertEdgeLinesToMeshes(Graph graph)
+        {
+            /// Add <see cref="EdgeMeshScheduler"/> to convert edge lines to meshes over time.
+            /// If one exists already, we need to destroy it because we have a new graph.
+            if (gameObject.TryGetComponent(out EdgeMeshScheduler edgeMeshScheduler))
+            {
+                Destroyer.Destroy(edgeMeshScheduler);
+            }
+            edgeMeshScheduler = gameObject.AddComponent<EdgeMeshScheduler>();
+            edgeMeshScheduler.Init(EdgeLayoutSettings, EdgeSelectionSettings, graph);
+            edgeMeshScheduler.OnInitialEdgesDone += HideEdges;
+
+            void HideEdges()
+            {
+                edgeMeshScheduler.OnInitialEdgesDone -= HideEdges;
+
+                ShowEdgeStrategy showEdges = EdgeLayoutSettings.ShowEdges;
+
+                foreach (Edge edge in graph.Edges())
+                {
+                    // There are two reasons to hide an edge initially.
+                    // The first one is that the user wanted the edge type to be hidden.
+                    if (edge.HasToggle(Edge.IsHiddenToggle))
+                    {
+                        // Not every edge of the graph has a game edge (e.g. when one of its
+                        // nodes is not drawn); such edges are skipped.
+                        edge.Operator(mustFind: false)?.Hide(EdgeLayoutSettings.AnimationKind, factor: 0);
+                    }
+                    else
+                    {
+                        /// The second reason is that edges are not to be shown or shown only
+                        /// when their nodes are hovered according to <see cref="EdgeLayoutSettings.ShowEdges"/>.
+                        ShowOrHideEdge(edge, showEdges, 0);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Depending upon <paramref name="showEdges"/>, the <paramref name="edge"/> will
+        /// be shown (if <see cref="ShowEdgeStrategy.Always"/>) or hidden (if <see cref="ShowEdgeStrategy.Never"/>
+        /// or <see cref="ShowEdgeStrategy.OnHoverOnly"/>). The <see cref="Edge.IsHiddenToggle"/>
+        /// is set accordingly.
+        /// </summary>
+        /// <param name="edge">The edge to be shown or hidden.</param>
+        /// <param name="showEdges">The strategy deciding when to show edges.</param>
+        /// <param name="animationFactor">The factor to be applied to the base animation duration.</param>
+        /// <exception cref="NotImplementedException"></exception>
+        private void ShowOrHideEdge(Edge edge, ShowEdgeStrategy showEdges, float animationFactor = 1)
+        {
+            switch (showEdges)
+            {
+                case ShowEdgeStrategy.Never or ShowEdgeStrategy.OnHoverOnly:
+                    edge.SetToggle(Edge.IsHiddenToggle);
+                    // Not every edge of the graph has a game edge (e.g. when one of its nodes
+                    // is not drawn); the toggle is still set, but there is nothing to animate.
+                    edge.Operator(mustFind: false)?.Hide(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
+                    break;
+                case ShowEdgeStrategy.Always:
+                    edge.UnsetToggle(Edge.IsHiddenToggle);
+                    edge.Operator(mustFind: false)?.Show(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
+                    break;
+                default:
+                    throw new NotImplementedException($"Unhandled {EdgeLayoutSettings.ShowEdges}");
+            }
+        }
+
+        /// <summary>
+        /// Sets the hidden edges according to the EdgeLayoutSettings. More precisely,
+        /// sets <see cref="Edge.IsHiddenToggle"/> of all edges in the <paramref name="graph"/>
+        /// whose type is contained in <see cref="AbstractSEECity.HiddenEdges"/>.
+        /// </summary>
+        /// <param name="graph">Graph whose hidden edges are to be set.</param>
+        protected void SetHiddenEdges(Graph graph)
+        {
+            graph.Edges().Where(x => HiddenEdges.Contains(x.Type))
+                    .ForEach(edge => edge.SetToggle(Edge.IsHiddenToggle));
+        }
+
         #region Odin Inspector Attributes
 
         //----------------------------------------------------------------
@@ -774,6 +894,11 @@ namespace SEE.Game.City
         /// The name of the group for the Inspector buttons managing the data.
         /// </summary>
         protected const string DataButtonsGroup = "DataButtonsGroup";
+
+        /// <summary>
+        /// The name of the group for the Inspector buttons managing snapshots.
+        /// </summary>
+        protected const string SnapshotButtonsGroup = "SnapshotButtonsGroup";
 
         /// <summary>
         /// The order of the Load button in the button group <see cref="DataButtonsGroup"/>.
@@ -803,7 +928,7 @@ namespace SEE.Game.City
         /// <summary>
         /// The order of the Save-Snapshot button in the button group <see cref="DataButtonsGroup"/>.
         /// </summary>
-        protected const float DataButtonsGroupOrderSaveSnapshot = DataButtonsGroupOrderLoadLayout + 1;
+        protected const float DataButtonsGroupOrderSaveSnapshot = 1;
 
         /// <summary>
         /// The order of the Load-Snapshot button in the button group <see cref="DataButtonsGroup"/>.
@@ -851,6 +976,11 @@ namespace SEE.Game.City
         protected const string MetricFoldoutGroup = "Metric settings";
 
         /// <summary>
+        /// Name of the Inspector foldout group for the metric setttings.
+        /// </summary>
+        protected const string AnimationFoldoutGroup = "Animation";
+
+        /// <summary>
         /// Name of the Inspector foldout group for the node settings.
         /// </summary>
         protected const string NodeFoldoutGroup = "Nodes";
@@ -864,6 +994,11 @@ namespace SEE.Game.City
         /// Name of the Inspector foldout group for the erosion settings.
         /// </summary>
         protected const string ErosionFoldoutGroup = "Erosion";
+
+        /// <summary>
+        /// Name of the Inspector foldout group for the tooltip settings.
+        /// </summary>
+        protected const string TooltipFoldoutGroup = "Tooltip";
 
         /// <summary>
         /// The order of the configuration path.

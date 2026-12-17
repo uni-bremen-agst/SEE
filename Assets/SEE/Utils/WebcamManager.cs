@@ -1,7 +1,7 @@
 using Cysharp.Threading.Tasks;
 using SEE.UI;
 using SEE.UI.Notification;
-using SEE.User;
+using SEE.UserSettings;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -92,7 +92,7 @@ namespace SEE.Utils
 
         /// <summary>
         /// Initializes the webcam manager and registers all available webcams.
-        /// - If no webcams are found in the system, an error is logged and no <see cref="ActiveWebcam"/> is created.
+        /// - If no webcams are found in the system, a warning is logged and no <see cref="ActiveWebcam"/> is created.
         /// - The first detected device is selected as the active webcam and started automatically.
         /// - All other webcams are registered in the list but not started, to save resources.
         /// - Each <see cref="ActiveWebcam"/> is created exactly once per device.
@@ -103,12 +103,12 @@ namespace SEE.Utils
 
             if (devices.Length == 0)
             {
-                Debug.LogError("No webcam found.\n");
+                Debug.LogWarning("No webcam found.\n");
                 return;
             }
 
             // Try to load previous selected webcam device from PlayerPrefs.
-            string savedCamera = UserSettings.Instance.Video.WebcamName;
+            string savedCamera = UserSetting.Instance.Video.WebcamName;
 
             // Initialize the remaining webcams (not played yet)
             for (int i = 0; i < devices.Length; i++)
@@ -212,8 +212,8 @@ namespace SEE.Utils
                 OnActiveWebcamChanged?.Invoke(webcams[activeIndex]);
 
                 // Saves the selected camera.
-                UserSettings.Instance.Video.WebcamName = webcams[activeIndex].deviceName;
-                UserSettings.Instance.Save();
+                UserSetting.Instance.Video.WebcamName = webcams[activeIndex].deviceName;
+                UserSetting.Instance.Save();
             }
 
             static async UniTask StopWebcamAsync(int index)

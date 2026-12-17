@@ -4,28 +4,20 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
-using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using OmniSharp.Extensions.JsonRpc.Server;
-using SEE.Game;
 using SEE.Game.City;
-using SEE.GraphProviders;
+using SEE.Graphs.Config;
 using SEE.UI.Notification;
-using SEE.Utils.Config;
-using Sirenix.OdinInspector;
-using Sirenix.Serialization;
 using UnityEngine;
 using UnityEngine.Networking;
 using static IssueReceiverInterface;
+
 [Serializable]
-public class GitHubIssueProvider : BasicIssueProvider  
+public class GitHubIssueProvider : BasicIssueProvider
 {
     public GitHubIssueProvider(SEECity city) : base(city)
     {
@@ -49,7 +41,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                                                 { "Labels", "Report" }
             };
     }
-    
+
     #region Config I/O
 
     public override void SaveInternal(ConfigWriter writer,String label)
@@ -58,7 +50,6 @@ public class GitHubIssueProvider : BasicIssueProvider
         Debug.Log($"SaveConfig Owner: {label}");
 
     }
-
 
     /// <summary>
     /// Saves the GitHubProvider data in the Save File with the ConfigWriter.
@@ -88,7 +79,7 @@ public class GitHubIssueProvider : BasicIssueProvider
     public override void RestoreAttributes(Dictionary<string, object> attributes)
     {
         try
-        { 
+        {
             Dictionary<string, object> dataIssueReceiver = (Dictionary<string, object>)attributes["dataIssueProvider"];
             owner = (string)dataIssueReceiver["Owner"];
             projekt = (string)dataIssueReceiver["Repo"];
@@ -115,15 +106,15 @@ public class GitHubIssueProvider : BasicIssueProvider
             title = attributes["Title"],
             body = attributes["Description"],
             assignees = new[] { attributes["Assignee"] }, // new[] { "CodeSEEBenutzer" },//self //"lkuenzel" attributes["Assignee"]
-            labels = labelArray, //new[] {$"{attributes["Labels"]}" } ////   
+            labels = labelArray, //new[] {$"{attributes["Labels"]}" } ////
         };
-        
+
         using (UnityWebRequest request = new UnityWebRequest($"https://api.github.com/repos/{owner}/{projekt}/issues", "POST"))
         {
 
-           
 
-            string json = JsonConvert.SerializeObject(issueData); 
+
+            string json = JsonConvert.SerializeObject(issueData);
             byte[] content = Encoding.UTF8.GetBytes(json);
 
             request.uploadHandler = new UploadHandlerRaw(content);
@@ -161,7 +152,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                         ShowNotification.Error($"Github create Issues could't get from API  error {request.responseCode}", "Info", 10);
                         break;
                 }
-              
+
                 return false;
             }
         }
@@ -188,13 +179,13 @@ public class GitHubIssueProvider : BasicIssueProvider
                   pageingStr = $"&per_page=100&page={currentPage.ToString()}";
             Debug.Log($"IssueLogURL: {preUrl + filterQueryStr}");
              UnityWebRequest request = UnityWebRequest.Get($"{preUrl}{filterQueryStr}{pageingStr}"); //;rel=last
-        
+
             request.SetRequestHeader("User-Agent", "UnityApp");
             if (token != null && token != "TestToken" && token != "")
                 request.SetRequestHeader("Authorization", $"token {token}");
 
             request.SetRequestHeader("X-GitHub-Api-Version", "2026-03-10");
-      
+
             request.SetRequestHeader("Accept", "application/vnd.github+json");
 
             #pragma warning disable CS4014
@@ -207,7 +198,7 @@ public class GitHubIssueProvider : BasicIssueProvider
             if (request.result == UnityWebRequest.Result.Success)
             {
 
-               
+
                 string linkHeader = request.GetResponseHeader("Link");
                 if (!string.IsNullOrEmpty(linkHeader) && linkHeader.Contains(">; rel=\"next\""))
                 {
@@ -248,24 +239,24 @@ public class GitHubIssueProvider : BasicIssueProvider
                 }
 
 
-              
+
             }
             //foreach (JToken issue in issuesJ)
             //{
-               
+
             //    JArray labels = (JArray)issue["labels"];
 
             //    if (labels != null)
             //    {
             //        // Umstrukturieren der Labels für das Issue
             //        JObject structuredLabels = new JObject();
-                   
+
 
 
             //        foreach (JToken label in labels)
             //        {
             //            string labelName = label["name"].ToString();
-            //            structuredLabels[labelName] = ""; 
+            //            structuredLabels[labelName] = "";
 
             //          }
 
@@ -303,7 +294,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                 //       body.Length <= 229 &&
                 //       body.Contains(".cs");
             }));
-            
+
           //  x["pull_request"] == null && x["body"]?.ToString().Length<= 229 &&  .Contains(".cs") ));
             Debug.Log("Anzahl Issues: " + issuesJ.Count);
 
@@ -341,7 +332,7 @@ public class GitHubIssueProvider : BasicIssueProvider
             }
 
 
- 
+
             currentPage += 1;
         }
 
@@ -422,7 +413,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                     Debug.Log("Response:\n" + response);
                     string result = await response.Content.ReadAsStringAsync();
                     Debug.Log("Response:\n" + result);
-                    
+
                     var createdIssue = JObject.Parse(result);
                     int newIssueNumber = createdIssue["number"].ToObject<int>();
 
@@ -446,8 +437,8 @@ public class GitHubIssueProvider : BasicIssueProvider
                     // Schließen falls Original geschlossen war
                     if (state == "closed")
                     {
-        
-         
+
+
 
                         HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, $"https://api.github.com/repos/{owner}/{repo}/issues/{newIssueNumber}");
                         request.Content = new StringContent(JsonConvert.SerializeObject(new { state = "closed" }), Encoding.UTF8, "application/json");
@@ -459,7 +450,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                         Console.WriteLine("Close Response: " + closeResponse.StatusCode);
                     }
 
-                  
+
 
                     if (response.IsSuccessStatusCode)
                     {
@@ -475,18 +466,18 @@ public class GitHubIssueProvider : BasicIssueProvider
                     //    return true;
 
                     }
-  
-                    System.Threading.Thread.Sleep(300); 
-                   
+
+                    System.Threading.Thread.Sleep(300);
+
                 }
                 catch (Exception ex)
                 {
                     Debug.Log($"Error:{ex}");
                 }
                 Debug.Log($"Created  Issues:{countCreatedIssues}");
-                
+
             }
-           
+
             //string jsonPayload = JsonConvert.SerializeObject(newIssuePayload);
 
             //string url = $"https://api.github.com/repos/{owner}/{repo}/issues";

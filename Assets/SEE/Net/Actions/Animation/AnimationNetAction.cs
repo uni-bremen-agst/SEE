@@ -1,5 +1,5 @@
 ﻿using SEE.Game.Evolution;
-using SEE.GO;
+using SEE.Extensions;
 using System;
 using UnityEngine;
 
@@ -47,11 +47,6 @@ namespace SEE.Net.Actions.Animation
                 return ai;
             }
             throw new Exception($"GameObject with ID {gameObjectID} does not have an {nameof(AnimationInteraction)} component.");
-        }
-
-        public override void ExecuteOnServer()
-        {
-            // Intentionally left blank.
         }
 
         /// <summary>

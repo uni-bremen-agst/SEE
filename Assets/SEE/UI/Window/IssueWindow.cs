@@ -1,30 +1,23 @@
-﻿using Dissonance;
-using FuzzySharp;
+﻿using FuzzySharp;
 using FuzzySharp.Extractor;
 using Newtonsoft.Json.Linq;
-using SEE.Controls;
-using SEE.DataModel.DG;
-using SEE.Game;
-using SEE.Game.City;
-using SEE.GO;
-using SEE.UI.Notification;
-using SEE.Utils;
-using SEE.Utils.Config;
-using System;
 using System;
 using System.Collections.Generic;
-//using UnityEditor.ShaderKeywordFilter;
 using System.Linq;
-using System.Threading.Tasks;
 using TMPro;
-
-//using UnityEditor.Search;
 using UnityEngine;
 using UnityEngine.UI;
+using SEE.Controls.Interactables;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.Graphs;
+using SEE.Utils;
 using Button = UnityEngine.UI.Button;
 using Color = UnityEngine.Color;
 using Image = UnityEngine.UI.Image;
 using Task = System.Threading.Tasks.Task;
+
 namespace SEE.UI.Window.PropertyWindow
 {
     /// <summary>
@@ -35,7 +28,7 @@ namespace SEE.UI.Window.PropertyWindow
     {
         private static int FuzzyScoreThreshold = 40;
         private static int maxFuzzyResult = 5;
-       
+
         //Für das Tracking der Highlighted Blocks
         // ConfigWriter configWriter = new ConfigWriter("StudieTracker");
         public override void RebuildLayout()
@@ -67,7 +60,7 @@ namespace SEE.UI.Window.PropertyWindow
 
                 if (attributeLine == null || valueLine == null)
                     continue;
-          
+
                 // "body" erkennen (case insensitive)
                 if (!attributeLine.text.Trim().Equals("body", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -80,7 +73,7 @@ namespace SEE.UI.Window.PropertyWindow
                 if (hLayout != null)
                     GameObject.Destroy(hLayout);
 
-                // Add Vertical Layout 
+                // Add Vertical Layout
                 VerticalLayoutGroup vLayout = foreground.GetComponent<VerticalLayoutGroup>();
                 if (vLayout == null)
                     vLayout = foreground.gameObject.AddComponent<VerticalLayoutGroup>();
@@ -179,7 +172,7 @@ namespace SEE.UI.Window.PropertyWindow
                     return valueText.text;
                 }
             }
-           
+
             return null; // falls nicht gefunden
         }
         private async Task OnHeaderButtonClicked( string groupName)
@@ -189,7 +182,7 @@ namespace SEE.UI.Window.PropertyWindow
 
             if (bodyValue != null)
                 await findCodeBlocksInIssue(bodyValue);
-          
+
         }
         static int indexBlockHighligbt = 0;
         private async Task findCodeBlocksInIssue(String description)
@@ -204,7 +197,7 @@ namespace SEE.UI.Window.PropertyWindow
             foreach (InteractableObject interactableObject in InteractableObject.SelectedObjects) {
                 interactableObject.SetSelect(false, false);
             }
-         
+
             Debug.LogWarning("Search text in cities");
             List<String> codeBlocks = new List<String>();
             // Durchsuchen der CodeCities
@@ -230,7 +223,7 @@ namespace SEE.UI.Window.PropertyWindow
 
                             //if(a.Score > FuzzyScoreThreshold)
                             Debug.Log($"Index:{indexLoop}  CityBlocknames:  {a.Value} {a.Score} type:class \n {description}  ");
-                            //     
+                            //
 
                             InteractableObject interactable = city.LoadedGraph.Nodes().Where(x => x.Type.Equals("Class") && x.SourceName.Equals(a.Value)).First().GameObject().GetComponent<InteractableObject>();
                             if (interactable != null)
@@ -318,7 +311,7 @@ namespace SEE.UI.Window.PropertyWindow
 
                     jArray = await gitHub.getIssues(settings);
 
-   
+
                     break;
                 case GitLabIssueProvider gitLab:
 
@@ -428,13 +421,13 @@ namespace SEE.UI.Window.PropertyWindow
             //            Dictionary<string, object> dicAttributesInner = new() { };
             //            JToken token = JToken.Parse(property.Value.ToString());
 
-                       
+
             //            if (token is JObject obj)
             //            {
             //                foreach (JProperty propertyIn in obj.Properties())
             //                {
             //                    JToken valueToken = propertyIn.Value;  // Raw JToken value
-                           
+
             //                    if(valueToken.Type is JTokenType.Object)
             //                    {
             //                        Dictionary<string, object> dicAttributesInnerValues = new() { };
@@ -443,7 +436,7 @@ namespace SEE.UI.Window.PropertyWindow
             //                        foreach (JProperty prop in jObj.Properties())
             //                        {
             //                            dicAttributesInnerValues.Add($"{prop.Name}",
-                                           
+
             //                                prop.Value.Type == JTokenType.Null
             //                                    ? ""
             //                                    : prop.Value.ToString()
@@ -471,7 +464,7 @@ namespace SEE.UI.Window.PropertyWindow
             //    dicIssues[$"Issue{issueIndex}"] = dicAttributes;
             //    issueIndex++;
             //}
-         
+
             */
             SplitInAttributeGroup(dicIssues);
             AddHeaderButtons();
@@ -480,7 +473,7 @@ namespace SEE.UI.Window.PropertyWindow
                 // CreateNestedGroups(subsub, "Issue1");
                 //  DisplayGroup("subAttri", subsub, 2, "Issue1");
 
-                // 
+                //
                 // DisplayGroup("SubmenuSub", subsubGroup, 2, "Submenu");
 
                 //groupHolder.Add("Header", headerItems.Values.Select(x => x.gameObject).ToList());

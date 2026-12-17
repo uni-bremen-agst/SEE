@@ -1,7 +1,8 @@
 ﻿using UnityEngine;
 using TMPro;
 using Unity.Netcode;
-using SEE.GO;
+using SEE.Extensions;
+using SEE.UserSettings;
 
 namespace SEE.Game.Avatars
 {
@@ -48,7 +49,7 @@ namespace SEE.Game.Avatars
             if (IsLocalPlayer)
             {
                 Log($"{nameof(Start)}() uses GetLocalPlayerName()\n");
-                SetPlayerName(User.UserSettings.Instance.Player.PlayerName);
+                SetPlayerName(UserSetting.Instance.Player.PlayerName);
             }
             else
             {
@@ -58,36 +59,20 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
-        /// Called by Unity Netcode when the network object is despawned. Removes the player's name
-        /// from the server.
+        /// Removes the player's name from the server's registry when its object despawns.
         /// </summary>
         /// <remarks><see cref="NetworkBehaviour.OnNetworkDespawn"/> is invoked on each
-        /// <see cref=">NetworkBehaviour"/> associated with a <see cref="NetworkObject"/>
+        /// <see cref="NetworkBehaviour"/> associated with a <see cref="NetworkObject"/>
         /// when it's despawned. This is where all netcode cleanup code should occur,
         /// but isn't to be confused with destroying.</remarks>
         public override void OnNetworkDespawn()
         {
-            if (IsLocalPlayer)
+            if (IsServer)
             {
-                // It is sufficent to remove the name from the server only
-                // once for all instances of the player on all clients.
-                // We let the local player do this.
-                RemovePlayerNameFromServerRpc(NetworkObjectId);
+                PlayerNameMap.RemovePlayerName(NetworkObjectId);
             }
-            base.OnNetworkSpawn();
-        }
 
-        /// <summary>
-        /// RPC method to remove a player's name from the server.
-        /// </summary>
-        /// <param name="networkObjectId"><see cref="NetworkObjectId"/> of the player whose
-        /// player name should be deregistered.</param>
-        /// <remarks>This method is called by clients, but executed on the server.</remarks>
-        [Rpc(SendTo.Server)]
-        private void RemovePlayerNameFromServerRpc(ulong networkObjectId)
-        {
-            Log($"{nameof(RemovePlayerNameFromServerRpc)}(networkObjectId={networkObjectId})\n");
-            PlayerNameMap.RemovePlayerName(networkObjectId);
+            base.OnNetworkDespawn();
         }
 
         /// <summary>

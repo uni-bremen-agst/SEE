@@ -1,9 +1,8 @@
 ﻿using UnityEngine;
-using SEE.GO;
-using SEE.Utils;
 using System;
-using SEE.Controls;
-using SEE.GO.Factories;
+using SEE.Utils;
+using SEE.Controls.Interactables;
+using SEE.Factories;
 
 namespace SEE.Game.Avatars
 {
@@ -69,7 +68,7 @@ namespace SEE.Game.Avatars
         /// </summary>
         private void Awake()
         {
-            laserMaterial = MaterialsFactory.New(MaterialsFactory.ShaderType.PortalFree, Color.white);
+            laserMaterial = MaterialsFactory.New(MaterialsFactory.ShaderType.PortalFreeLine, Color.white);
             GameObject laserBeam = new()
             {
                 name = $"Laser {Guid.NewGuid()}"

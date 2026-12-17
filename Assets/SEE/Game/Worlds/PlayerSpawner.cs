@@ -1,6 +1,7 @@
 ﻿using Dissonance;
 using SEE.Game.Avatars;
-using SEE.GO;
+using SEE.Extensions;
+using SEE.UserSettings;
 using Sirenix.OdinInspector;
 using System;
 using System.Collections.Generic;
@@ -91,7 +92,7 @@ namespace SEE.Game.Worlds
            "Carlos",
            "Dwayne",
            "Eddy",
-           "John",
+           "Hayashi",
            "Karl",
            "Kevin",
            "Tao",
@@ -100,6 +101,7 @@ namespace SEE.Game.Worlds
            "Hanna",
            "Luise",
            "Paula",
+           "Petra",
            "Shi",
            "Susan",
         };
@@ -128,6 +130,7 @@ namespace SEE.Game.Worlds
                     new SpawnInfo(Prefabs[11], new Vector3(-3.5f, 0f, -7.8f), 90),
                     new SpawnInfo(Prefabs[12], new Vector3(-3.5f, 0f, -7.8f), 90),
                     new SpawnInfo(Prefabs[13], new Vector3(-3.5f, 0f, -7.8f), 90),
+                    new SpawnInfo(Prefabs[13], new Vector3(-3.5f, 0f, -7.8f), 90),
                 };
             }
         }
@@ -138,6 +141,23 @@ namespace SEE.Game.Worlds
         private void OnEnable()
         {
             SpawnPlayer();
+        }
+
+        /// <summary>
+        /// Unregisters the callbacks registered by <see cref="SpawnPlayer"/>.
+        /// The <see cref="NetworkManager"/> survives scene changes; without unregistering,
+        /// it would call back this component after it has been destroyed, for instance,
+        /// when a host is started again.
+        /// </summary>
+        private void OnDisable()
+        {
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null)
+            {
+                networkManager.OnClientConnectedCallback -= OnClientIsConnected;
+                networkManager.OnClientConnectedCallback -= ClientConnects;
+                networkManager.OnClientDisconnectCallback -= ClientDisconnects;
+            }
         }
 
         /// <summary>
@@ -153,13 +173,11 @@ namespace SEE.Game.Worlds
         }
 
         /// <summary>
-        /// This method sets <see cref="dissonanceComms"/>, registers <see cref="ClientConnects(ulong)"/>
-        /// on the <see cref="NetworkManager.Singleton.OnClientConnectedCallback"/> and spawns
-        /// the first local client.
+        /// Configures the local voice-chat identity and subscribes to connection events.
         /// </summary>
         private void SpawnPlayer()
         {
-            Net.Network networkConfig = User.UserSettings.Instance.Network
+            Net.Network networkConfig = UserSetting.Instance.Network
                 ?? throw new Exception("Network configuration not found.\n");
 
             // Wait until Dissonance is created.
@@ -169,7 +187,7 @@ namespace SEE.Game.Worlds
                 // We need to set the local player name in DissonanceComms
                 // before Dissonance is started. That is why we cannot afford
                 // to wait until the next frame.
-                dissonanceComms.LocalPlayerName = User.UserSettings.Instance.Player.PlayerName;
+                dissonanceComms.LocalPlayerName = UserSetting.Instance.Player.PlayerName;
             }
 
             NetworkManager networkManager = NetworkManager.Singleton;
@@ -194,12 +212,17 @@ namespace SEE.Game.Worlds
             // They do not spawn a player.
             networkManager.OnClientConnectedCallback += ClientConnects;
             networkManager.OnClientDisconnectCallback += ClientDisconnects;
-            // Spawn the local player. This code is executed by a host only.
-            // "Pure" servers (i.e., those that are not hosts) must not spawn a player.
-            if (networkManager.IsHost)
+        }
+
+        /// <summary>
+        /// Spawns the host's local avatar after Netcode has processed and spawned the scene objects.
+        /// </summary>
+        protected override void OnInSceneObjectsSpawned()
+        {
+            if (IsHost)
             {
-                // Spawn the local player for this host.
-                Spawn(networkManager.LocalClientId, User.UserSettings.Instance.Player.PlayerName, User.UserSettings.Instance.Player.AvatarIndex);
+                UserSetting settings = UserSetting.Instance;
+                Spawn(NetworkManager.LocalClientId, settings.Player.PlayerName, settings.Player.AvatarIndex);
             }
         }
 
@@ -246,7 +269,7 @@ namespace SEE.Game.Worlds
         private void OnClientIsConnected(ulong clientId)
         {
             Log($"Player with client {clientId} is connected with server (client side).\n");
-            SpawnOnServerRpc(clientId, User.UserSettings.Instance.Player.PlayerName, User.UserSettings.Instance.Player.AvatarIndex);
+            SpawnOnServerRpc(clientId, UserSetting.Instance.Player.PlayerName, UserSetting.Instance.Player.AvatarIndex);
         }
 
         /// <summary>

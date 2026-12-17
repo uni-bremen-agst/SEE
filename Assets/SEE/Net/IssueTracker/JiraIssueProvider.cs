@@ -1,22 +1,17 @@
-using Antlr4.Runtime;
 using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using SEE.Game.City;
-using SEE.GraphProviders;
-using SEE.UI.Notification;
-using SEE.Utils.Config;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
+using SEE.Game.City;
+using SEE.Graphs.Config;
+using SEE.UI.Notification;
 using static IssueReceiverInterface;
-
 
 public class JiraIssueProvider : BasicIssueProvider
 {
@@ -40,7 +35,7 @@ public class JiraIssueProvider : BasicIssueProvider
     public override Dictionary<string, string> getCreateIssueAttributes()
     {
         return new Dictionary<string, string> {{ "Title", "" },
-                                                { "Description", "" },                                    
+                                                { "Description", "" },
             };
     }
 
@@ -60,7 +55,7 @@ public class JiraIssueProvider : BasicIssueProvider
         try
         {
         writer.BeginGroup("dataIssueProvider");
-        writer.Save(Type.ToString(), "Type");   
+        writer.Save(Type.ToString(), "Type");
         writer.Save(domain, "Domain");
         writer.Save(email, "EMail");
         writer.Save(projekt, "ProjectName");
@@ -68,7 +63,7 @@ public class JiraIssueProvider : BasicIssueProvider
         writer.Save(filterQueryStr, "FilterQueryStr");
         writer.Save(defaultAssignee, "DefaultAssignee");
         writer.EndGroup();
-        }    
+        }
         catch(Exception e)
         {
             ShowNotification.Error($"Save Failed:{e.Message}", "Error", 5);
@@ -153,7 +148,7 @@ public class JiraIssueProvider : BasicIssueProvider
             { "fields", fields }
         };
 
-       
+
         string json = JsonConvert.SerializeObject(payload, Formatting.Indented);
 
 
@@ -191,8 +186,8 @@ public class JiraIssueProvider : BasicIssueProvider
     }
 
     /// <summary>
-    /// Get the Jira Issue with rest/api/3 
-    /// First the Issues ID will get with a UnityWebRequest 
+    /// Get the Jira Issue with rest/api/3
+    /// First the Issues ID will get with a UnityWebRequest
     /// after the function gets the Issue Data with each IssueID
     /// </summary>
     private async Task restAPI(Settings settings)
@@ -238,7 +233,7 @@ public class JiraIssueProvider : BasicIssueProvider
                         break;
                 }
                 return;
-               
+
             }
             else
             {
@@ -313,11 +308,11 @@ public class JiraIssueProvider : BasicIssueProvider
             }
             startAT++;
         }
-    
+
 
     }
     /// <summary>
-    /// resets issueJ and calls restAPI to get 
+    /// resets issueJ and calls restAPI to get
     /// </summary>
     public async Task<JArray> getIssues(Settings settings)
     {

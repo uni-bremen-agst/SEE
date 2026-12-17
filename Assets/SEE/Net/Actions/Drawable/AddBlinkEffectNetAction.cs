@@ -1,5 +1,5 @@
 ﻿using SEE.Game.Drawable;
-using SEE.GO;
+using SEE.Extensions;
 
 namespace SEE.Net.Actions.Drawable
 {
@@ -33,7 +33,7 @@ namespace SEE.Net.Actions.Drawable
         public override void ExecuteOnClient()
         {
             base.ExecuteOnClient();
-            GameFinder.FindChild(Surface, ObjectName)?.AddOrGetComponent<BlinkEffect>();
+            GameFinder.FindAttachedOrLocalDescendant(Surface, ObjectName)?.AddOrGetComponent<BlinkEffect>();
         }
     }
 }

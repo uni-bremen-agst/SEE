@@ -1,16 +1,12 @@
-
-using SEE.GO;
-using SEE.UI.Notification;
-using SEE.UI.Window;
-using SEE.Utils;
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Utils;
 
 namespace SEE.UI.Window
 {
@@ -42,13 +38,13 @@ namespace SEE.UI.Window
         protected override void StartDesktop()
         {
             base.StartDesktop();
-            Controls.SEEInput.KeyboardShortcutsEnabled = false;
+            SEEInput.KeyboardShortcutsEnabled = false;
             // Im BaseWindow-Prefab muss existieren ein "Content"-Bereich
             contentArea = Window.transform.Find("Content").GetComponent<RectTransform>();
             if (Window.TryGetComponentOrLog(out RectTransform rect))
             {
                 rect.sizeDelta = new(Screen.width*0.7f, Screen.height*0.7f);
-            }   
+            }
             BuildUI();
         }
 
@@ -110,7 +106,7 @@ namespace SEE.UI.Window
 
             input.text = value;
             input.onValueChanged.AddListener(v => attributes[key] = v);
-  
+
             return row;
         }
 
@@ -135,7 +131,7 @@ namespace SEE.UI.Window
             btn.targetGraphic = img;
             btn.onClick.AddListener(callback);
 
-            // Size 
+            // Size
             RectTransform rt = btnGO.GetComponent<RectTransform>();
             rt.sizeDelta = new Vector2(200, 45);
 
@@ -148,16 +144,16 @@ namespace SEE.UI.Window
             foreach (var p in attributes)
                 Debug.Log($"- {p.Key}: {p.Value}");
             func(attributes);
-            Controls.SEEInput.KeyboardShortcutsEnabled = true;
-      
+            SEEInput.KeyboardShortcutsEnabled = true;
+
             Window.SetActive(false);
-         
-           
+
+
         }
         private void OnCancel()
         {
             Window.SetActive(false);
-            Controls.SEEInput.KeyboardShortcutsEnabled = true;
+            SEEInput.KeyboardShortcutsEnabled = true;
         }
 
         public override void RebuildLayout()

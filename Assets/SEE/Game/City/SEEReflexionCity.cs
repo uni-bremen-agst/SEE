@@ -1,25 +1,30 @@
 using Cysharp.Threading.Tasks;
-using Cysharp.Threading.Tasks.Triggers;
 using MoreLinq;
-using SEE.DataModel.DG;
-using SEE.DataModel.DG.IO;
+using SEE.Graphs;
+using SEE.Graphs.IO.GXL;
 using SEE.Game.CityRendering;
-using SEE.GO;
+using SEE.Extensions;
+using SEE.GraphElementRefs;
 using SEE.GraphProviders;
 using SEE.Layout;
-using SEE.Tools.ReflexionAnalysis;
+using SEE.Net;
+using SEE.Net.Util;
+using SEE.Graphs.Reflexion;
 using SEE.UI;
 using SEE.UI.RuntimeConfigMenu;
+using SEE.UserSettings;
 using SEE.Utils;
-using SEE.Utils.Config;
 using SEE.Utils.Paths;
 using Sirenix.OdinInspector;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using TMPro;
 using UnityEngine;
+using SEE.SceneManipulation;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -205,19 +210,27 @@ namespace SEE.Game.City
             Debug.Log($"Saving mapping graph snapshot to {MappingSnapshotPath.Path}");
         }
 
+        /// <inheritdoc cref="SEECity.LoadExtractedDataAsync(string)"/>
+        protected override async UniTask LoadExtractedDataAsync(string tmpSnapshotDir)
+        {
+            // Use a single GXL provider to load the graph.
+            ReflexionGraphProvider reflexionGraphProvider = new()
+            {
+                Architecture = new DataPath(Path.Join(tmpSnapshotDir, "Architecture")),
+                Implementation = new DataPath(Path.Join(tmpSnapshotDir, "Graph")),
+                Mapping = new DataPath(Path.Join(tmpSnapshotDir, "Mapping"))
+            };
+            await LoadWithReflexionGraphProviderAsync(reflexionGraphProvider);
+        }
+
         /// <summary>
-        /// Loads a reflexion city from a snapshot.
-        ///
-        /// This method will load the graph and then apply the saved layout.
+        /// Loads the city with the data from a <see cref="ReflexionGraphProvider"/> <paramref name="reflexionGraphProvider"/>.
         /// </summary>
-        [Button(ButtonSizes.Small, Name = "Load Snapshot")]
-        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Snapshot")]
-        [Tooltip("Loads both the data (as GXL) and the layout of the city.")]
-        [PropertyOrder(DataButtonsGroupOrderLoadSnapshot)]
-        public override async UniTask LoadSnapshotAsync()
+        /// <param name="reflexionGraphProvider">The graph provider to load the data from.</param>
+        /// <returns>An empty task.</returns>
+        private async UniTask LoadWithReflexionGraphProviderAsync(ReflexionGraphProvider reflexionGraphProvider)
         {
             Reset();
-            Debug.Log($"Loading snapshot graph from {GraphSnapshotPath.Path}.\n");
             // Use a single GXL provider to load the graph.
 
             if (initialReflexionCity)
@@ -234,16 +247,9 @@ namespace SEE.Game.City
             // Makes the necessary changes for the initial types of a reflexion city.
             AddInitialSubrootTypes();
 
-            ReflexionGraphProvider reflexionGraphProvider = new();
-
-            reflexionGraphProvider.Architecture = ArchitectureSnapshotPath;
-            reflexionGraphProvider.Implementation = GraphSnapshotPath;
-            reflexionGraphProvider.Mapping = MappingSnapshotPath;
-
             LoadedGraph = await reflexionGraphProvider.ProvideAsync(new Graph(""), this);
             visualization = gameObject.AddOrGetComponent<ReflexionVisualization>();
             visualization.StartFromScratch(VisualizedSubGraph as ReflexionGraph, this);
-
 
             (Graph impl, _, Graph mapped) = (LoadedGraph as ReflexionGraph).Disassemble();
             await DrawGraphAsync(LoadedGraph);
@@ -258,6 +264,28 @@ namespace SEE.Game.City
                 }
             });
             LoadLayout();
+        }
+
+        /// <summary>
+        /// Loads a reflexion city from a snapshot.
+        ///
+        /// This method will load the graph and then apply the saved layout.
+        /// </summary>
+        /// <returns>An empty task.</returns>
+        [Button(ButtonSizes.Small, Name = "Load Snapshot")]
+        [ButtonGroup(DataButtonsGroup), RuntimeButton(DataButtonsGroup, "Load Snapshot")]
+        [Tooltip("Loads both the data (as GXL) and the layout of the city.")]
+        [PropertyOrder(DataButtonsGroupOrderLoadSnapshot)]
+        public override async UniTask LoadSnapshotAsync()
+        {
+            Debug.Log($"Loading snapshot graph from {GraphSnapshotPath.Path}.\n");
+            ReflexionGraphProvider reflexionGraphProvider = new()
+            {
+                Architecture = ArchitectureSnapshotPath,
+                Implementation = GraphSnapshotPath,
+                Mapping = MappingSnapshotPath
+            };
+            await LoadWithReflexionGraphProviderAsync(reflexionGraphProvider);
         }
 
         /// <summary>
@@ -279,6 +307,7 @@ namespace SEE.Game.City
             MaximalAntennaSegmentHeight = 0.5f;
             AntennaWidth = 0.1f;
             BaseAnimationDuration = 1.0f;
+            Blinks = 5;
             MetricToColor = new();
             ZScoreScale = false;
             ScaleOnlyLeafMetrics = true;
@@ -343,8 +372,12 @@ namespace SEE.Game.City
             }
         }
 
-
-        async UniTask RestoreImplementation(Graph copyCurrentImpl)
+        /// <summary>
+        /// Restores the implementation graph from <paramref name="copyCurrentImpl"/>.
+        /// </summary>
+        /// <param name="copyCurrentImpl">Implementation graph copy from which to restore the implementation graph.</param>
+        /// <returns>task</returns>
+        async UniTask RestoreImplementationAsync(Graph copyCurrentImpl)
         {
             // Create a copy of the original implementation graph to restore the current one to its original state.
             GameObject tempGO = new($"COPY OF {gameObject.name}");
@@ -381,6 +414,31 @@ namespace SEE.Game.City
         }
 
         /// <summary>
+        /// Saves both the data and the layout of the city. Equivalent to calling
+        /// <see cref="SaveData"/> and <see cref="SaveLayout"/>.
+        ///
+        /// When a backend server is available, the snapshot will also be sent to it.
+        /// </summary>
+        override public void SaveSnapshot()
+        {
+            SaveData();
+            SaveLayout();
+            if (!string.IsNullOrEmpty(UserSetting.BackendServerAPI))
+            {
+                SEEReflexionCitySnapshot snapshot = new()
+                {
+                    CityName = name,
+                    ConfigPath = ConfigurationPath.Path,
+                    GraphPath = GraphSnapshotPath.Path,
+                    ArchitectureGraphPath = ArchitectureSnapshotPath.Path,
+                    MappingGraphPath = MappingSnapshotPath.Path,
+                    LayoutPath = NodeLayoutSettings.LayoutPath.Path
+                };
+                BackendSyncUtil.SaveSnapshotsAsync(snapshot).Forget();
+            }
+        }
+
+        /// <summary>
         /// Re-draws the graph without deleting the underlying loaded graph.
         /// Only the game objects generated for the nodes and edges are deleted first
         /// and then they are re-created.
@@ -402,6 +460,7 @@ namespace SEE.Game.City
                 ReDrawGraphAsync().Forget();
             }
             return;
+
             async UniTask ReDrawGraphAsync()
             {
                 await redrawLock.WaitAsync();
@@ -418,7 +477,7 @@ namespace SEE.Game.City
                     (Graph impl, _, Graph mapped) = ReflexionGraph.Disassemble();
                     if (mapped.EdgeCount > 0)
                     {
-                        await RestoreImplementation(impl);
+                        await RestoreImplementationAsync(impl);
                         mapped.Edges().ForEach(edge =>
                             ReflexionGraph.RemoveFromMapping(VisualizedSubGraph.GetEdge(edge.ID)));
                     }
@@ -448,7 +507,7 @@ namespace SEE.Game.City
                 Dictionary<string, (Vector3, Vector2, Vector3)> textValues = new();
                 foreach (GameObject gameObject in gameObjects)
                 {
-                    Node node = gameObject.GetComponent<NodeRef>().Value;
+                    Node node = gameObject.GetNode();
                     // Skip the root node. For implementation nodes, we only need the position.
                     if (node.IsRoot())
                     {
@@ -483,8 +542,8 @@ namespace SEE.Game.City
             }
 
             void RestoreArchitectureLayout(ICollection<LayoutGraphNode> layoutGraphNodes,
-                                        Dictionary<string, (Vector3 pos, Vector2 rect, Vector3 scale)> decorationValues,
-                                        Vector3 pArchPos, Vector3 pArchLossyScale)
+                                           Dictionary<string, (Vector3 pos, Vector2 rect, Vector3 scale)> decorationValues,
+                                           Vector3 pArchPos, Vector3 pArchLossyScale)
             {
                 layoutGraphNodes.ForEach(nodeLayout =>
                 {
@@ -555,7 +614,7 @@ namespace SEE.Game.City
             NodeTypes.ClearToInitialReflexion();
         }
 
-        #region SEEReflexionCity creation during in play mode
+        #region SEEReflexionCity creation during play mode
         /// <summary>
         /// Loads the initial reflexion city.
         /// </summary>
@@ -678,7 +737,9 @@ namespace SEE.Game.City
             // Draws the graph.
             await renderer.DrawGraphAsync(graph, root.GameObject(), doNotAddUniqueRoot: true);
             // Adds the graph to the existing reflexion graph.
-            ReflexionGraph.AddSubgraphInContext(graph, root, projectFolder != null);
+            // The edges of the loaded graph should not be highlighted as changes.
+            visualization.WithoutHighlighting
+                (() => ReflexionGraph.AddSubgraphInContext(graph, root, projectFolder != null));
 
             // Ensures that the newly drawn graph is displayed.
             root.GameObject().SetActive(false);
@@ -743,7 +804,7 @@ namespace SEE.Game.City
             }
         }
 
-        #endregion SEEReflexionCity creation during in play mode
+        #endregion SEEReflexionCity creation during play mode
 
         #region Config I/O
 

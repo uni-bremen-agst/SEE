@@ -1,13 +1,14 @@
 ﻿using System;
 using Sirenix.OdinInspector;
-using SEE.GO;
 using SEE.Utils;
 using System.Collections.Generic;
 using MoreLinq.Extensions;
-using SEE.DataModel;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.UI;
 using UnityEngine;
+using SEE.GraphElementRefs;
+using SEE.Components.GameEdges;
+using SEE.Graphs.Events;
 
 namespace SEE.Game.City
 {
@@ -81,7 +82,7 @@ namespace SEE.Game.City
         /// </summary>
         /// <param name="layoutSettings">Layout settings.</param>
         /// <param name="selectionSettings">Selection settings.</param>
-        /// <param name="graph">Graph on which to listen for new edges.</param>
+        /// <param name="cityGraph">Graph on which to listen for new edges.</param>
         public void Init(
             EdgeLayoutAttributes layoutSettings,
             EdgeSelectionAttributes selectionSettings,

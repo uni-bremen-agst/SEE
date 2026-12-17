@@ -1,4 +1,4 @@
-﻿using SEE.Controls.Actions.Drawable;
+﻿using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game.Drawable;
 using UnityEngine;
 
@@ -41,7 +41,7 @@ namespace SEE.Net.Actions.Drawable
             base.ExecuteOnClient();
             if (TryFindChild(ObjectName, out GameObject child))
             {
-                GameScaler.SetScale(GameFinder.FindChild(Surface, ObjectName), Scale);
+                GameScaler.SetScale(child, Scale);
             }
             else
             {

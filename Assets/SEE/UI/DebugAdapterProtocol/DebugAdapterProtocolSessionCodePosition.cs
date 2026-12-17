@@ -1,6 +1,5 @@
-using SEE.Controls;
-using SEE.DataModel.DG;
-using SEE.GO;
+using SEE.Graphs;
+using SEE.Extensions;
 using SEE.UI.Window;
 using SEE.UI.Window.CodeWindow;
 using SEE.Utils;
@@ -8,6 +7,8 @@ using System.IO;
 using System.Linq;
 using Cysharp.Threading.Tasks;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
+using SEE.Controls.Players;
+using SEE.Graphs.Utils;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
@@ -82,7 +83,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="highlightDuration">The highlight duration (seconds) in the city.</param>
         private void ShowCodePosition(bool makeActive = false, bool scroll = false, float highlightDuration = highlightDurationInitial)
         {
-            WindowSpace manager = WindowSpaceManager.ManagerInstance[WindowSpaceManager.LocalPlayer];
+            WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
             CodeWindow codeWindow = manager.Windows.OfType<CodeWindow>().FirstOrDefault(window => Filenames.OnCurrentPlatform(window.FilePath) == Filenames.OnCurrentPlatform(lastCodePath));
             if (codeWindow == null)
             {
@@ -90,12 +91,14 @@ namespace SEE.UI.DebugAdapterProtocol
                 codeWindow.Title = Path.GetFileName(lastCodePath);
                 codeWindow.EnterFromFileAsync(lastCodePath).Forget();
                 manager.AddWindow(codeWindow);
-                codeWindow.OnComponentInitialized += Mark;
+                codeWindow.OnComponentInitialized += MarkWhenLoaded;
                 codeWindow.OnComponentInitialized += MakeActive;
             }
             else
             {
-                Mark();
+                // The window may have been opened only recently (by the debugger or from the city),
+                // in which case its file may still be loading.
+                MarkWhenLoaded();
                 MakeActive();
             }
             if (lastHighlighted && highlightDuration > 0)
@@ -113,6 +116,38 @@ namespace SEE.UI.DebugAdapterProtocol
                     manager.ActiveWindow = codeWindow;
                 }
             }
+
+            // Marks the line immediately if the file is already loaded, otherwise as soon as it is.
+            // Marking it earlier would address the single line of the "Loading..." text.
+            void MarkWhenLoaded()
+            {
+                if (codeWindow.IsLoading)
+                {
+                    MarkAfterLoadingAsync().Forget();
+                }
+                else
+                {
+                    Mark();
+                }
+            }
+
+            async UniTaskVoid MarkAfterLoadingAsync()
+            {
+                await UniTask.WaitWhile(() => IsStillCurrent() && codeWindow.IsLoading);
+                if (IsStillCurrent())
+                {
+                    Mark();
+                }
+            }
+
+            // Whether the line still needs to be marked in the code window. This is not the case if, in the
+            // meantime, the session has ended, the window was closed (it also destroys itself if the file
+            // cannot be read), the execution has continued, or the debugger has stopped in another file.
+            bool IsStillCurrent()
+            {
+                return this != null && codeWindow != null && lastCodeWindow == codeWindow && !IsRunning;
+            }
+
             void Mark()
             {
                 if (scroll)

@@ -1,16 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Michsky.UI.ModernUIPack;
-using SEE.DataModel.DG;
-using SEE.DataModel.DG.GraphSearch;
+using Michsky.MUIP;
+using SEE.Graphs;
+using SEE.Graphs.GraphSearch;
 using SEE.Game.City;
-using SEE.Tools.ReflexionAnalysis;
-using SEE.UI.PopupMenu;
+using SEE.Graphs.Reflexion;
+using SEE.UI.PopupMenus;
 using SEE.Utils;
+using SEE.Extensions;
 using UnityEngine;
 using ArgumentOutOfRangeException = System.ArgumentOutOfRangeException;
-using State = SEE.Tools.ReflexionAnalysis.State;
+using State = SEE.Graphs.Reflexion.State;
 
 namespace SEE.UI.Window.TreeWindow
 {
@@ -22,13 +23,13 @@ namespace SEE.UI.Window.TreeWindow
         /// <summary>
         /// The context menu that this class manages.
         /// </summary>
-        public readonly PopupMenu.PopupMenu ContextMenu;
+        public readonly PopupMenu ContextMenu;
 
         /// <summary>
         /// The graph search associated with the tree window.
         /// We also retrieve the graph from this.
         /// </summary>
-        private readonly GraphSearch searcher;
+        private readonly NodeSearch searcher;
 
         /// <summary>
         /// The grouper that is used to group the elements in the tree window.
@@ -43,17 +44,17 @@ namespace SEE.UI.Window.TreeWindow
         /// <summary>
         /// The button that opens the filter menu.
         /// </summary>
-        private readonly ButtonManagerBasic filterButton;
+        private readonly ButtonManager filterButton;
 
         /// <summary>
         /// The button that opens the sort menu.
         /// </summary>
-        private readonly ButtonManagerBasic sortButton;
+        private readonly ButtonManager sortButton;
 
         /// <summary>
         /// The button that opens the group menu.
         /// </summary>
-        private readonly ButtonManagerBasic groupButton;
+        private readonly ButtonManager groupButton;
 
         /// <summary>
         /// Constructor.
@@ -65,9 +66,9 @@ namespace SEE.UI.Window.TreeWindow
         /// <param name="filterButton">The button that opens the filter menu.</param>
         /// <param name="sortButton">The button that opens the sort menu.</param>
         /// <param name="groupButton">The button that opens the group menu.</param>
-        public TreeWindowContextMenu(PopupMenu.PopupMenu contextMenu, GraphSearch searcher, TreeWindowGrouper grouper,
-                                     Action rebuild, ButtonManagerBasic filterButton, ButtonManagerBasic sortButton,
-                                     ButtonManagerBasic groupButton)
+        public TreeWindowContextMenu(PopupMenu contextMenu, NodeSearch searcher, TreeWindowGrouper grouper,
+                                     Action rebuild, ButtonManager filterButton, ButtonManager sortButton,
+                                     ButtonManager groupButton)
         {
             this.ContextMenu = contextMenu;
             this.searcher = searcher;
@@ -80,13 +81,13 @@ namespace SEE.UI.Window.TreeWindow
             ResetFilter();
             ResetSort();
             ResetGrouping();
-            this.filterButton.clickEvent.AddListener(ShowFilterMenu);
-            this.sortButton.clickEvent.AddListener(ShowSortMenu);
-            this.groupButton.clickEvent.AddListener(ShowGroupMenu);
+            this.filterButton.onClick.AddListener(ShowFilterMenu);
+            this.sortButton.onClick.AddListener(ShowSortMenu);
+            this.groupButton.onClick.AddListener(ShowGroupMenu);
         }
 
         /// <summary>
-        /// Forwards to <see cref="PopupMenu.ShowWith(IEnumerable{PopupMenuEntry},Vector2)"/>.
+        /// Forwards to <see cref="PopupMenus.ShowWith(IEnumerable{PopupMenuEntry},Vector2)"/>.
         /// </summary>
         public void ShowWith(IEnumerable<PopupMenuEntry> entries, Vector2 position) => ContextMenu.ShowWith(entries, position);
 

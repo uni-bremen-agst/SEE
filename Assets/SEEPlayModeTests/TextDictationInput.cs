@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.Windows.Speech;
 
-namespace SEE.Controls
+namespace SEE.Controls.SpeechInput
 {
     /// <summary>
     /// Test cases for <see cref="DictationInput"/>.
@@ -16,7 +16,7 @@ namespace SEE.Controls
     [Category("SkipOnCI")]
     internal class TextDictationInput
     {
-        [UnityTest]
+        [UnityTest, Explicit("Runs only when someone speaks into the microphone.")]
         public IEnumerator TestDialog()
         {
             LogAssert.ignoreFailingMessages = true;

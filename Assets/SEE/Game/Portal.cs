@@ -1,5 +1,6 @@
 ﻿using System;
 using UnityEngine;
+using Plane = SEE.Cities.Plane;
 
 namespace SEE.Game
 {
@@ -90,7 +91,7 @@ namespace SEE.Game
         /// <param name="leftFront">The left front corner of the rectangular portal.</param>
         /// <param name="rightBack">The right back corner of the rectangular portal.</param>
         /// <returns>True iff the material has a portal.</returns>
-        private static bool GetPortal(Material material, out Vector2 leftFront, out Vector2 rightBack)
+        public static bool GetPortal(Material material, out Vector2 leftFront, out Vector2 rightBack)
         {
             if (HasPortal(material))
             {
@@ -127,10 +128,24 @@ namespace SEE.Game
         }
 
         /// <summary>
+        /// True if the <paramref name="point"/> lies in the portal rectangle formed by
+        /// <paramref name="leftFrontCorner"/> and <paramref name="rightBackCorner"/>.
+        /// </summary>
+        /// <param name="point">Point to be queried (only x and z coordinates count).</param>
+        /// <param name="leftFrontCorner">Left front corner of the rectangle.</param>
+        /// <param name="rightBackCorner">Right back corner of the rectangle.</param>
+        /// <returns></returns>
+        public static bool InPortal(Vector3 point, Vector2 leftFrontCorner, Vector2 rightBackCorner)
+        {
+            return leftFrontCorner.x <= point.x && point.x <= rightBackCorner.x
+                && leftFrontCorner.y <= point.z && point.z <= rightBackCorner.y;
+        }
+
+        /// <summary>
         /// Yields the <paramref name="leftFrontCorner"/> and <paramref name="rightBackCorner"/>
         /// of the plane attached to <paramref name="gameObject"/>.
         /// <para>
-        /// Precondition: <paramref name="gameObject"/> must have a <see cref="GO.Plane"/> component
+        /// Precondition: <paramref name="gameObject"/> must have a <see cref="Plane"/> component
         /// attached to it.
         /// </para>
         /// </summary>
@@ -139,7 +154,7 @@ namespace SEE.Game
         /// <param name="rightBackCorner">The right back corner in the X/Z plane of the plane component.</param>
         public static void GetDimensions(GameObject gameObject, out Vector2 leftFrontCorner, out Vector2 rightBackCorner)
         {
-            if (gameObject.TryGetComponent(out GO.Plane cullingPlane))
+            if (gameObject.TryGetComponent(out Plane cullingPlane))
             {
                 // Apply a minimal offset to slightly expand the bounds.
                 // Without this, floating-point precision issues can cause objects
@@ -152,7 +167,7 @@ namespace SEE.Game
             }
             else
             {
-                Debug.LogWarning($"Game object {gameObject.name} has no {nameof(GO.Plane)}.\n");
+                Debug.LogWarning($"Game object {gameObject.name} has no {nameof(Plane)}.\n");
                 leftFrontCorner = Vector2.zero;
                 rightBackCorner = Vector2.zero;
             }

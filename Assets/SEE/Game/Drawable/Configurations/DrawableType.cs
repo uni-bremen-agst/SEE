@@ -1,4 +1,9 @@
-﻿using SEE.Net.Actions.Drawable;
+﻿using SEE.Game.Drawable.Editing;
+using SEE.Game.Drawable.Line;
+using SEE.Game.Drawable.MindMap;
+using SEE.Game.Drawable.Text;
+using SEE.Graphs.Config;
+using SEE.Net.Actions.Drawable;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -61,9 +66,8 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Edits the object to the given drawable type configuration.
-        /// It calls the corresponding <see cref="GameEdit"/> - change method of the respective
-        /// drawable type.
+        /// Edits the object according to the given drawable type configuration.
+        /// It delegates the change to the editor responsible for the respective drawable type.
         /// </summary>
         /// <param name="objectToEdit">The object to be edited.</param>
         /// <param name="type">The drawable type configuration that should be applied.</param>
@@ -74,19 +78,19 @@ namespace SEE.Game.Drawable.Configurations
             switch(type)
             {
                 case LineConf line:
-                    GameEdit.ChangeLine(objectToEdit, line);
+                    GameLineEdit.ChangeLine(objectToEdit, line);
                     new EditLineNetAction(surface.name, surfaceParentName, LineConf.GetLineWithoutRenderPos(objectToEdit)).Execute();
                     break;
                 case TextConf text:
-                    GameEdit.ChangeText(objectToEdit, text);
+                    GameTextEdit.ChangeText(objectToEdit, text);
                     new EditTextNetAction(surface.name, surfaceParentName, text).Execute();
                     break;
                 case ImageConf image:
-                    GameEdit.ChangeImage(objectToEdit, image);
+                    GameImageEdit.ChangeImage(objectToEdit, image);
                     new EditImageNetAction(surface.name, surfaceParentName, image).Execute();
                     break;
                 case MindMapNodeConf node:
-                    GameEdit.ChangeMindMapNode(objectToEdit, node);
+                    GameMindMapEdit.ChangeMindMapNode(objectToEdit, node);
                     new EditMMNodeNetAction(surface.name, surfaceParentName, node).Execute();
                     break;
                 default:
@@ -205,10 +209,9 @@ namespace SEE.Game.Drawable.Configurations
             switch (type)
             {
                 case LineConf line:
-                    createdObject = GameDrawer.ReDrawLine(surface, line);
+                    createdObject = GameLineDrawer.ReDrawLine(surface, line);
                     EnsureValidity(type, createdObject);
-                    new DrawNetAction(surface.name, GameFinder.GetDrawableSurfaceParentName(surface),
-                        line).Execute();
+                    new DrawNetAction(surface.name, GameFinder.GetDrawableSurfaceParentName(surface), line).Execute();
                     break;
                 case TextConf text:
                     createdObject = GameTexter.ReWriteText(surface, text);
@@ -259,9 +262,9 @@ namespace SEE.Game.Drawable.Configurations
             writer.BeginGroup();
             writer.Save(ID, idLabel);
             writer.Save(AssociatedPage, associatedPageLabel);
-            writer.Save(Position, positionLabel);
-            writer.Save(EulerAngles, eulerAnglesLabel);
-            writer.Save(Scale, scaleLabel);
+            writer.SaveVector(Position, positionLabel);
+            writer.SaveVector(EulerAngles, eulerAnglesLabel);
+            writer.SaveVector(Scale, scaleLabel);
             writer.Save(OrderInLayer, orderInLayerLabel);
             SaveAttributes(writer);
             writer.EndGroup();
@@ -306,7 +309,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the position.
             Vector3 loadedPosition = Vector3.zero;
-            if (ConfigIO.Restore(attributes, positionLabel, ref loadedPosition))
+            if (UnityConfigIO.RestoreVector(attributes, positionLabel, ref loadedPosition))
             {
                 Position = loadedPosition;
             }
@@ -318,7 +321,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the euler angles.
             Vector3 loadedEulerAngles = Vector3.zero;
-            if (ConfigIO.Restore(attributes, eulerAnglesLabel, ref loadedEulerAngles))
+            if (UnityConfigIO.RestoreVector(attributes, eulerAnglesLabel, ref loadedEulerAngles))
             {
                 EulerAngles = loadedEulerAngles;
             }
@@ -330,7 +333,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the scale.
             Vector3 loadedScale = Vector3.zero;
-            if (ConfigIO.Restore(attributes, scaleLabel, ref loadedScale))
+            if (UnityConfigIO.RestoreVector(attributes, scaleLabel, ref loadedScale))
             {
                 Scale = loadedScale;
             }

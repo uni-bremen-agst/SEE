@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using SEE.Game.Drawable.Line;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SEE.Game.Drawable
@@ -42,12 +43,12 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// The current chosen line kind for drawing.
         /// </summary>
-        public static GameDrawer.LineKind CurrentLineKind { get; set; }
+        public static LineKind CurrentLineKind { get; set; }
 
         /// <summary>
         /// The current chosen color kind for drawing.
         /// </summary>
-        public static GameDrawer.ColorKind CurrentColorKind { get; set; }
+        public static ColorKind CurrentColorKind { get; set; }
 
         /// <summary>
         /// The current chosen tiling for drawing a dashed line kind.
@@ -70,6 +71,16 @@ namespace SEE.Game.Drawable
         /// The prefix of a line object name.
         /// </summary>
         public const string LinePrefix = "Line";
+
+        /// <summary>
+        /// Prefix used for generated line start cap child objects.
+        /// </summary>
+        public const string LineStartCapPrefix = "LineCap_Start";
+
+        /// <summary>
+        /// Prefix used for generated line end cap child objects.
+        /// </summary>
+        public const string LineEndCapPrefix = "LineCap_End";
 
         /// <summary>
         /// The prefix of a text object name.
@@ -270,8 +281,8 @@ namespace SEE.Game.Drawable
             CurrentOutlineThickness = 0.4f;
             CurrentFontSize = 0.5f;
             CurrentThickness = 0.01f;
-            CurrentLineKind = GameDrawer.LineKind.Solid;
-            CurrentColorKind = GameDrawer.ColorKind.Monochrome;
+            CurrentLineKind = LineKind.Solid;
+            CurrentColorKind = ColorKind.Monochrome;
             CurrentTiling = 1f;
             MaxOrderInLayer = 1;
             CurrentFillOutStatus = false;

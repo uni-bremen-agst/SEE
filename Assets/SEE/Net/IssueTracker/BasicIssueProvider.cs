@@ -1,8 +1,6 @@
-using MathNet.Numerics.RootFinding;
 using Newtonsoft.Json.Linq;
 using SEE.Game.City;
-using SEE.UI.RuntimeConfigMenu;
-using SEE.Utils.Config;
+using SEE.Graphs.Config;
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
@@ -44,7 +42,7 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
     public BasicIssueProvider getProvider(Dictionary<string, object> attributes)
     {
 
-     
+
         Dictionary<string, object> dataIssueReceiver = (Dictionary<string, object>)attributes["dataIssueProvider"];
     switch( (string)dataIssueReceiver["Type"] )
             {
@@ -66,7 +64,7 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
     {
        return createIssue(attributes);
     }
-   
+
   public virtual Dictionary<string, string> getCreateIssueAttributes() // IssueReceiverInterface.
     {
        throw new System.NotImplementedException();
@@ -85,7 +83,7 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
     {
     }
     public virtual void SaveInternal(ConfigWriter writer, string label)
-    { 
+    {
     }
     public virtual async Task<bool> createIssue(Dictionary<string, string> attributes)//string token, string owner
     {

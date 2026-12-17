@@ -1,181 +1,343 @@
-﻿using NUnit.Framework;
+using Michsky.MUIP;
+using NUnit.Framework;
 using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Tools.OpenTelemetry;
+using SEE.UI;
+using SEE.UI.RuntimeConfigMenu;
+using SEE.UserSettings;
 
+/// <summary>
+/// Tests for SEE networking.
+/// </summary>
 namespace SEE.Net
 {
     /// <summary>
-    /// Base class for all play-mode tests that need to start the game from
-    /// the StartScene and then then the WorldScene. It will also test the network
-    /// set up.
-    ///
-    /// The <see cref="SetUp"/> method will load <see cref="StartScene"/> and then
-    /// simulate the user pressing the host configuration in the opening dialog.
-    /// Accordingly, the world scene will be loaded.
-    ///
-    /// The <see cref="TearDown"/> method will unload the world scene, so that the
-    /// next test case can run from scratch.
+    /// Starts a host through the opening menu before each derived play-mode test.
     /// </summary>
     internal class TestSEEGame
     {
         /// <summary>
-        /// The scene to be loaded to start the tests. It is the one
-        /// in which a user can select the network configuration.
-        /// This scene will be loaded in <see cref="SetUp"/> before each
-        /// test case.
+        /// The scene containing the opening menu.
         /// </summary>
-        private const string StartScene = "SEEStart";
+        private const string startScene = "SEEStart";
 
         /// <summary>
-        /// The name of the empty scene that is used to trigger the unload
-        /// the currently loaded scene. There must be always one loaded scene,
-        /// that is why we cannot use <see cref="SceneManager.UnloadScene(Scene)"/>.
-        /// The trick is to load the <see cref="EmptyScene"/> to replace the
-        /// currently loaded scene.
+        /// The scene loaded when a host starts successfully.
         /// </summary>
-        private const string EmptyScene = "Empty";
+        private const string worldScene = "SEENewWorld";
 
         /// <summary>
-        /// The name of the currently loaded scene.
+        /// The scene loaded to unload the test's world scene.
         /// </summary>
-        private string currentlyLoadedScene = string.Empty;
+        private const string emptyScene = "Empty";
 
         /// <summary>
-        /// A callback called when the <paramref name="scene"/> has been loaded.
-        /// Sets <see cref="currentlyLoadedScene"/> to the loaded scene's name
-        /// (if its different from <see cref="EmptyScene"/>; the latter is only
-        /// loaded to trigger the unload of the currently loaded scene).
+        /// The runtime server port override that the opening menu must preserve.
         /// </summary>
-        /// <param name="scene">the loaded scene</param>
-        /// <param name="mode">the mode in which the scene was loaded</param>
-        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
-        {
-            Debug.Log($"[OnSceneLoaded] Scene {scene.name} loaded in mode {mode}.\n");
-            if (scene.name != EmptyScene)
-            {
-                currentlyLoadedScene = scene.name;
-            }
-        }
+        private const string serverPortVariable = "SEE_SERVER_PORT";
 
         /// <summary>
-        /// A callback called when the <paramref name="scene"/> has been unloaded.
-        /// Resets <see cref="currentlyLoadedScene"/> to the empty string.
+        /// The path of the host navigation button relative to the opening-menu canvas.
         /// </summary>
-        /// <param name="scene">the unloaded scene</param>
-        private void OnSceneUnloaded(Scene scene)
-        {
-            Debug.Log($"[OnSceneUnloaded] Scene {scene.name} unloaded.\n");
-            currentlyLoadedScene = string.Empty;
-        }
+        private const string hostNavigationPath = "Home/Sidebar/HostButton";
 
         /// <summary>
-        /// Called exactly once before the very first <see cref="SetUp"/>.
-        /// Registers <see cref="OnSceneLoaded(Scene, LoadSceneMode)"/>
-        /// and <see cref="OnSceneUnloaded(Scene)"/> at the <see cref="SceneManager"/>.
+        /// The path of the startup action relative to the opening-menu canvas.
+        /// </summary>
+        private const string hostButtonPath = "Connection/StarthostingButton";
+
+        /// <summary>
+        /// Network environment overrides to restore after the fixture.
+        /// </summary>
+        private readonly Dictionary<string, string> originalEnvironment = new();
+
+        /// <summary>The backend identity that was active before the test.</summary>
+        private string originalServerId;
+
+        /// <summary>The network action history that was active before the test.</summary>
+        private List<string> originalNetworkActions;
+
+        /// <summary>
+        /// The temporary settings file used by the current test.
+        /// </summary>
+        private string temporaryConfigPath;
+
+        /// <summary>
+        /// The persistent network manager created by this test's startup scene.
+        /// </summary>
+        private NetworkManager networkManager;
+
+        /// <summary>The scene containing objects that survive ordinary scene transitions.</summary>
+        private Scene persistentScene;
+
+        /// <summary>The persistent objects owned by the runner before this test loaded its scenes.</summary>
+        private HashSet<GameObject> originalPersistentRoots;
+
+        /// <summary>
+        /// Prevents backend sync from clearing the multiplayer cache and isolates the host's network actions.
         /// </summary>
         [OneTimeSetUp]
         public void OneTimeSetUp()
         {
-            SceneManager.sceneLoaded += OnSceneLoaded;
-            SceneManager.sceneUnloaded += OnSceneUnloaded;
+            originalServerId = Network.ServerId;
+            originalNetworkActions = Network.NetworkActionList;
+            if (!Application.isEditor && System.Environment.GetCommandLineArgs()
+                .Any(argument => argument is "--id" or "--host" or "--password" or "--port" or "--launch-as-server"))
+            {
+                Assert.Ignore("Player network arguments override the isolated host settings.");
+            }
+
+            foreach (string variable in new[] { serverPortVariable, "SEE_SERVER_ID", "SEE_BACKEND_API", "SEE_SERVER_PASSWORD" })
+            {
+                originalEnvironment[variable] = System.Environment.GetEnvironmentVariable(variable);
+                System.Environment.SetEnvironmentVariable(variable, variable == serverPortVariable ? "0" : null);
+            }
+            Network.ServerId = null;
+            Network.NetworkActionList = new();
+            SceneManager.sceneLoaded += ConfigureStartScene;
         }
 
         /// <summary>
-        /// Run before every test case. It will wait until the <see cref="currentlyLoadedScene"/>
-        /// has been unloaded. Then it will load <see cref="StartScene"/> (and wait until its
-        /// loading has been completed) in order to simulate pressing the Host button
-        /// (identified by <see cref="HostButtonPath"/>) in the dialog to select the network
-        /// configuration and start the game. After that, play-mode tests can be run.
+        /// Configures the test's settings before the opening menu is built.
         /// </summary>
-        /// <returns>as to whether to continue this co-routine</returns>
+        /// <param name="scene">The loaded scene.</param>
+        /// <param name="_">The unused loading mode.</param>
+        private void ConfigureStartScene(Scene scene, LoadSceneMode _)
+        {
+            if (scene.name != startScene)
+            {
+                return;
+            }
+
+            networkManager = NetworkManager.Singleton;
+            UserSetting settings = UserSetting.Instance;
+            settings.ConfigPath = new(temporaryConfigPath);
+            settings.InputType = PlayerInputType.DesktopPlayer;
+            settings.Telemetry.Mode = TelemetryMode.Disabled;
+            settings.VoiceChat = VoiceChatSystems.None;
+            settings.Network.GameScene = worldScene;
+            settings.Network.ServerIP4Address = "127.0.0.1";
+            settings.Network.ServerPort = 7777;
+            settings.Network.BackendServerAPI = string.Empty;
+            settings.Network.RoomPassword = string.Empty;
+        }
+
+        /// <summary>
+        /// Opens the start scene, presses the host action, and waits for the world.
+        /// </summary>
+        /// <returns>An enumerator that waits for the menu and the scene transition.</returns>
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            Debug.Log($"[SetUp] Wait until prior scene has been unloaded (if any): {currentlyLoadedScene}...\n");
-            // Wait until host is shut down.
-            yield return new WaitUntil(() => currentlyLoadedScene == "");
-            Debug.Log($"[SetUp] Starting the game by loading {StartScene}...\n");
+            GameObject sceneProbe = new("SEE host test ownership");
+            Object.DontDestroyOnLoad(sceneProbe);
+            persistentScene = sceneProbe.scene;
+            originalPersistentRoots = new(persistentScene.GetRootGameObjects());
+            originalPersistentRoots.Remove(sceneProbe);
+            Object.Destroy(sceneProbe);
+            temporaryConfigPath = Path.GetTempFileName();
 
-            SceneManager.LoadScene(StartScene, LoadSceneMode.Single);
-            // SceneManager.LoadScene loads the scene in the next frame, that is, it does not load
-            // immediately. That is why wait until the next frame.
-            yield return new WaitForEndOfFrame();
+            // Hide legacy preferences until the menu has initialized to avoid changing the window or migrating user data.
+            Dictionary<string, int> displayPreferences = new();
+            OpeningMenuView menu = null;
+            try
+            {
+                foreach (string key in new[]
+                         {
+                             OpeningMenuDisplaySettings.WidthKey,
+                             OpeningMenuDisplaySettings.HeightKey,
+                             OpeningMenuDisplaySettings.ModeKey
+                         })
+                {
+                    if (PlayerPrefs.HasKey(key))
+                    {
+                        displayPreferences.Add(key, PlayerPrefs.GetInt(key));
+                        PlayerPrefs.DeleteKey(key);
+                    }
+                }
 
-            // Wait until StartScene is loaded.
-            Debug.Log($"[SetUp] Waiting for scene {StartScene} to be loaded...\n");
-            yield return new WaitUntil(() => currentlyLoadedScene == StartScene);
-            Debug.Log($"[SetUp] Scene {StartScene} has been loaded...\n");
+                SceneManager.LoadScene(startScene, LoadSceneMode.Single);
+                float menuDeadline = Time.realtimeSinceStartup + 30f;
+                while (Time.realtimeSinceStartup < menuDeadline)
+                {
+                    menu = Object.FindAnyObjectByType<OpeningMenuView>();
+                    if (SceneManager.GetActiveScene().name == startScene && menu != null && menu.IsReady)
+                    {
+                        break;
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                foreach (KeyValuePair<string, int> preference in displayPreferences)
+                {
+                    PlayerPrefs.SetInt(preference.Key, preference.Value);
+                }
+            }
 
-            // Make sure we have our network manager.
-            Assert.NotNull(Unity.Netcode.NetworkManager.Singleton);
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(startScene), "The start scene did not load.");
+            Assert.That(menu != null && menu.IsReady, Is.True, "The main menu did not finish loading.");
+            Assert.That(networkManager != null, Is.True, $"There is no {nameof(NetworkManager)} in scene {startScene}.");
 
-            // Simulate that the Host button in the Network Configuration dialog is
-            // pressed by the user.
-            Debug.Log($"[SetUp] Pressing button {HostButtonPath}...\n");
-            PressButton(HostButtonPath);
-            yield return new WaitForEndOfFrame();
+            PressButton(hostNavigationPath);
+            yield return null;
+            Assert.That(Network.ServerId, Is.Null.Or.Empty, "A backend identity was supplied before hosting.");
+            Assert.That(UserSetting.Instance.Network.BackendServerAPI, Is.Empty, "The host must start offline.");
+            PressButton(hostButtonPath);
 
-            Assert.NotNull(User.UserSettings.Instance);
-            Debug.Log($"[SetUp] Finished.\n");
+            float worldDeadline = Time.realtimeSinceStartup + 30f;
+            while ((SceneManager.GetActiveScene().name != worldScene || networkManager.LocalClient.PlayerObject == null)
+                   && Time.realtimeSinceStartup < worldDeadline)
+            {
+                yield return null;
+            }
+
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(worldScene), "Hosting did not load the game scene.");
+            yield return WaitForWorldInitialization();
+        }
+
+        /// <summary>
+        /// Lets the world's startup work complete before a test can shut down the scene.
+        /// </summary>
+        /// <returns>An enumerator waiting for the runtime controls and pre-drawn cities.</returns>
+        private static IEnumerator WaitForWorldInitialization()
+        {
+            RuntimeConfigMenu runtimeConfig = Object.FindAnyObjectByType<RuntimeConfigMenu>();
+            SEECity[] drawnCities = Object.FindObjectsByType<SEECity>(FindObjectsSortMode.None)
+                .Where(city => city.GetType() == typeof(SEECity) && city.gameObject.IsCodeCityDrawn()).ToArray();
+
+            float deadline = Time.realtimeSinceStartup + 30f;
+            while (((runtimeConfig != null && !runtimeConfig.TryGetComponent<RuntimeTabMenu>(out _))
+                    || drawnCities.Any(city => city.LoadedGraph == null))
+                   && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+
+            if (runtimeConfig != null)
+            {
+                Assert.That(runtimeConfig.GetComponent<RuntimeTabMenu>(), Is.Not.Null, "The runtime configuration menu did not initialize.");
+            }
+            Assert.That(drawnCities.All(city => city.LoadedGraph != null), Is.True, "A drawn code city did not finish loading.");
+
+            // The new tab components start on the next frame and then yield once before updating their controls.
+            yield return null;
             yield return null;
         }
 
         /// <summary>
-        /// Called after the completion of every single test case. It will trigger the
-        /// unloading of the <see cref="currentlyLoadedScene"/> by loading <see cref="EmptyScene"/>.
-        /// <see cref="currentlyLoadedScene"/> will be the empty string after calling this method.
+        /// Shuts down the network, unloads the test scene, and removes the temporary settings file.
         /// </summary>
-        /// <returns>as to whether to continue this co-routine</returns>
+        /// <returns>An enumerator that waits for network shutdown and the empty scene.</returns>
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            Debug.Log($"[TearDown] Started.\n");
+            bool shutdownCompleted = true;
+            try
+            {
+                if (networkManager != null)
+                {
+                    if (networkManager.IsListening)
+                    {
+                        networkManager.Shutdown();
+                    }
 
-            // Load an empty scene to trigger the unloading of the currently loaded scene.
-            SceneManager.LoadScene(EmptyScene, LoadSceneMode.Single);
-            // SceneManager.LoadScene loads the scene in the next frame, that is, it does not load
-            // immediately. That is why wait until the next frame.
-            yield return new WaitForEndOfFrame();
+                    float shutdownDeadline = Time.realtimeSinceStartup + 10f;
+                    while (networkManager != null && networkManager.ShutdownInProgress
+                           && Time.realtimeSinceStartup < shutdownDeadline)
+                    {
+                        yield return null;
+                    }
 
-            currentlyLoadedScene = string.Empty;
-            Debug.Log($"[TearDown] Finished.\n");
-            yield return null;
+                    shutdownCompleted = networkManager == null || !networkManager.ShutdownInProgress;
+                }
+            }
+            finally
+            {
+                if (networkManager != null)
+                {
+                    Object.Destroy(networkManager.gameObject);
+                }
+
+                SceneManager.LoadScene(emptyScene, LoadSceneMode.Single);
+            }
+
+            float emptySceneDeadline = Time.realtimeSinceStartup + 30f;
+            while ((SceneManager.GetActiveScene().name != emptyScene || networkManager != null)
+                   && Time.realtimeSinceStartup < emptySceneDeadline)
+            {
+                yield return null;
+            }
+
+            if (persistentScene.IsValid() && originalPersistentRoots != null)
+            {
+                // Unload panels first so their OnDestroy callbacks still find their persistent manager.
+                // Then release services such as FACSvatar, preserving objects owned by the runner.
+                foreach (GameObject root in persistentScene.GetRootGameObjects())
+                {
+                    if (root != null && !originalPersistentRoots.Contains(root))
+                    {
+                        Object.Destroy(root);
+                    }
+                }
+                yield return null;
+            }
+
+            if (temporaryConfigPath != null)
+            {
+                File.Delete(temporaryConfigPath);
+                temporaryConfigPath = null;
+            }
+
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(emptyScene), "The test scene was not unloaded.");
+            Assert.That(shutdownCompleted, Is.True, "The network did not shut down before unloading the test scene.");
+            Assert.That(networkManager == null, Is.True, "The persistent network manager was not destroyed.");
         }
 
         /// <summary>
-        /// Called exactly once after the very last <see cref="TearDown"/>.
-        /// Unregisters <see cref="OnSceneLoaded(Scene, LoadSceneMode)"/>
-        /// and <see cref="OnSceneUnloaded(Scene)"/> from the <see cref="SceneManager"/>.
+        /// Unregisters the settings callback and restores network state and environment overrides.
         /// </summary>
         [OneTimeTearDown]
         public void OneTimeTearDown()
         {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
-            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            SceneManager.sceneLoaded -= ConfigureStartScene;
+            Network.ServerId = originalServerId;
+            Network.NetworkActionList = originalNetworkActions;
+            foreach (KeyValuePair<string, string> variable in originalEnvironment)
+            {
+                System.Environment.SetEnvironmentVariable(variable.Key, variable.Value);
+            }
         }
 
         /// <summary>
-        /// The full name of the button to select the "Host" network configuration.
+        /// Submits the active button at the given path through Unity's event system.
         /// </summary>
-        private const string HostButtonPath = "/UI Canvas/Network Configuration/Main Content/Content Mask/Content/Menu Entries/Scroll Area/List/Host";
-
-        /// <summary>
-        /// Simulates that a user presses the button identified by <paramref name="buttonPath"/>.
-        /// </summary>
-        /// <param name="buttonPath">the path name of the game object holding a <see cref="Button"/> component</param>
+        /// <param name="buttonPath">The button wrapper path relative to the opening-menu canvas.</param>
         private static void PressButton(string buttonPath)
         {
-            // Retrieve the button
-            GameObject buttonObject = GameObject.Find(buttonPath);
-            Assert.NotNull(buttonObject);
-            // Make sure the object is really holding a button.
-            Assert.That(buttonObject.TryGetComponent(out Button _));
-            // Press the button.
-            ExecuteEvents.Execute(buttonObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+            OpeningMenuView menu = Object.FindAnyObjectByType<OpeningMenuView>();
+            Assert.That(menu, Is.Not.Null, "The opening menu has not initialized.");
+            Canvas menuCanvas = menu.GetComponentInChildren<Canvas>();
+            Assert.That(menuCanvas, Is.Not.Null, "The opening menu has no active canvas.");
+            Transform container = menuCanvas.transform.Find(buttonPath);
+            Assert.That(container, Is.Not.Null, $"Button path {buttonPath} was not found.");
+            ButtonManager manager = container.GetComponentInChildren<ButtonManager>();
+            Assert.That(manager, Is.Not.Null, $"Button path {buttonPath} has no active MUIP button.");
+            Assert.That(manager.GetComponent<Button>(), Is.Not.Null, $"Button path {buttonPath} has no submit handler.");
+            bool submitted = ExecuteEvents.Execute(manager.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+            Assert.That(submitted, Is.True, $"Button path {buttonPath} did not handle submit.");
         }
     }
 }

@@ -1,10 +1,9 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using HighlightPlus;
-using SEE.DataModel;
 using SEE.Game.City;
-using SEE.GO;
-using SEE.GO.Factories;
+using SEE.Extensions;
+using SEE.Factories;
 using SEE.UI.Notification;
 using SEE.Utils;
 using System;
@@ -12,7 +11,10 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Assertions;
 using ArgumentException = System.ArgumentException;
+using SEE.GraphElementRefs;
+using SEE.Graphs.Events;
 
 namespace SEE.Game.Operator
 {
@@ -40,12 +42,19 @@ namespace SEE.Game.Operator
         /// Amount of glow that should be animated towards.
         /// </summary>
         /// <remarks>Its value must be greater than 0 and not greater than 5.</remarks>
-        protected const float FullGlow = 2;
+        protected const float FullGlow = 1;
 
         /// <summary>
         /// Whether the glow effect is currently (supposed to be) enabled.
         /// </summary>
         protected bool GlowEnabled;
+
+        /// <summary>
+        /// Whether the glow effect is currently (supposed to be) enabled, i.e., whether
+        /// <see cref="GlowIn"/> was called last rather than <see cref="GlowOut"/>, even if the
+        /// animation has not finished yet.
+        /// </summary>
+        public bool IsGlowing => GlowEnabled;
 
         /// <summary>
         /// Backing field for <see cref="City"/>.
@@ -68,7 +77,22 @@ namespace SEE.Game.Operator
             }
         }
 
-        protected override float BaseAnimationDuration => City.BaseAnimationDuration;
+        /// <summary>
+        /// The base animation duration for operations on this element. By default, this is
+        /// the base animation duration of the city this element belongs to, but the element
+        /// does not belong to any city, it defaults to 1 second.
+        /// </summary>
+        protected override float BaseAnimationDuration
+        {
+            get
+            {
+                if (City == null)
+                {
+                    return 1f; // Default duration if city is not found.
+                }
+                return City.BaseAnimationDuration;
+            }
+        }
 
         /// <summary>
         /// Calculates a value for the <see cref="glow"/> operation according to the following formula:
@@ -123,7 +147,7 @@ namespace SEE.Game.Operator
         {
             float targetGlow = GetTargetGlow();
             GlowEnabled = true;
-            return Glow.AnimateTo(targetGlow, ToDuration(factor));
+            return Glow?.AnimateTo(targetGlow, ToDuration(factor));
         }
 
         /// <summary>
@@ -137,7 +161,7 @@ namespace SEE.Game.Operator
         public IOperationCallback<Action> GlowOut(float factor = 1)
         {
             GlowEnabled = false;
-            return Glow.AnimateTo(0, ToDuration(factor));
+            return Glow?.AnimateTo(0, ToDuration(factor));
         }
 
         /// <summary>
@@ -244,7 +268,7 @@ namespace SEE.Game.Operator
         {
             if (!useAlpha)
             {
-                using IEnumerator<float> alphas = AsEnumerable(targetColor).Select(c => c.a).GetEnumerator();
+                using IEnumerator<float> alphas = AsEnumerable(TargetColor).Select(c => c.a).GetEnumerator();
                 targetColor = ModifyColor(targetColor, c =>
                 {
                     // Use alpha values from the current color.
@@ -273,13 +297,13 @@ namespace SEE.Game.Operator
         /// <returns>An operation callback for the requested animation.</returns>
         /// <exception cref="ArgumentException">If the given <paramref name="alpha"/> value is outside the
         /// range of [0; 1].</exception>
-        public IOperationCallback<Action> FadeTo(float alpha, float factor = 1)
+        public virtual IOperationCallback<Action> FadeTo(float alpha, float factor = 1)
         {
             if (alpha is < 0 or > 1)
             {
                 throw new ArgumentException("Given alpha value must be greater than zero and not more than one!");
             }
-
+            Assert.IsNotNull(Color);
             C targetColor = ModifyColor(Color.TargetValue, c => c.WithAlpha(alpha));
             // Elements being faded should also lead to highlights being faded.
             float targetGlow = GetTargetGlow(GlowEnabled ? FullGlow : 0, alpha);
@@ -400,17 +424,26 @@ namespace SEE.Game.Operator
             Glow = new TweenOperation<float>(AnimateToGlowAction, highlightEffect.glow);
             return;
 
-            Tween[] AnimateToGlowAction(float endGlow, float duration) => new Tween[]
-            {
-                DOTween.To(() => highlightEffect.glow, g =>
-                {
-                    highlightEffect.glow = g;
-                    highlightEffect.UpdateMaterialProperties();
-                }, endGlow, duration).OnPlay(() =>
-                {
-                    highlightEffect.Refresh();
-                }).Play()
-            };
+            Tween[] AnimateToGlowAction(float endGlow, float duration)
+                => new Tween[]
+                    {
+                        DOTween.To(() => highlightEffect.glow,
+                                   g  => {
+                                            highlightEffect.glow = g;
+                                            highlightEffect.UpdateMaterialProperties();
+                                         },
+                                   endGlow,
+                                   duration).OnPlay(() => {
+                                                             if (highlightEffect != null)
+                                                             {
+                                                                highlightEffect.Refresh();
+                                                             }
+                                                             else
+                                                             {
+                                                                Debug.LogError($"{nameof(HighlightEffect)} {gameObject.name} is already destroyed.\n");
+                                                             }
+                                                          }).Play()
+                    };
         }
 
         /// <summary>
@@ -471,7 +504,7 @@ namespace SEE.Game.Operator
                 {
                     Glow.KillAnimator();
                     Destroyer.Destroy(highlightEffect);
-                    await UniTask.WaitForEndOfFrame(); // component is only destroyed by the end of the frame.
+                    await UniTask.Yield(); // component is only destroyed by the end of the frame.
                     highlightEffect = Highlighter.GetHighlightEffect(gameObject);
                     SetupGlow();
                 }

@@ -1,4 +1,5 @@
-using SEE.User;
+using SEE.UserSettings;
+using SEE.Net.Actions.GraphElement;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -9,7 +10,7 @@ using static SEE.Audio.SceneContext;
 namespace SEE.Audio
 {
     /// <summary>
-    /// Implements the IAudioManager interface.
+    /// Implements the <see cref="IAudioManager"/> interface.
     /// </summary>
     public class AudioManagerImpl : MonoBehaviour, IAudioManager
     {
@@ -112,6 +113,9 @@ namespace SEE.Audio
         /// </summary>
         private AudioSource soundEffectPlayer;
 
+        /// <summary>The cached menu click clip.</summary>
+        private AudioClip menuClick;
+
         /// <summary>
         /// Stores the current state of the music player.
         /// </summary>
@@ -123,7 +127,7 @@ namespace SEE.Audio
         /// <returns>The AudioManager singleton instance.</returns>
         public static AudioManagerImpl Instance()
         {
-            return instance;
+            return instance != null ? instance : null;
         }
 
         /// <summary>
@@ -276,10 +280,10 @@ namespace SEE.Audio
         /// <inheritdoc />
         public float MusicVolume
         {
-            get => UserSettings.Instance.Audio.MusicVolume;
+            get => UserSetting.Instance.Audio.MusicVolume;
             set
             {
-                UserSettings.Instance.Audio.MusicVolume = Mathf.Clamp(value, 0f, 1f);
+                UserSetting.Instance.Audio.MusicVolume = Mathf.Clamp(value, 0f, 1f);
                 TriggerVolumeChanges();
             }
         }
@@ -287,10 +291,10 @@ namespace SEE.Audio
         /// <inheritdoc />
         public float SoundEffectsVolume
         {
-            get => UserSettings.Instance.Audio.SoundEffectsVolume;
+            get => UserSetting.Instance.Audio.SoundEffectsVolume;
             set
             {
-                UserSettings.Instance.Audio.SoundEffectsVolume = Mathf.Clamp(value, 0f, 1f);
+                UserSetting.Instance.Audio.SoundEffectsVolume = Mathf.Clamp(value, 0f, 1f);
                 TriggerVolumeChanges();
             }
         }
@@ -298,22 +302,29 @@ namespace SEE.Audio
         /// <inheritdoc />
         public bool MusicMuted
         {
-            get => UserSettings.Instance.Audio.MusicMuted;
+            get => UserSetting.Instance.Audio.MusicMuted;
             set
             {
-                UserSettings.Instance.Audio.MusicMuted = value;
+                UserSetting.Instance.Audio.MusicMuted = value;
                 TriggerVolumeChanges();
-                PauseMusic();
+                if (value)
+                {
+                    PauseMusic();
+                }
+                else
+                {
+                    ResumeMusic();
+                }
             }
         }
 
         /// <inheritdoc />
         public bool SoundEffectsMuted
         {
-            get => UserSettings.Instance.Audio.SoundEffectsMuted;
+            get => UserSetting.Instance.Audio.SoundEffectsMuted;
             set
             {
-                UserSettings.Instance.Audio.SoundEffectsMuted = value;
+                UserSetting.Instance.Audio.SoundEffectsMuted = value;
                 TriggerVolumeChanges();
             }
         }
@@ -321,10 +332,10 @@ namespace SEE.Audio
         /// <inheritdoc />
         public bool RemoteSoundEffectsMuted
         {
-            get => UserSettings.Instance.Audio.RemoteSoundEffectsMuted;
+            get => UserSetting.Instance.Audio.RemoteSoundEffectsMuted;
             set
             {
-                UserSettings.Instance.Audio.RemoteSoundEffectsMuted = value;
+                UserSetting.Instance.Audio.RemoteSoundEffectsMuted = value;
                 TriggerVolumeChanges();
             }
         }
@@ -437,14 +448,14 @@ namespace SEE.Audio
             AudioGameObject controlObject = soundEffectGameObjects.FirstOrDefault(x => x.AttachedObject == sourceObject);
             if (controlObject == null)
             {
-                controlObject = new AudioGameObject(sourceObject, SoundEffectsVolume, UserSettings.Instance.Audio.SoundEffectsMuted);
+                controlObject = new AudioGameObject(sourceObject, SoundEffectsVolume, UserSetting.Instance.Audio.SoundEffectsMuted);
                 soundEffectGameObjects.Add(controlObject);
             }
             controlObject.EnqueueSoundEffect(GetAudioClipFromSoundEffectName(soundEffect));
 
             if (sendToPeers && !receivedFromPeer && currentScene != SceneType.Lobby)
             {
-                new SoundEffectNetAction(soundEffect, sourceObject.name).Execute();
+                new SoundEffectNetAction(sourceObject.name, soundEffect).Execute();
             }
         }
 
@@ -485,6 +496,7 @@ namespace SEE.Audio
         private AudioClip GetAudioClipFromSoundEffectName(SoundEffect soundEffect) => soundEffect switch
         {
             SoundEffect.ClickSound => ClickSoundEffect,
+            SoundEffect.MenuClickSound => menuClick != null ? menuClick : menuClick = Resources.Load<AudioClip>("Audio/MenuClick"),
             SoundEffect.DropSound => DropSoundEffect,
             SoundEffect.OkaySound => OkayButtonSoundEffect,
             SoundEffect.PickupSound => PickSoundEffect,

@@ -1,4 +1,3 @@
-﻿using SEE.Game;
 using System;
 using Unity.Netcode;
 using UnityEngine;
@@ -6,11 +5,22 @@ using UnityEngine;
 namespace SEE.Net.Actions
 {
     /// <summary>
+    /// The result of <see cref="AbstractNetAction.CompleteOnServer(ulong)"/>.
+    /// </summary>
+    public enum ServerCompletion
+    {
+        Unchanged, // the action is relayed as the sender sent it
+        Changed,   // the action was changed by the server and is relayed as changed
+        Rejected,  // the action is neither executed on the server nor relayed
+    }
+
+    /// <summary>
     /// !!! IMPORTANT !!!
     ///
     ///   Rules for every deriving class:
     ///
-    ///     1. Every field MUST be public!
+    ///     1. Every field that needs to be serialized MUST be public and MUST NOT be
+    ///        static, const, or readonly.
     ///     2. Deriving classes MUST NOT have fields of the type GameObjects or
     ///        MonoBehaviours.
     ///
@@ -31,6 +41,9 @@ namespace SEE.Net.Actions
         /// <summary>
         /// The Client ID of the requester.
         /// </summary>
+        /// <remarks>Set by the sender and relayed by the server unchecked, so a modified
+        /// client can claim to be another client.</remarks>
+        // TODO(#1094): Let the server set Requester to the client that actually sent the action.
         public ulong Requester;
 
         /// <summary>
@@ -64,6 +77,24 @@ namespace SEE.Net.Actions
         }
 
         /// <summary>
+        /// Called on the server when this action arrives, before <see cref="ExecuteOnServer"/>
+        /// and before the action is relayed to the clients. Unlike the sender, the server
+        /// knows which client really sent the action, so an action can use this to replace
+        /// fields that must not be left to the sender, e.g., who the sender is.
+        ///
+        /// If <see cref="ServerCompletion.Changed"/> is returned, the action is serialized
+        /// anew and relayed with the changes; otherwise, the clients receive it exactly as
+        /// the sender sent it.
+        /// </summary>
+        /// <param name="senderClientId">The ID of the client that sent this action.</param>
+        /// <returns>Whether the action was changed, or whether it must be dropped.</returns>
+        /// <remarks>The default implementation changes nothing.</remarks>
+        public virtual ServerCompletion CompleteOnServer(ulong senderClientId)
+        {
+            return ServerCompletion.Unchanged;
+        }
+
+        /// <summary>
         /// The implementation of the action for the server. This method will be called
         /// only for the server.
         /// </summary>
@@ -77,27 +108,6 @@ namespace SEE.Net.Actions
         /// for all connected clients excluding the requester.
         /// </summary>
         public abstract void ExecuteOnClient();
-
-        /// <summary>
-        /// Retrieves and returns the game object registered at <see cref="GraphElementIDMap"/>
-        /// under the given <paramref name="id"/>.
-        /// </summary>
-        /// <param name="id">The unique ID that is to be used to retrieve the game object.</param>
-        /// <returns>The game object registered at <see cref="GraphElementIDMap"/>.</returns>
-        /// <exception cref="Exception">Thrown if <see cref="GraphElementIDMap"/>
-        /// has no game object registered by <paramref name="id"/>.</exception>
-        protected static GameObject Find(string id)
-        {
-            GameObject result = GraphElementIDMap.Find(id);
-            if (result == null)
-            {
-                throw new Exception($"There is no game object with the ID {id}.");
-            }
-            else
-            {
-                return result;
-            }
-        }
 
 #if UNITY_EDITOR
         /// <summary>

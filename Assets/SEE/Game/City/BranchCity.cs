@@ -1,20 +1,19 @@
 using Cysharp.Threading.Tasks;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.CityRendering;
-using SEE.GameObjects;
-using SEE.GameObjects.BranchCity;
-using SEE.GO;
-using SEE.GO.Factories;
+using SEE.Extensions;
+using SEE.Factories;
 using SEE.GraphProviders;
 using SEE.UI.Notification;
 using SEE.UI.RuntimeConfigMenu;
 using SEE.Utils;
-using SEE.Utils.Config;
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using SEE.Components.GameNodes.BranchCity;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -26,13 +25,14 @@ namespace SEE.Game.City
     public class BranchCity : VCSCity, ISelfValidator
     {
         /// <summary>
-        /// A date string in the <see cref="SEEDate.DateFormat"/> format.
+        /// The date from which on commits in the history should be considered,
+        /// the day it names taken in; it denotes the instant that day begins at, in UTC.
         ///
-        /// All commits from the most recent to the latest commit
-        /// before the date are used for the analysis.
+        /// The syntax must conform to a date string in the <see cref="SEEDate.DateFormat"/> format.
         /// </summary>
-        [InspectorName("Date Limit (" + SEEDate.DateFormat + ")"),
-         Tooltip("The beginning date after which commits should be considered (" + SEEDate.DateFormat + ")"),
+        [InspectorName("Start date (" + SEEDate.DateFormat + ")"),
+         Tooltip("The date from which on commits in the history should be considered (in the " + SEEDate.DateFormat + " syntax), "
+            + "the day it names taken in; it denotes the instant that day begins at, in UTC."),
          TabGroup(VCSFoldoutGroup), RuntimeTab(VCSFoldoutGroup)]
         public string Date = SEEDate.Now();
 
@@ -40,7 +40,7 @@ namespace SEE.Game.City
         /// Backing attribute for <see cref="ShowAuthorEdges"/>.
         /// </summary>
         [OdinSerialize, NonSerialized, HideInInspector]
-        private ShowAuthorEdgeStrategy showAuthorEdges = ShowAuthorEdgeStrategy.ShowOnHoverOrWithMultipleAuthors;
+        private ShowAuthorEdgeStrategy showAuthorEdges = ShowAuthorEdgeStrategy.OnHoverOrWithMultipleAuthors;
 
         /// <summary>
         /// Specifies how the edges connecting authors and their commits should be shown.
@@ -69,15 +69,15 @@ namespace SEE.Game.City
 
         /// <summary>
         /// Only relevant if <see cref="ShowAuthorEdges"/> is set to
-        /// <see cref="ShowAuthorEdgeStrategy.ShowOnHoverOrWithMultipleAuthors"/>.
+        /// <see cref="ShowAuthorEdgeStrategy.OnHoverOrWithMultipleAuthors"/>.
         ///
         /// This is the threshold for the number of authors at which edges between authors
         /// and nodes are shown permanently.
         /// If the number of authors is below this threshold, the edges will only be shown when
         /// the user hovers over the node or the author sphere.
         /// </summary>
-        [ShowIf(nameof(ShowAuthorEdges), ShowAuthorEdgeStrategy.ShowOnHoverOrWithMultipleAuthors),
-         RuntimeShowIf(nameof(ShowAuthorEdges), ShowAuthorEdgeStrategy.ShowOnHoverOrWithMultipleAuthors),
+        [ShowIf(nameof(ShowAuthorEdges), ShowAuthorEdgeStrategy.OnHoverOrWithMultipleAuthors),
+         RuntimeShowIf(nameof(ShowAuthorEdges), ShowAuthorEdgeStrategy.OnHoverOrWithMultipleAuthors),
          Range(1, 200),
          TabGroup(VCSFoldoutGroup),
          RuntimeTab(VCSFoldoutGroup)]
@@ -339,7 +339,7 @@ namespace SEE.Game.City
                 return;
             }
             // Backup old graph
-            Graph oldGraph = LoadedGraph.Clone() as Graph;
+            Graph oldGraph = LoadedGraph.Clone();
             await LoadDataAsync();
             Graph newGraph = LoadedGraph;
             bool edgesAreDrawn = EdgeLayoutSettings.Kind != EdgeLayoutKind.None;

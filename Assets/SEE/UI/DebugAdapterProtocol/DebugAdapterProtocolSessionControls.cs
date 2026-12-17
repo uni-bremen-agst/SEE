@@ -1,8 +1,8 @@
-using Michsky.UI.ModernUIPack;
+using Michsky.MUIP;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
-using SEE.Controls;
-using SEE.GO;
+using SEE.Controls.Players;
+using SEE.Extensions;
 using SEE.UI.Window;
 using SEE.UI.Window.ConsoleWindow;
 using SEE.UI.Window.VariablesWindow;
@@ -48,7 +48,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 foreach (var (name, (action, description)) in listeners)
                 {
                     GameObject button = controls.transform.Find(name).gameObject;
-                    button.MustGetComponent<ButtonManagerBasic>().clickEvent.AddListener(() => action());
+                    button.MustGetComponent<ButtonManager>().onClick.AddListener(() => action());
                     if (button.TryGetComponentOrLog(out PointerHelper pointerHelper))
                     {
                         pointerHelper.EnterEvent.AddListener(_ => Tooltip.ActivateWith(description));
@@ -86,7 +86,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         private void OpenConsole(bool start = false)
         {
-            WindowSpace manager = WindowSpaceManager.ManagerInstance[WindowSpaceManager.LocalPlayer];
+            WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
             ConsoleWindow console = manager.Windows.OfType<ConsoleWindow>().FirstOrDefault();
             if (console == null)
             {
@@ -116,7 +116,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         private void OpenVariables()
         {
-            WindowSpace manager = WindowSpaceManager.ManagerInstance[WindowSpaceManager.LocalPlayer];
+            WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
             if (variablesWindow == null)
             {
                 variablesWindow = manager.Windows.OfType<VariablesWindow>().FirstOrDefault() ?? Canvas.AddComponent<VariablesWindow>();

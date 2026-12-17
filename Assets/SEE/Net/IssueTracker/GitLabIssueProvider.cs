@@ -1,22 +1,19 @@
 using Crosstales;
 using Cysharp.Threading.Tasks;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using SEE.Game.City;
-using SEE.UI.Notification;
-using SEE.Utils.Config;
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
-using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SEE.Game.City;
+using SEE.Graphs.Config;
+using SEE.UI.Notification;
 using static IssueReceiverInterface;
-[Serializable]
 
+[Serializable]
 public class GitLabIssueProvider : BasicIssueProvider
 {
     public GitLabIssueProvider(SEECity city) : base(city)
@@ -87,7 +84,7 @@ public class GitLabIssueProvider : BasicIssueProvider
     }
     public override void RestoreAttributes(Dictionary<string, object> attributes)
     {
-       
+
         Debug.Log($"RestoreAttributes Config : {attributes}");
 
         foreach (KeyValuePair<string, object> keyValuePair in attributes)
@@ -116,7 +113,7 @@ public class GitLabIssueProvider : BasicIssueProvider
     {
         string url = $"https://gitlab.com/api/v4/projects/{projekt}/issues";
 
-    
+
         String keyValue;
         int assigneeId = -1;
         if (attributes["AssigneeID"] != "" && attributes.TryGetValue("AssigneeID", out keyValue) && attributes["AssigneeID"].CTIsNumeric())
@@ -182,7 +179,7 @@ public class GitLabIssueProvider : BasicIssueProvider
         };
         //filterQueryStr = "";// "?state=open";
        // projekt = "codeseebenutzer-group%2FCodeSEEBenutzer-project";
-      
+
         if (!filterQueryStr.Equals(""))
         {
             filterQueryStr = $"&{filterQueryStr}";
@@ -191,23 +188,23 @@ public class GitLabIssueProvider : BasicIssueProvider
 
         //this.settings.preUrl = $"https://api.github.com/repos/{owner}/{repo}/issues";
 
-        
+
         int maxPage = 1;
         // UnityWebRequest request = UnityWebRequest.Get($"https://api.github.com/repos/uni-bremen-agst/SEE/issues?state=all{pageingStr}"); //;rel=last &since=2024-01-01T00:00:00Z
 
         //https://gitlab.com//CodeSEEBenutzer-project/-/tree/a5bf0d19fd4d01bb8fa728702fee8a1a3a6d8af4/
-        // 
+        //
         // string requestUrl = "https://api.github.com/repos/uni-bremen-agst/SEE/issues?state=closed&per_page=100&Page=0;rel=last";// "https://api.github.com/repos/koschke/uni-bremen-agst/SEE/issues"; //"";
         int currentPage = 1;
         string pageingStr = "";
         while (maxPage >= currentPage)
         {
             pageingStr = $"?per_page=100&page={currentPage.ToString()}";
-          
+
             preUrl = $"https://gitlab.com/api/v4/projects/{projekt}/issues";
             Debug.Log($"IssueLogURL: {preUrl + pageingStr + filterQueryStr}");
             UnityWebRequest request = UnityWebRequest.Get($"{preUrl}{pageingStr}{filterQueryStr}"); //;rel=last
-   
+
             request.SetRequestHeader("User-Agent", "UnityApp");
             Debug.Log($"token: {token}");
 
@@ -260,8 +257,8 @@ public class GitLabIssueProvider : BasicIssueProvider
                         break;
                 }
                 return;
-            }    
-          
+            }
+
             if (issuesJ == null)
                 issuesJ = JArray.Parse(request.downloadHandler.text);
             else
@@ -287,7 +284,7 @@ public class GitLabIssueProvider : BasicIssueProvider
 
             Debug.Log("Anzahl Issues: " + issuesJ.Count);
 
- 
+
             currentPage += 1;
         }
         ShowNotification.Success("Gitlab Issues: Loading", "Info", 5);

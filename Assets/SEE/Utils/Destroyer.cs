@@ -1,6 +1,6 @@
-﻿using SEE.Game;
-using SEE.GO;
+﻿using SEE.Extensions;
 using UnityEngine;
+using SEE.GraphElementRefs;
 
 namespace SEE.Utils
 {
@@ -19,10 +19,19 @@ namespace SEE.Utils
         /// <b>IMPORTANT:</b> The given <paramref name="gameObject"/> will only be destroyed AFTER the current
         /// frame of Unity is finished. This means that comparing this <paramref name="gameObject"/> to
         /// null in the same frame will still return false until the frame is over.
-        /// Use `await UniTask.WaitForEndOfFrame();` if you want to wait for the destruction to take effect.
+        /// Use `await UniTask.Yield();` if you want to wait for the destruction to take effect.
+        /// Note: You should *not* use UniTask.WaitForEndOfFrame().
+        /// WaitForEndOfFrame forces your asynchronous logic to wait for the camera
+        /// rendering pipeline to finish. Tying object lifecycle checks to the
+        /// render loop can cause unexpected behaviors, especially if you ever run
+        /// your game in batch mode (like a dedicated server) or if rendering is skipped/delayed.
         ///
         /// Note: This method will recurse into the children of <paramref name="gameObject"/>
         /// if <paramref name="recurseIntoChildren"/> is true.
+        ///
+        /// If <paramref name="recurseIntoChildren"/> is false, the orphaned children
+        /// of <paramref name="gameObject"/> will have their grandparent as their new parent.
+        ///
         /// The <paramref name="gameObject"/> is removed from <see cref="GraphElementIDMap"/>
         /// if it represents a node or edge.
         /// </summary>
@@ -53,6 +62,23 @@ namespace SEE.Utils
                     foreach (GameObject child in allChildren)
                     {
                         Destroy(child, recurseIntoChildren);
+                    }
+                }
+                else
+                {
+                    // Modifying the transform hierarchy during enumeration can skip children
+                    // or behave inconsistently, which can lead to some children not being re-parented
+                    // and then being destroyed with the parent. That is why we are copying the
+                    // children to a temporary array and then re-parenting from that snapshot.
+                    Transform[] children = new Transform[gameObject.transform.childCount];
+                    for (int i = 0; i < gameObject.transform.childCount; ++i)
+                    {
+                        children[i] = gameObject.transform.GetChild(i);
+                    }
+                    // Orphaned children will have their grandparent as their new parent.
+                    foreach (Transform child in children)
+                    {
+                        child.SetParent(gameObject.transform.parent);
                     }
                 }
                 /// Make sure that we do not run into an endless recursion. We really

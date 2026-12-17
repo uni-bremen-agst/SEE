@@ -1,22 +1,26 @@
-using System;
-using System.Linq;
 using Cysharp.Threading.Tasks;
-using SEE.Game.City;
-using SEE.UI.Notification;
-using SEE.GO;
-using SEE.IDE;
-using SEE.Utils;
-using TMPro;
-using UnityEngine;
-using UnityEngine.EventSystems;
-using UnityEngine.UI;
-using System.Collections.Generic;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using SEE.Controls;
-using SEE.UI.DebugAdapterProtocol;
-using SEE.Utils.Markdown;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using TMPro;
+using UnityEngine;
 using UnityEngine.Assertions;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+using InputKey = UnityEngine.InputSystem.Key;
+
+using SEE.Controls.KeyActions;
+using SEE.Controls.Players;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.IDE;
+using SEE.Net.Actions.GraphElement;
+using SEE.UI.DebugAdapterProtocol;
+using SEE.UI.Notification;
+using SEE.Utils;
+using SEE.Utils.Markdown;
 
 namespace SEE.UI.Window.CodeWindow
 {
@@ -82,6 +86,12 @@ namespace SEE.UI.Window.CodeWindow
                       {
                           IDEIntegration.Instance?.OpenFileAsync(FilePath, city.SolutionPath.Path, markedLine).Forget();
                       });
+
+                Window.transform.Find("Dragger/ShareButton").gameObject.GetComponent<Button>()
+                    .onClick.AddListener(() =>
+                    {
+                        new ShowCodeNetAction(transform.gameObject.name).Execute();
+                    });
             }
 
             // Register events to find out when window was scrolled in.
@@ -153,7 +163,7 @@ namespace SEE.UI.Window.CodeWindow
             }
 
             Dictionary<int, SourceBreakpoint> fileBreakpoints = DebugBreakpointManager.Breakpoints.GetValueOrDefault(FilePath.Replace("/", "\\"));
-            for (int i = 0; i <= lines; i++)
+            for (int i = 0; i < lines; i++)
             {
                 int line = i + 1;
 
@@ -172,12 +182,12 @@ namespace SEE.UI.Window.CodeWindow
 
         protected override void UpdateDesktop()
         {
-            if (WindowSpaceManager.ManagerInstance[WindowSpaceManager.LocalPlayer].ActiveWindow == this)
+            if (WindowSpaceManager.WindowSpaceOfLocalPlayer.ActiveWindow == this)
             {
                 // Right-click opens menu with LSP actions.
-                if (Input.GetMouseButtonDown(1))
+                if (KeyBindings.IsMouseButtonDown(1))
                 {
-                    if (lspHandler != null)
+                    if (LspAvailable)
                     {
                         // We use the word detection instead of the character detection because the latter
                         // needs the cursor to be precisely over a character, while the former works more broadly.
@@ -185,7 +195,11 @@ namespace SEE.UI.Window.CodeWindow
                         {
                             int character = word.firstCharacterIndex;
                             (int line, int column) = GetSourcePosition(character);
-                            contextMenu.Show(line - 1, column - 1, Input.mousePosition, word.GetWord());
+                            if (column > 0)
+                            {
+                                contextMenu ??= ContextMenuHandler.FromCodeWindow(this);
+                                contextMenu.Show(line - 1, column - 1, SEEInput.MousePosition, word.GetWord());
+                            }
                         }
                         return;
                     }
@@ -194,7 +208,7 @@ namespace SEE.UI.Window.CodeWindow
                 {
                     // Show issue info by leveraging links we created earlier.
                     // Passing camera as null causes the screen space rather than world space camera to be used.
-                    int link = TMP_TextUtilities.FindIntersectingLink(textMesh, Input.mousePosition, null);
+                    int link = TMP_TextUtilities.FindIntersectingLink(textMesh, SEEInput.MousePosition, null);
                     if (link != -1)
                     {
                         TriggerIssueHoverAsync(link).Forget();
@@ -206,7 +220,7 @@ namespace SEE.UI.Window.CodeWindow
                 // Detect hovering over words (only while the code window is not being scrolled).
                 if (scrollingTo == 0 && !lastHoveredWord.Equals(hoveredWord))
                 {
-                    if (lspHandler != null)
+                    if (LspAvailable)
                     {
                         TriggerLspHoverAsync(hoveredWord).Forget();
                     }
@@ -225,7 +239,7 @@ namespace SEE.UI.Window.CodeWindow
                         //          We would need to implement context-dependent key bindings first.
                         //       b) We need to differentiate between "key is in a pressed state", "key was pressed",
                         //          and "key was released", which goes beyond the general interface of SEEInput.
-                        if (Input.GetKey(KeyCode.LeftControl))
+                        if (KeyBindings.IsKeyPressed(InputKey.LeftCtrl))
                         {
                             UnderlineHoveredWord(hoveredWord.Value);
                         }
@@ -233,22 +247,22 @@ namespace SEE.UI.Window.CodeWindow
 
                     lastHoveredWord = hoveredWord;
                 }
-                else if (Input.GetKeyUp(KeyCode.LeftControl) && lastHoveredWord != null)
+                else if (KeyBindings.IsKeyUp(InputKey.LeftCtrl) && lastHoveredWord != null)
                 {
                     RemoveUnderline(lastHoveredWord.Value);
                 }
-                else if (Input.GetKeyDown(KeyCode.LeftControl) && lastHoveredWord != null)
+                else if (KeyBindings.IsKeyDown(InputKey.LeftCtrl) && lastHoveredWord != null)
                 {
                     UnderlineHoveredWord(lastHoveredWord.Value);
                 }
 
-                if (Input.GetMouseButton(0) && Input.GetKey(KeyCode.LeftControl) && lastHoveredWord != null)
+                if (KeyBindings.IsMouseButtonPressed(0) && KeyBindings.IsKeyPressed(InputKey.LeftCtrl) && lastHoveredWord != null)
                 {
                     RemoveUnderline(lastHoveredWord.Value);
                     GoToDefinition(lastHoveredWord.Value);
                 }
 
-                if (Input.GetKey(KeyCode.LeftControl) && Input.mouseScrollDelta.y is float delta and not 0)
+                if (KeyBindings.IsKeyPressed(InputKey.LeftCtrl) && SEEInput.MouseScrollDelta is float delta and not 0)
                 {
                     // Change font size by scrolled amount.
                     FontSize = Mathf.Clamp(FontSize + delta, 5, 72);
@@ -264,7 +278,7 @@ namespace SEE.UI.Window.CodeWindow
 
             TMP_WordInfo? DetectHoveredWord()
             {
-                int index = TMP_TextUtilities.FindIntersectingWord(textMesh, Input.mousePosition, null);
+                int index = TMP_TextUtilities.FindIntersectingWord(textMesh, SEEInput.MousePosition, null);
                 return index >= 0 && index < textMesh.textInfo.wordCount ? textMesh.textInfo.wordInfo[index] : null;
             }
 
@@ -302,8 +316,16 @@ namespace SEE.UI.Window.CodeWindow
 
             void GoToDefinition(TMP_WordInfo word)
             {
+                if (!LspAvailable)
+                {
+                    return;
+                }
                 (int line, int column) = GetSourcePosition(word.firstCharacterIndex);
-                contextMenu.ShowDefinition(line - 1, column - 1, word.GetWord());
+                if (column > 0)
+                {
+                    contextMenu ??= ContextMenuHandler.FromCodeWindow(this);
+                    contextMenu.ShowDefinition(line - 1, column - 1, word.GetWord());
+                }
             }
         }
 
@@ -374,6 +396,13 @@ namespace SEE.UI.Window.CodeWindow
         }
 
         /// <summary>
+        /// True if this code window uses the language server and the server is currently running,
+        /// i.e., LSP-based navigation and hover information are available. The server may have
+        /// been shut down after this window was opened, in which case its client is gone.
+        /// </summary>
+        private bool LspAvailable => lspHandler != null && lspHandler.ServerCapabilities != null;
+
+        /// <summary>
         /// Removes listeners.
         /// </summary>
         protected override void OnDestroy()
@@ -397,9 +426,68 @@ namespace SEE.UI.Window.CodeWindow
         /// <returns>The line and column of the source code position of the given <paramref name="characterIndex"/>.</returns>
         private (int line, int column) GetSourcePosition(int characterIndex)
         {
-            int line = textMesh.textInfo.characterInfo[characterIndex].lineNumber;
-            int column = characterIndex - CodeWindowOffsets[line] - neededPadding;
+            if (characterIndex < 0 || characterIndex >= textMesh.textInfo.characterCount)
+            {
+                return (0, 0);
+            }
+            // Count rendered source line breaks, not visual wrapping or characters inside rich-text tags.
+            int line = 0;
+            int firstCharacter = 0;
+            for (int i = 0; i < characterIndex; i++)
+            {
+                if (textMesh.textInfo.characterInfo[i].character == '\n')
+                {
+                    line++;
+                    firstCharacter = i + 1;
+                }
+            }
+            if (line >= CodeWindowOffsets.Count)
+            {
+                return (0, 0);
+            }
+            int column = characterIndex - firstCharacter - neededPadding;
+            if (column > 0)
+            {
+                column = ToSourceColumn(line, column);
+            }
             return (line + 1, column);
+        }
+
+        /// <summary>
+        /// Maps the given 1-based <paramref name="renderedColumn"/> in the given 0-based <paramref name="line"/>
+        /// of the code window to the 1-based column in the source file by undoing the expansion
+        /// of tabs to spaces (see <see cref="ExpandedTabs"/>). A rendered column within the spaces
+        /// of an expanded tab is mapped to the column of that tab.
+        /// </summary>
+        /// <param name="line">The 0-based line in the code window.</param>
+        /// <param name="renderedColumn">The 1-based column in the rendered line (after the line number).</param>
+        /// <returns>The 1-based column in the source file.</returns>
+        private int ToSourceColumn(int line, int renderedColumn)
+        {
+            if (line >= ExpandedTabs.Count)
+            {
+                return renderedColumn;
+            }
+            int rendered = renderedColumn - 1;
+            int shift = 0;
+            foreach ((int tabColumn, int width) in ExpandedTabs[line])
+            {
+                if (rendered >= tabColumn + width)
+                {
+                    // The tab lies completely before the rendered column.
+                    shift += width - 1;
+                }
+                else
+                {
+                    if (rendered >= tabColumn)
+                    {
+                        // The rendered column lies within the spaces of this tab.
+                        shift += rendered - tabColumn;
+                    }
+                    break;
+                }
+            }
+            return renderedColumn - shift;
         }
 
         /// <summary>
@@ -409,13 +497,7 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointAdded(string path, int line)
         {
-            if (path == FilePath.Replace("/", "\\"))
-            {
-                GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
-
-                TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorActive;
-            }
+            SetBreakpointColor(path, line, breakpointColorActive);
         }
 
         /// <summary>
@@ -425,12 +507,26 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="line">The source code line.</param>
         private void OnBreakpointRemoved(string path, int line)
         {
-            if (path == FilePath)
+            SetBreakpointColor(path, line, breakpointColorInactive);
+        }
+
+        /// <summary>
+        /// Sets the color of the breakpoint at the given <paramref name="line"/> if this code window
+        /// shows the file at the given <paramref name="path"/>. Otherwise, nothing happens.
+        /// </summary>
+        /// <param name="path">The file path as used by <see cref="DebugBreakpointManager"/>,
+        /// i.e., with backslashes as separators.</param>
+        /// <param name="line">The source code line.</param>
+        /// <param name="color">The new color of the breakpoint.</param>
+        private void SetBreakpointColor(string path, int line, UnityEngine.Color color)
+        {
+            // FilePath is null if this code window does not show a file. Such windows have no breakpoints.
+            if (FilePath != null && path == FilePath.Replace("/", "\\"))
             {
                 GameObject breakpoint = scrollable.transform.Find("Code/Breakpoints").GetChild(line - 1).gameObject;
 
                 TextMeshProUGUI buttonMesh = breakpoint.MustGetComponent<TextMeshProUGUI>();
-                buttonMesh.color = breakpointColorInactive;
+                buttonMesh.color = color;
             }
         }
     }

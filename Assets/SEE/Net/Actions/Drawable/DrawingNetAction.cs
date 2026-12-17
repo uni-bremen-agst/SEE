@@ -1,13 +1,11 @@
-﻿using SEE.Controls.Actions.Drawable;
+﻿using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable;
-using SEE.Game.Drawable.Configurations;
-using SEE.UI.Notification;
 using UnityEngine;
 
 namespace SEE.Net.Actions.Drawable
 {
     /// <summary>
-    /// This class is responsible for add a point to a line on the given drawable on all clients.
+    /// This class is responsible for adding a point to a line on the given drawable on all clients.
     /// </summary>
     public class DrawingNetAction : DrawableNetAction
     {
@@ -51,7 +49,7 @@ namespace SEE.Net.Actions.Drawable
             base.ExecuteOnClient();
             if (LineID != null && LineID != "")
             {
-                GameDrawer.DrawPoint(FindChild(LineID), Position, Index);
+                GameLineDrawer.DrawPoint(FindChild(LineID), Position, Index);
             }
             else
             {

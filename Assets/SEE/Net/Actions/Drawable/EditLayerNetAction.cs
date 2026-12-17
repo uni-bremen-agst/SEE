@@ -1,7 +1,8 @@
-﻿using SEE.Controls.Actions.Drawable;
+﻿using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game.Drawable;
 using SEE.Game.Drawable.Configurations;
-using SEE.GO;
+using SEE.Game.Drawable.StickyNote;
+using SEE.Extensions;
 using UnityEngine;
 
 namespace SEE.Net.Actions.Drawable
@@ -45,11 +46,11 @@ namespace SEE.Net.Actions.Drawable
             base.ExecuteOnClient();
             if (TryFindChild(TypeName, out GameObject typeName))
             {
-                GameEdit.ChangeLayer(typeName, OrderInLayer);
+                GameLayerChanger.SetOrderInLayer(typeName, OrderInLayer);
             }
             else
             {
-                GameStickyNoteManager.ChangeLayer(Surface.GetRootParent(), OrderInLayer);
+                GameStickyNoteEdit.ChangeLayer(Surface.GetRootParent(), OrderInLayer);
             }
         }
     }
