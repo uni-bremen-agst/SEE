@@ -160,7 +160,7 @@ namespace SEE.UI.Window.CodeWindow
 
         /// <summary>
         /// Holds the desired visible line before <see cref="Start"/> is called, because <see cref="scrollbar"/> will
-        /// be undefined until then.
+        /// be undefined until then. This line is 1-indexed.
         /// </summary>
         private float preStartLine = 1;
 
@@ -210,7 +210,7 @@ namespace SEE.UI.Window.CodeWindow
         /// </summary>
         private float ImmediateVisibleLine
         {
-            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * (lines - 1 - excessLines) : preStartLine;
+            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * (lines - 1 - excessLines) : preStartLine - 1;
             set
             {
                 if (value > lines - 1 || value < 0)
@@ -222,7 +222,7 @@ namespace SEE.UI.Window.CodeWindow
                 // the desired visible line.
                 if (!HasStarted)
                 {
-                    preStartLine = value;
+                    preStartLine = value + 1;
                 }
                 else
                 {
@@ -255,19 +255,21 @@ namespace SEE.UI.Window.CodeWindow
                 throw new UnsupportedTypeException(typeof(CodeWindowValues), valueObject.GetType());
             }
 
-            if (codeValues.Path != null)
+            /// Null cannot be distinguished from the empty string here, because
+            /// <see cref="JsonUtility"/> turns the former into the latter.
+            if (!string.IsNullOrEmpty(codeValues.Path))
             {
                 receivedVisibleLine = codeValues.VisibleLine;
                 EnterFromFileAsync(codeValues.Path).ContinueWith(ScrollToReceivedLine).Forget();
             }
-            else if (codeValues.Text != null)
+            else if (!string.IsNullOrEmpty(codeValues.Text))
             {
-                EnterFromText(codeValues.Text.Split('\n'));
+                EnterFormattedText(codeValues.Text);
                 ScrolledVisibleLine = codeValues.VisibleLine;
             }
             else
             {
-                throw new ArgumentException("Invalid value object. Either FilePath or Text must not be null.");
+                throw new ArgumentException("Invalid value object. Either Path or Text must not be empty.");
             }
             return;
 

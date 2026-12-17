@@ -765,21 +765,6 @@ namespace SEE.UI.Window.PropertyWindow
         {
             // Nothing needs to be done.
         }
-
-        protected override void InitializeFromValueObject(WindowValues valueObject)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override void UpdateFromNetworkValueObject(WindowValues valueObject)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override WindowValues ToValueObject()
-        {
-            throw new NotImplementedException();
-        }
         #endregion
     }
 }
