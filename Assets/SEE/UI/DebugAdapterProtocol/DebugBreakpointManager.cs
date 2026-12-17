@@ -1,12 +1,19 @@
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
     /// <summary>
     /// Manages the breakpoints of all code windows.
     /// </summary>
+    /// <remarks>
+    /// Paths that name the same file share one entry (see <see cref="PathComparer"/>): on Windows,
+    /// paths differing only in case or in '/' versus '\' are the same file. The debug adapter
+    /// replaces all breakpoints of a file with each request, so two entries for one file would
+    /// make the breakpoints of the other entry disappear. Events pass the path of the entry.
+    /// </remarks>
     public static class DebugBreakpointManager
     {
         /// <summary>
@@ -25,9 +32,40 @@ namespace SEE.UI.DebugAdapterProtocol
         public static IReadOnlyDictionary<string, Dictionary<int, SourceBreakpoint>> Breakpoints => breakpoints;
 
         /// <summary>
+        /// Compares paths of breakpoints: '/' and '\' are the same, and on Windows case is ignored.
+        /// </summary>
+        public static IEqualityComparer<string> PathComparer { get; } = new BreakpointPathComparer();
+
+        /// <summary>Whether two breakpoint paths name the same file; see <see cref="PathComparer"/>.</summary>
+        /// <param name="path">A path.</param>
+        /// <param name="other">Another path.</param>
+        /// <returns>Whether they are the same file.</returns>
+        public static bool SamePath(string path, string other) => PathComparer.Equals(path, other);
+
+        /// <summary>
         /// All breakpoints.
         /// </summary>
-        private static readonly Dictionary<string, Dictionary<int, SourceBreakpoint>> breakpoints = new();
+        private static readonly Dictionary<string, Dictionary<int, SourceBreakpoint>> breakpoints = new(PathComparer);
+
+        /// <summary>
+        /// The breakpoints of <paramref name="path"/>, created if needed, and the path of their entry,
+        /// which may differ from <paramref name="path"/> in case or separators.
+        /// </summary>
+        /// <param name="path">The file path.</param>
+        /// <returns>The path of the entry and its breakpoints.</returns>
+        private static (string key, Dictionary<int, SourceBreakpoint> lines) Entry(string path)
+        {
+            foreach (KeyValuePair<string, Dictionary<int, SourceBreakpoint>> entry in breakpoints)
+            {
+                if (SamePath(entry.Key, path))
+                {
+                    return (entry.Key, entry.Value);
+                }
+            }
+            Dictionary<int, SourceBreakpoint> lines = new();
+            breakpoints.Add(path, lines);
+            return (path, lines);
+        }
 
         /// <summary>
         /// Adds a breakpoint.
@@ -37,18 +75,14 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <returns>Whether the breakpoints changed as a result of this call.</returns>
         public static bool AddBreakpoint(string path, int line)
         {
-            if (!breakpoints.ContainsKey(path))
-            {
-                breakpoints.Add(path, new());
-            }
-            Dictionary<int, SourceBreakpoint> fileBreakpoints = breakpoints[path];
+            (string key, Dictionary<int, SourceBreakpoint> fileBreakpoints) = Entry(path);
             if (!fileBreakpoints.ContainsKey(line))
             {
                 fileBreakpoints.Add(line, new SourceBreakpoint()
                 {
                     Line = line,
                 });
-                OnBreakpointAdded?.Invoke(path, line);
+                OnBreakpointAdded?.Invoke(key, line);
                 return true;
             }
             return false;
@@ -62,12 +96,16 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <returns>Whether the breakpoints changed as a result of this call.</returns>
         public static bool RemoveBreakpoint(string path, int line)
         {
-            if (breakpoints.TryGetValue(path, out var fileBreakpoints))
+            foreach ((string key, Dictionary<int, SourceBreakpoint> fileBreakpoints) in breakpoints)
             {
-                if (fileBreakpoints.Remove(line))
+                if (SamePath(key, path))
                 {
-                    OnBreakpointRemoved?.Invoke(path, line);
-                    return true;
+                    if (fileBreakpoints.Remove(line))
+                    {
+                        OnBreakpointRemoved?.Invoke(key, line);
+                        return true;
+                    }
+                    return false;
                 }
             }
             return false;
@@ -99,24 +137,34 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="line">The source code line.</param>
         public static void ToggleBreakpoint(string path, int line)
         {
-            if (!breakpoints.ContainsKey(path))
+            (string key, Dictionary<int, SourceBreakpoint> fileBreakpoints) = Entry(path);
+            if (!fileBreakpoints.ContainsKey(line))
             {
-                breakpoints.Add(path, new()
-            {
-                {line, new SourceBreakpoint(line) }
-            });
-                OnBreakpointAdded(path, line);
-            }
-            else if (!breakpoints[path].ContainsKey(line))
-            {
-                breakpoints[path].Add(line, new SourceBreakpoint(line));
-                OnBreakpointAdded(path, line);
+                fileBreakpoints.Add(line, new SourceBreakpoint(line));
+                OnBreakpointAdded?.Invoke(key, line);
             }
             else
             {
-                breakpoints[path].Remove(line);
-                OnBreakpointRemoved(path, line);
+                fileBreakpoints.Remove(line);
+                OnBreakpointRemoved?.Invoke(key, line);
             }
+        }
+
+        /// <summary>See <see cref="PathComparer"/>.</summary>
+        private sealed class BreakpointPathComparer : IEqualityComparer<string>
+        {
+            /// <summary>Whether file names ignore case, as on Windows.</summary>
+            private static bool IgnoreCase => Path.DirectorySeparatorChar == '\\';
+
+            /// <summary>The comparer for the normalized paths.</summary>
+            private static StringComparer Strings => IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+            /// <summary><paramref name="path"/> with '\' as separator.</summary>
+            private static string Normalize(string path) => path?.Replace('/', '\\');
+
+            public bool Equals(string x, string y) => Strings.Equals(Normalize(x), Normalize(y));
+
+            public int GetHashCode(string path) => path == null ? 0 : Strings.GetHashCode(Normalize(path));
         }
     }
 }

@@ -67,6 +67,20 @@ namespace SEE.Tools.AI
                 result["message"] = "The debug session is starting.";
                 return result;
             }
+            if (!session.Launched)
+            {
+                // Before the launch, IsDebuggeeRunning is false, but nothing has stopped yet.
+                if (session.LaunchError != null)
+                {
+                    result["launch_error"] = session.LaunchError;
+                    result["message"] = $"The debug adapter could not launch the program: {session.LaunchError}";
+                }
+                else
+                {
+                    result["message"] = "The program is being launched. Call debug_status again.";
+                }
+                return result;
+            }
             if (session.ExecutionPending)
             {
                 result["message"] = "A continue or step request is being processed; the state of the previous "
@@ -83,7 +97,14 @@ namespace SEE.Tools.AI
                 return result;
             }
             result["stop_reason"] = session.LastStopReason;
+            result["thread_id"] = session.ThreadId;
             result["state_fetched"] = session.StateFetched;
+            if (session.FetchError != null)
+            {
+                result["fetch_error"] = session.FetchError;
+                result["message"] = $"The debuggee has stopped, but its state is unknown: {session.FetchError}";
+                return result;
+            }
             if (!session.StateFetched)
             {
                 result["message"] = "The debuggee has stopped; its state is still being fetched. Ask again.";
@@ -554,11 +575,13 @@ namespace SEE.Tools.AI
                 return error;
             }
             session.Continue();
+            // The request is sent during the next frames; if it cannot be sent then,
+            // debug_status reports it as last_request_error.
             return new()
             {
                 ["ok"] = true,
-                ["message"] = "Continue sent; the debuggee runs until the next breakpoint. "
-                              + "Call debug_status to see where it stopped."
+                ["message"] = "Continue requested; the debuggee runs until the next breakpoint. "
+                              + "Call debug_status to see where it stopped (or why the request failed)."
             };
         }
 
@@ -591,7 +614,8 @@ namespace SEE.Tools.AI
             return new()
             {
                 ["ok"] = true,
-                ["message"] = $"Step {kind} sent. Call debug_status to see where the debuggee stopped."
+                ["message"] = $"Step {kind} requested. Call debug_status to see where the debuggee stopped "
+                              + "(or why the request failed)."
             };
         }
 
@@ -741,8 +765,10 @@ namespace SEE.Tools.AI
             session = DebugAdapterProtocolManager.ActiveSession;
             error = session == null
                 ? AgentCommandServer.Error("No debug session. Ask the user to start one with the Run button of SEE's debugger.")
-                : !session.IsReady
-                    ? AgentCommandServer.Error("The debug session is still starting.")
+                : !session.IsReady || !session.Launched
+                    ? AgentCommandServer.Error(session.LaunchError != null
+                                                   ? $"The debug adapter could not launch the program: {session.LaunchError}"
+                                                   : "The debug session is still starting.")
                     : session.ExecutionPending
                         ? AgentCommandServer.Error("A continue or step request is still being processed; "
                                                    + "call debug_status until the debuggee has stopped again.")
@@ -764,7 +790,9 @@ namespace SEE.Tools.AI
             }
             if (!session.StateFetched)
             {
-                error = AgentCommandServer.Error("The debuggee has stopped; its state is still being fetched. Ask again.");
+                error = AgentCommandServer.Error(session.FetchError != null
+                                                     ? $"The state of the stop is unknown: {session.FetchError}"
+                                                     : "The debuggee has stopped; its state is still being fetched. Ask again.");
                 return false;
             }
             return true;

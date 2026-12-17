@@ -517,7 +517,8 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="color">The new color.</param>
         private void SetBreakpointColor(string path, int line, Color color)
         {
-            if (FilePath == null || path != FilePath.Replace("/", "\\"))
+            // Same file also if case or separators differ (see DebugBreakpointManager.PathComparer).
+            if (FilePath == null || !DebugBreakpointManager.SamePath(path, FilePath))
             {
                 return;
             }
