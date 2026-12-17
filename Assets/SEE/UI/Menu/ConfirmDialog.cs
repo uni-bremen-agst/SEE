@@ -45,7 +45,8 @@ namespace SEE.UI.Menu
     /// <param name="YesColor">The color of the confirm button. Note that the text will be white, so choose a dark color.</param>
     /// <param name="ShowCloseButton">Whether the dialog's close button should be shown.</param>
     /// <param name="Size">The size of the dialog, for descriptions longer than three lines; null
-    /// keeps the size of the prefab. With a size, the description may also use a smaller font.</param>
+    /// keeps the size of the prefab. With a size, the description is shown completely: if it does
+    /// not fit, it can be scrolled.</param>
     public record ConfirmConfiguration(
         string Description,
         string Title = "Are you sure?",
@@ -205,6 +206,12 @@ namespace SEE.UI.Menu
         private Tweener existingFade;
 
         /// <summary>
+        /// The scroll view around <see cref="Description"/>, or null if the dialog has the
+        /// prefab's size (see <see cref="ConfirmConfiguration.Size"/>).
+        /// </summary>
+        private ScrollRect scrollView;
+
+        /// <summary>
         /// Initializes the dialog.
         /// </summary>
         protected override void StartDesktop()
@@ -244,6 +251,12 @@ namespace SEE.UI.Menu
             }
             Title.text = configuration.Title;
             Description.text = configuration.Description;
+            if (scrollView != null)
+            {
+                // Starts at the beginning of the text.
+                LayoutRebuilder.ForceRebuildLayoutImmediate(Description.rectTransform);
+                scrollView.verticalNormalizedPosition = 1;
+            }
             YesButton.buttonText = configuration.YesText;
             YesButton.UpdateUI();
             NoButton.buttonText = configuration.NoText;
@@ -262,11 +275,12 @@ namespace SEE.UI.Menu
 
         /// <summary>
         /// Makes the dialog <paramref name="size"/> large (at most 90 % of the canvas) and lets the
-        /// description fill the space between the title bar and the buttons, for long texts.
+        /// description fill the space between the title bar and the buttons, in a scroll view, so
+        /// that a long text is shown completely and at a readable size.
         /// </summary>
         /// <remarks>
         /// The prefab gives the description a fixed height that fits three short lines; without
-        /// this, a long text is shrunk to the minimal font size and still overflows over the title.
+        /// this, a long text is shrunk to the minimal font size and still overflows the dialog.
         /// </remarks>
         /// <param name="size">The wanted size in canvas units.</param>
         private void ApplySize(Vector2 size)
@@ -279,12 +293,81 @@ namespace SEE.UI.Menu
             float titleBar = ((RectTransform)Title.transform.parent).rect.height;
             float buttons = ((RectTransform)YesButton.transform.parent).rect.height;
             const float padding = 16;
+            MakeDescriptionScrollable(Mathf.Max(80, size.y - titleBar - buttons - padding));
+        }
+
+        /// <summary>
+        /// Puts <see cref="Description"/> into a scroll view of the given height, with a vertical
+        /// scroll bar that is shown only if the text is longer, and a fixed, readable font size.
+        /// </summary>
+        /// <param name="height">The height of the visible part in canvas units.</param>
+        private void MakeDescriptionScrollable(float height)
+        {
+            if (scrollView != null)
+            {
+                // Shown again with another size.
+                ((RectTransform)scrollView.transform).sizeDelta = new Vector2(scrollView.viewport.sizeDelta.x, height);
+                return;
+            }
+            const float barWidth = 14;
             RectTransform description = Description.rectTransform;
-            description.sizeDelta = new Vector2(description.sizeDelta.x, Mathf.Max(80, size.y - titleBar - buttons - padding));
+            Transform content = description.parent;
+
+            // The viewport takes the description's place in the content's layout group, which
+            // controls the width of its children but not their height.
+            GameObject viewport = new("DescriptionViewport", typeof(RectTransform), typeof(RectMask2D),
+                                      typeof(Image), typeof(ScrollRect));
+            RectTransform viewportRect = (RectTransform)viewport.transform;
+            viewportRect.SetParent(content, false);
+            viewportRect.SetSiblingIndex(description.GetSiblingIndex());
+            viewportRect.sizeDelta = new Vector2(description.sizeDelta.x, height);
+            // Invisible, but receives the scroll wheel also where there is no text.
+            viewport.GetComponent<Image>().color = Color.clear;
+
+            description.SetParent(viewportRect, false);
+            description.anchorMin = new Vector2(0, 1);
+            description.anchorMax = new Vector2(1, 1);
+            description.pivot = new Vector2(0.5f, 1);
+            description.anchoredPosition = Vector2.zero;
+            description.sizeDelta = new Vector2(-barWidth - 6, 0);
+            Description.enableAutoSizing = false;
+            Description.fontSize = 22;
             Description.alignment = TextAlignmentOptions.TopLeft;
-            Description.enableAutoSizing = true;
-            Description.fontSizeMax = 28;
-            Description.fontSizeMin = 20;
+            Description.overflowMode = TextOverflowModes.Overflow;
+            ContentSizeFitter fitter = description.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            GameObject bar = new("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            RectTransform barRect = (RectTransform)bar.transform;
+            barRect.SetParent(viewportRect, false);
+            barRect.anchorMin = new Vector2(1, 0);
+            barRect.anchorMax = new Vector2(1, 1);
+            barRect.pivot = new Vector2(1, 0.5f);
+            barRect.sizeDelta = new Vector2(barWidth, 0);
+            bar.GetComponent<Image>().color = new Color(1, 1, 1, 0.1f);
+            GameObject handle = new("Handle", typeof(RectTransform), typeof(Image));
+            RectTransform handleRect = (RectTransform)handle.transform;
+            handleRect.SetParent(barRect, false);
+            handleRect.anchorMin = Vector2.zero;
+            handleRect.anchorMax = Vector2.one;
+            handleRect.sizeDelta = Vector2.zero;
+            Image handleImage = handle.GetComponent<Image>();
+            handleImage.color = new Color(1, 1, 1, 0.6f);
+            Scrollbar scrollbar = bar.GetComponent<Scrollbar>();
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            scrollbar.handleRect = handleRect;
+            scrollbar.targetGraphic = handleImage;
+
+            ScrollRect scrollRect = viewport.GetComponent<ScrollRect>();
+            scrollRect.content = description;
+            scrollRect.viewport = viewportRect;
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            scrollRect.scrollSensitivity = 30;
+            scrollRect.verticalScrollbar = scrollbar;
+            scrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            scrollView = scrollRect;
         }
 
         /// <summary>

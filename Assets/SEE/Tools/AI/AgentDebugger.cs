@@ -253,7 +253,7 @@ namespace SEE.Tools.AI
             }
             RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
                 "debug_start: the debugger netcoredbg starts this .NET program",
-                CommandLine(programPath, arguments), workingDirectory, null, RunConfirmation.DefaultTimeoutSeconds,
+                CommandLine(programPath, arguments), workingDirectory, null, null, RunConfirmation.DefaultTimeoutSeconds,
                 trusted);
             if (answer != RunConfirmation.Answer.Run)
             {

@@ -163,12 +163,6 @@ namespace SEE.Controls
         /// </summary>
         public bool IsGrabbed { get; private set; }
 
-        /// <summary>
-        /// The synchronizer is attached to this.gameObject, iff it is
-        /// grabbed.
-        /// </summary>
-        public Synchronizer InteractableSynchronizer { get; private set; }
-
         protected virtual void Awake()
         {
             hitColor = Color.green;
@@ -530,11 +524,6 @@ namespace SEE.Controls
             if (isInitiator)
             {
                 new SetGrabNetAction(this, grab).Execute();
-                if (!grab)
-                {
-                    Destroyer.Destroy(InteractableSynchronizer);
-                    InteractableSynchronizer = null;
-                }
             }
         }
 

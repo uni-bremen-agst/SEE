@@ -21,9 +21,11 @@ using SEE.Utils;
 namespace SEE.Tools.AI
 {
     /// <summary>
-    /// The "SEE API" of the Ask SEE plan: a small HTTP server inside SEE that lets an AI agent
-    /// (through the Python MCP server in <c>Tools/SeeMcp</c>) query the loaded code cities and
-    /// trigger the effects of <see cref="AgentCityEffects"/>.
+    /// A small HTTP server inside SEE that implements the Ask SEE API: the commands with which a
+    /// coding agent (e.g. Claude Code) queries the loaded code cities and triggers the effects of
+    /// <see cref="AgentCityEffects"/>. The API is meant for the Python MCP server in
+    /// <c>Tools/SeeMcp</c>, which offers these commands to the agent as tools; it is not meant
+    /// to be called by people or by other parts of SEE.
     ///
     /// Protocol: <c>POST http://127.0.0.1:{Port}/command</c> with the header <c>X-SEE-Agent: 1</c>
     /// and a JSON body <c>{"tool": "focus", "args": {"target": "ContextMenu"}}</c>.
@@ -85,7 +87,7 @@ namespace SEE.Tools.AI
             /// Value of <see cref="State"/>: the request timed out before the command started;
             /// the main thread must skip it.
             /// </summary>
-            internal const int Cancelled = 2;
+            internal const int Canceled = 2;
 
             /// <summary>The parsed request body.</summary>
             internal JObject Request;
@@ -97,7 +99,7 @@ namespace SEE.Tools.AI
             internal readonly ManualResetEventSlim Done = new(false);
 
             /// <summary>
-            /// <see cref="Waiting"/>, <see cref="Started"/> or <see cref="Cancelled"/>. Changed only
+            /// <see cref="Waiting"/>, <see cref="Started"/> or <see cref="Canceled"/>. Changed only
             /// with <see cref="Interlocked.CompareExchange(ref int, int, int)"/>, so the listener
             /// thread (on timeout) and the main thread cannot both claim the same command.
             /// </summary>
@@ -231,7 +233,12 @@ namespace SEE.Tools.AI
 
         #region Background thread
 
-        /// <summary>Accepts requests until <paramref name="httpListener"/> is stopped.</summary>
+        /// <summary>
+        /// Accepts requests until <paramref name="httpListener"/> is stopped. Each request is
+        /// handled on a thread of the thread pool, so that a command that waits for the user
+        /// (<c>confirm_run</c>) does not hold up the commands of other clients, which would time
+        /// out and run later although they were reported as failed.
+        /// </summary>
         /// <param name="httpListener">The listener this thread serves.</param>
         private void Listen(HttpListener httpListener)
         {
@@ -246,14 +253,21 @@ namespace SEE.Tools.AI
                 {
                     break; // listener stopped
                 }
-                try
-                {
-                    Handle(context);
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning($"[{nameof(AgentCommandServer)}] {e.Message}\n");
-                }
+                ThreadPool.QueueUserWorkItem(_ => HandleSafely(context));
+            }
+        }
+
+        /// <summary>Handles one request and logs instead of throwing.</summary>
+        /// <param name="context">The HTTP request and response.</param>
+        private void HandleSafely(HttpListenerContext context)
+        {
+            try
+            {
+                Handle(context);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[{nameof(AgentCommandServer)}] {e.Message}\n");
             }
         }
 
@@ -289,11 +303,11 @@ namespace SEE.Tools.AI
             queue.Enqueue(pending);
             if (!pending.Done.Wait(mainThreadTimeoutMs))
             {
-                if (Interlocked.CompareExchange(ref pending.State, PendingCommand.Cancelled, PendingCommand.Waiting)
+                if (Interlocked.CompareExchange(ref pending.State, PendingCommand.Canceled, PendingCommand.Waiting)
                     == PendingCommand.Waiting)
                 {
                     // Not started yet: it never will be, so the agent's failure report stays true.
-                    Respond(context, 504, Error("SEE did not answer in time, so the command was cancelled. "
+                    Respond(context, 504, Error("SEE did not answer in time, so the command was canceled. "
                                                 + "Is Play mode paused?"));
                     return;
                 }
@@ -368,8 +382,10 @@ namespace SEE.Tools.AI
         /// The command <c>confirm_run</c>: asks the user whether a program may run (see
         /// <see cref="RunConfirmation"/>) and sets the answer of <paramref name="pending"/>.
         /// Arguments: <c>command</c>, <c>working_directory</c>, optionally <c>copy_of</c>,
-        /// <c>requested_by</c> and <c>timeout_s</c>. The answer has <c>run</c> (true only if
-        /// the user pressed Run) and <c>answer</c>: run, cancelled, no_answer or stopped.
+        /// <c>requested_by</c>, <c>timeout_s</c> and <c>probes</c> (the code inserted into the
+        /// program: a list of <c>{file, line, expressions}</c>). The answer has <c>run</c> (true
+        /// only if the user pressed Run), <c>answer</c> (run, cancelled, no_answer or stopped)
+        /// and <c>probes_shown</c>, the number of probes shown in the dialog.
         /// </summary>
         /// <param name="pending">The command, already claimed by the main thread.</param>
         private async UniTaskVoid ConfirmRunAsync(PendingCommand pending)
@@ -384,11 +400,16 @@ namespace SEE.Tools.AI
                     pending.Response = Error("confirm_run needs command and working_directory.");
                     return;
                 }
+                if (!TryReadInsertedCode(args["probes"], out List<RunConfirmation.InsertedCode> insertedCode))
+                {
+                    pending.Response = Error("confirm_run: probes must be a list of {file, line, expressions}.");
+                    return;
+                }
                 string requestedBy = StringArgument(args, "requested_by") ?? "an agent tool";
                 int timeout = IntArgument(args, "timeout_s") ?? RunConfirmation.DefaultTimeoutSeconds;
                 Debug.Log($"[{nameof(AgentCommandServer)}] confirm_run: asking the user to run '{command}' in {directory}\n");
                 RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
-                    requestedBy, command, directory, StringArgument(args, "copy_of"), timeout);
+                    requestedBy, command, directory, StringArgument(args, "copy_of"), insertedCode, timeout);
                 (string name, string message) = answer switch
                 {
                     RunConfirmation.Answer.Run => ("run", "The user allowed the command to run."),
@@ -402,7 +423,8 @@ namespace SEE.Tools.AI
                     ["ok"] = true,
                     ["run"] = answer == RunConfirmation.Answer.Run,
                     ["answer"] = name,
-                    ["message"] = message
+                    ["message"] = message,
+                    ["probes_shown"] = insertedCode.Count
                 };
             }
             catch (Exception e)
@@ -455,6 +477,38 @@ namespace SEE.Tools.AI
             {
                 pending.Done.Set();
             }
+        }
+
+        /// <summary>
+        /// Reads the <c>probes</c> argument of <c>confirm_run</c>: a list of
+        /// <c>{file, line, expressions}</c>; a missing argument is an empty list.
+        /// </summary>
+        /// <param name="token">The argument, or null.</param>
+        /// <param name="insertedCode">The code to show, if the argument is valid.</param>
+        /// <returns>Whether the argument is valid.</returns>
+        internal static bool TryReadInsertedCode(JToken token, out List<RunConfirmation.InsertedCode> insertedCode)
+        {
+            insertedCode = new();
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return true;
+            }
+            if (token is not JArray probes)
+            {
+                return false;
+            }
+            foreach (JToken probe in probes)
+            {
+                if (probe is not JObject entry || entry["file"]?.Type != JTokenType.String
+                    || entry["line"]?.Type != JTokenType.Integer || entry["expressions"] is not JArray expressions
+                    || expressions.Any(expression => expression.Type != JTokenType.String))
+                {
+                    return false;
+                }
+                insertedCode.Add(new((string)entry["file"], (int)entry["line"],
+                                     expressions.Select(expression => (string)expression).ToList()));
+            }
+            return true;
         }
 
         /// <summary>Runs one command.</summary>

@@ -971,17 +971,34 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Ensures that the previous action is executed again after the current action has
-        /// been fully completed (<see cref="IReversibleAction.Progress.Completed"/>) or canceled.
-        /// Additionally, the <see cref="PlayerMenu"/> is updated.
+        /// Marks the given action as originating from the context menu
+        /// and restores the previously selected action after the context-menu
+        /// action has completed or been canceled, unless an explicit action transition has intervened.
         /// </summary>
-        /// <param name="action">The current action which was executed via context menu.</param>
-        /// <param name="previousAction">The previously executed action to be re-executed.</param>
-        private static async UniTask ExecutePreviousActionAsync(IReversibleAction action, ActionStateType previousAction)
+        /// <param name="action">The action initiated through the context menu.</param>
+        /// <param name="previousAction">The action state to restore afterward.</param>
+        /// <returns>A task waiting for the context-menu action to finish or become obsolete.</returns>
+        private static async UniTask ExecutePreviousActionAsync(
+            IReversibleAction action,
+            ActionStateType previousAction)
         {
+            ulong transitionVersion = GlobalActionHistory.ActionTransitionVersion;
+
+            if (action is AbstractPlayerAction playerAction)
+            {
+                playerAction.WasExecutedViaContextMenu = true;
+                playerAction.ActionStateBeforeContextMenu = previousAction;
+            }
+
             await UniTask.WaitUntil(() =>
-                action.CurrentProgress() == IReversibleAction.Progress.Completed
-                || action is AbstractPlayerAction playerAction && playerAction.IsCanceled);
+                GlobalActionHistory.ActionTransitionVersion != transitionVersion
+                || action.CurrentProgress() == IReversibleAction.Progress.Completed
+                || action is AbstractPlayerAction currentAction && currentAction.IsCanceled);
+
+            if (GlobalActionHistory.ActionTransitionVersion != transitionVersion)
+            {
+                return;
+            }
 
             GlobalActionHistory.Execute(previousAction);
             UpdatePlayerMenu();

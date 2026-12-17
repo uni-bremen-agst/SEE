@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using SEE.UserSettings;
+using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -27,15 +28,26 @@ namespace SEEEditor
         /// This scene contains the <see cref="UserSettings"/> component whose
         /// configuration is exported into UserSettings.cfg before the player build
         /// is created.
+        ///
+        /// Player builds created by the Unity Test Runner (recognizable by
+        /// <see cref="BuildOptions.IncludeTestAssemblies"/>) are skipped, because
+        /// they are built from a generated test scene that does not contain a
+        /// <see cref="UserSetting"/> component.
         /// </remarks>
         public void OnPreprocessBuild(BuildReport report)
         {
+            if (report.summary.options.HasFlag(BuildOptions.IncludeTestAssemblies))
+            {
+                Debug.Log("Skipping regeneration of user settings for test player build.\n");
+                return;
+            }
+
             UserSetting userSettings = UserSetting.Instance;
 
             if (userSettings == null)
             {
                 throw new BuildFailedException(
-                    $"Cannot regenerate user settings because no {nameof(UserSetting)} component exists in the currently loaded scene." +
+                    $"Cannot regenerate user settings because no {nameof(UserSetting)} component exists in the currently loaded scene. " +
                     "Open the SEEStart scene before creating a player build.");
             }
 
