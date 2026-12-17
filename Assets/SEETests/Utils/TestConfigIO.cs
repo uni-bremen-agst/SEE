@@ -9,6 +9,7 @@ using SEE.Utils.Config;
 using SEE.Extensions;
 using UnityEngine;
 using SEE.Graphs.Config;
+using SEE.Issues;
 
 namespace SEE.Utils
 {
@@ -662,6 +663,21 @@ namespace SEE.Utils
             AreEqual(expected.MarkerAttributes, actual.MarkerAttributes);
             AreEqual(expected.LabelSettings, actual.LabelSettings);
             AreEqual(expected.TooltipSettings, actual.TooltipSettings);
+            AreEqual(expected.IssueTrackerSettings, actual.IssueTrackerSettings);
+        }
+
+        /// <summary>
+        /// Checks whether the two issue tracker settings <paramref name="expected"/> and
+        /// <paramref name="actual"/> are equal (by value).
+        /// </summary>
+        /// <param name="expected">expected issue tracker settings</param>
+        /// <param name="actual">actual issue tracker settings</param>
+        private static void AreEqual(IssueTrackerSettings expected, IssueTrackerSettings actual)
+        {
+            Assert.That(actual.Kind, Is.EqualTo(expected.Kind));
+            Assert.That(actual.ServerUrl, Is.EqualTo(expected.ServerUrl));
+            Assert.That(actual.Project, Is.EqualTo(expected.Project));
+            Assert.That(actual.JiraIssueType, Is.EqualTo(expected.JiraIssueType));
         }
 
         /// <summary>
@@ -855,6 +871,19 @@ namespace SEE.Utils
             WipeOutMarkerAttributes(city.MarkerAttributes);
             WipeOutLabelSettings(ref city.LabelSettings);
             WipeOutTooltipSettings(city.TooltipSettings);
+            WipeOutIssueTrackerSettings(city.IssueTrackerSettings);
+        }
+
+        /// <summary>
+        /// Wipes out all attributes of <paramref name="settings"/>.
+        /// </summary>
+        /// <param name="settings">to be wiped out</param>
+        private static void WipeOutIssueTrackerSettings(IssueTrackerSettings settings)
+        {
+            settings.Kind = IssueTrackerKind.Jira;
+            settings.ServerUrl = "https://example.atlassian.net";
+            settings.Project = "WIPED";
+            settings.JiraIssueType = "Bug";
         }
 
         /// <summary>

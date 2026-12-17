@@ -19,6 +19,7 @@ using Debug = UnityEngine.Debug;
 using Plane = SEE.Cities.Plane;
 using SEE.GraphElementRefs;
 using SEE.Graphs.Config;
+using SEE.Issues;
 
 namespace SEE.Game.City
 {
@@ -398,6 +399,13 @@ namespace SEE.Game.City
         /// </summary>
         [Tooltip("Settings for the hover tooltip."), TabGroup(TooltipFoldoutGroup), RuntimeTab(TooltipFoldoutGroup)]
         public TooltipSettings TooltipSettings = new();
+
+        /// <summary>
+        /// The issue tracker holding the issues of the project shown by this city.
+        /// </summary>
+        [Tooltip("The issue tracker holding the issues of the project shown by this city."),
+         TabGroup(IssuesFoldoutGroup), RuntimeTab(IssuesFoldoutGroup)]
+        public IssueTrackerSettings IssueTrackerSettings = new();
 
         #region LabelLineMaterial
 
@@ -994,6 +1002,11 @@ namespace SEE.Game.City
         /// Name of the Inspector foldout group for the tooltip settings.
         /// </summary>
         protected const string TooltipFoldoutGroup = "Tooltip";
+
+        /// <summary>
+        /// Name of the Inspector foldout group for the issue tracker settings.
+        /// </summary>
+        protected const string IssuesFoldoutGroup = "Issues";
 
         /// <summary>
         /// The order of the configuration path.

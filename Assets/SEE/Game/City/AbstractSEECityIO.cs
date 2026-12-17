@@ -107,6 +107,10 @@ namespace SEE.Game.City
         /// Label in the configuration file for <see cref="TooltipSettings"/>.
         /// </summary>
         private const string tooltipSettingsLabel = "TooltipSettings";
+        /// <summary>
+        /// Label in the configuration file for <see cref="IssueTrackerSettings"/>.
+        /// </summary>
+        private const string issueTrackerSettingsLabel = "IssueTracker";
         #endregion
 
         /// <summary>
@@ -140,6 +144,7 @@ namespace SEE.Game.City
             MarkerAttributes.Save(writer, markerAttributesLabel);
             LabelSettings.Save(writer, labelSettingsLabel);
             TooltipSettings.Save(writer, tooltipSettingsLabel);
+            IssueTrackerSettings.Save(writer, issueTrackerSettingsLabel);
         }
 
         /// <summary>
@@ -172,6 +177,7 @@ namespace SEE.Game.City
             MarkerAttributes.Restore(attributes, markerAttributesLabel);
             LabelSettings.Restore(attributes, labelSettingsLabel);
             TooltipSettings.Restore(attributes, tooltipSettingsLabel);
+            IssueTrackerSettings.Restore(attributes, issueTrackerSettingsLabel);
         }
     }
 }
