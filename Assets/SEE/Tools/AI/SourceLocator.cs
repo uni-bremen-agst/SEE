@@ -142,7 +142,7 @@ namespace SEE.Tools.AI
                 }
             }
             List<(int score, SourceFile file, AbstractSEECity city)> candidates =
-                Candidates<(SourceFile file, AbstractSEECity city)>(all, absolute != null, out var elsewhere)
+                Candidates(all, absolute != null, out List<(SourceFile file, AbstractSEECity city)> elsewhere)
                     .Select(c => (c.score, c.item.file, c.item.city)).ToList();
 
             if (candidates.Count == 0)

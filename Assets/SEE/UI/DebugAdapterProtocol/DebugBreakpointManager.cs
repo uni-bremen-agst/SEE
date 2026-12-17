@@ -160,10 +160,25 @@ namespace SEE.UI.DebugAdapterProtocol
             private static StringComparer Strings => IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
             /// <summary><paramref name="path"/> with '\' as separator.</summary>
+            /// <param name="path">A path, or null.</param>
+            /// <returns>The path with '\' as separator, or null.</returns>
             private static string Normalize(string path) => path?.Replace('/', '\\');
 
+            /// <summary>
+            /// Whether <paramref name="x"/> and <paramref name="y"/> name the same file: '/' and '\'
+            /// are the same separator, and case is ignored where file names ignore it (Windows).
+            /// </summary>
+            /// <param name="x">A path, or null.</param>
+            /// <param name="y">Another path, or null.</param>
+            /// <returns>Whether both name the same file; true if both are null.</returns>
             public bool Equals(string x, string y) => Strings.Equals(Normalize(x), Normalize(y));
 
+            /// <summary>
+            /// The hash code of <paramref name="path"/>, equal for all paths that
+            /// <see cref="Equals(string, string)"/> considers the same.
+            /// </summary>
+            /// <param name="path">A path, or null.</param>
+            /// <returns>The hash code; 0 for null.</returns>
             public int GetHashCode(string path) => path == null ? 0 : Strings.GetHashCode(Normalize(path));
         }
     }

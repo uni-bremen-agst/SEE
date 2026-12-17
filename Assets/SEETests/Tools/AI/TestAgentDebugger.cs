@@ -1,9 +1,11 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using NUnit.Framework;
-using Newtonsoft.Json.Linq;
 using SEE.UI.DebugAdapterProtocol;
 
 namespace SEE.Tools.AI
@@ -51,7 +53,7 @@ namespace SEE.Tools.AI
             JObject answer = debugger.SetBreakpoint(file, 4, add: true);
             Assert.IsFalse((bool)answer["ok"], (string)answer["message"]);
             StringAssert.Contains("outside", (string)answer["message"]);
-            Assert.IsFalse(DebugBreakpointManager.Breakpoints.TryGetValue(breakpointPath, out var lines)
+            Assert.IsFalse(DebugBreakpointManager.Breakpoints.TryGetValue(breakpointPath, out Dictionary<int, SourceBreakpoint> lines)
                            && lines.ContainsKey(4));
         }
 
