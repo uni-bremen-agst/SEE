@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using SEE.Graphs.Config;
 using SEE.Issues.Trackers;
+using SEE.VCS;
 using Sirenix.OdinInspector;
 using UnityEngine;
 
@@ -47,6 +48,21 @@ namespace SEE.Issues
         /// </summary>
         [Tooltip("The issue type of new issues on Jira, e.g., Task or Bug. Ignored by other issue trackers.")]
         public string JiraIssueType = JiraIssueTracker.DefaultIssueType;
+
+        /// <summary>
+        /// Whether issues are linked to the nodes whose file or name is mentioned in the
+        /// issue (see <see cref="MentionLinkStrategy"/>).
+        /// </summary>
+        [Tooltip("Whether issues are linked to the nodes whose file or name they mention.")]
+        public bool LinkMentions = true;
+
+        /// <summary>
+        /// Whether issues are linked to the files changed by commits that refer to the
+        /// issue (see <see cref="CommitLinkStrategy"/>).
+        /// </summary>
+        [Tooltip("Whether issues are linked to the files changed by commits whose message refers to the issue. "
+            + "Requires a Git repository.")]
+        public bool LinkCommits = false;
 
         /// <summary>
         /// The address of github.com.
@@ -124,6 +140,26 @@ namespace SEE.Issues
         }
 
         /// <summary>
+        /// Returns the strategies for linking issues to nodes selected by these settings.
+        /// </summary>
+        /// <param name="repository">The repository of the project shown by the city, or null
+        /// if there is none. In that case, <see cref="LinkCommits"/> has no effect.</param>
+        /// <returns>The selected strategies; may be empty.</returns>
+        public IList<IIssueLinkStrategy> CreateLinkStrategies(GitRepository repository)
+        {
+            List<IIssueLinkStrategy> result = new();
+            if (LinkMentions)
+            {
+                result.Add(new MentionLinkStrategy());
+            }
+            if (LinkCommits && repository != null)
+            {
+                result.Add(new CommitLinkStrategy(repository));
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Returns the base URL of the GitHub REST API for the GitHub server at
         /// <paramref name="serverUrl"/>: https://api.github.com for github.com, and
         /// SERVER/api/v3 for GitHub Enterprise Server.
@@ -182,6 +218,16 @@ namespace SEE.Issues
         private const string jiraIssueTypeLabel = "JiraIssueType";
 
         /// <summary>
+        /// Label of <see cref="LinkMentions"/> in the configuration file.
+        /// </summary>
+        private const string linkMentionsLabel = "LinkMentions";
+
+        /// <summary>
+        /// Label of <see cref="LinkCommits"/> in the configuration file.
+        /// </summary>
+        private const string linkCommitsLabel = "LinkCommits";
+
+        /// <summary>
         /// Saves the settings in the configuration file using <paramref name="writer"/>
         /// under the given <paramref name="label"/>.
         /// </summary>
@@ -194,6 +240,8 @@ namespace SEE.Issues
             writer.Save(ServerUrl ?? string.Empty, serverUrlLabel);
             writer.Save(Project ?? string.Empty, projectLabel);
             writer.Save(JiraIssueType ?? string.Empty, jiraIssueTypeLabel);
+            writer.Save(LinkMentions, linkMentionsLabel);
+            writer.Save(LinkCommits, linkCommitsLabel);
             writer.EndGroup();
         }
 
@@ -220,6 +268,8 @@ namespace SEE.Issues
             result = ConfigIO.Restore(values, serverUrlLabel, ref ServerUrl) || result;
             result = ConfigIO.Restore(values, projectLabel, ref Project) || result;
             result = ConfigIO.Restore(values, jiraIssueTypeLabel, ref JiraIssueType) || result;
+            result = ConfigIO.Restore(values, linkMentionsLabel, ref LinkMentions) || result;
+            result = ConfigIO.Restore(values, linkCommitsLabel, ref LinkCommits) || result;
             return result;
         }
 

@@ -678,6 +678,8 @@ namespace SEE.Utils
             Assert.That(actual.ServerUrl, Is.EqualTo(expected.ServerUrl));
             Assert.That(actual.Project, Is.EqualTo(expected.Project));
             Assert.That(actual.JiraIssueType, Is.EqualTo(expected.JiraIssueType));
+            Assert.That(actual.LinkMentions, Is.EqualTo(expected.LinkMentions));
+            Assert.That(actual.LinkCommits, Is.EqualTo(expected.LinkCommits));
         }
 
         /// <summary>
@@ -884,6 +886,8 @@ namespace SEE.Utils
             settings.ServerUrl = "https://example.atlassian.net";
             settings.Project = "WIPED";
             settings.JiraIssueType = "Bug";
+            settings.LinkMentions = !settings.LinkMentions;
+            settings.LinkCommits = !settings.LinkCommits;
         }
 
         /// <summary>

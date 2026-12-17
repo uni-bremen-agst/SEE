@@ -4,6 +4,7 @@ using System.IO;
 using NUnit.Framework;
 using SEE.Graphs.Config;
 using SEE.Issues.Trackers;
+using SEE.VCS;
 
 namespace SEE.Issues
 {
@@ -101,6 +102,27 @@ namespace SEE.Issues
 
         #endregion
 
+        #region Link strategies
+
+        [Test]
+        public void TestDefaultLinkStrategies()
+        {
+            Assert.That(new IssueTrackerSettings().CreateLinkStrategies(new GitRepository()),
+                        Has.Count.EqualTo(1).And.All.InstanceOf<MentionLinkStrategy>());
+        }
+
+        [Test]
+        public void TestCommitLinkStrategyNeedsRepository()
+        {
+            IssueTrackerSettings settings = new() { LinkMentions = false, LinkCommits = true };
+
+            Assert.That(settings.CreateLinkStrategies(null), Is.Empty);
+            Assert.That(settings.CreateLinkStrategies(new GitRepository()),
+                        Has.Count.EqualTo(1).And.All.InstanceOf<CommitLinkStrategy>());
+        }
+
+        #endregion
+
         #region Configuration I/O
 
         [Test]
@@ -111,7 +133,9 @@ namespace SEE.Issues
                 Kind = IssueTrackerKind.GitLab,
                 ServerUrl = "https://gitlab.example.org",
                 Project = "team/project",
-                JiraIssueType = "Story"
+                JiraIssueType = "Story",
+                LinkMentions = false,
+                LinkCommits = true
             };
             string filename = Path.GetTempFileName();
             try
@@ -130,6 +154,8 @@ namespace SEE.Issues
                 Assert.AreEqual(saved.ServerUrl, loaded.ServerUrl);
                 Assert.AreEqual(saved.Project, loaded.Project);
                 Assert.AreEqual(saved.JiraIssueType, loaded.JiraIssueType);
+                Assert.That(loaded.LinkMentions, Is.False);
+                Assert.That(loaded.LinkCommits, Is.True);
                 StringAssert.DoesNotContain("Token", File.ReadAllText(filename));
             }
             finally
