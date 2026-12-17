@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -13,11 +14,13 @@ namespace SEE.Tools.AI
 {
     /// <summary>
     /// Asks the user in SEE whether a program that an AI agent wants to start may run, for the
-    /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>).
+    /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>)
+    /// and for <c>debug_start</c>.
     ///
     /// The dialog shows the exact command and its working directory. Parts of the command that
     /// may reach outside the working directory or the computer are shown in red: absolute paths
-    /// outside the working directory, "..", git, download commands and the operators that chain
+    /// outside the working directory and the trusted paths (for <c>debug_start</c>: the debugged
+    /// program and its project), "..", git, download commands and the operators that chain
     /// commands. The highlighting is only a hint; the user decides on the whole command.
     /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
     /// is not run.
@@ -49,8 +52,11 @@ namespace SEE.Tools.AI
         /// <summary>Color of the risky parts of the command.</summary>
         private const string riskColor = "#FF5050";
 
-        /// <summary>The size of the dialog; the prefab's size fits only three short lines.</summary>
-        private static readonly Vector2 dialogSize = new(760, 460);
+        /// <summary>
+        /// The size of the dialog in canvas units (the UI canvas is scaled from 1920 x 1080); the
+        /// prefab's size fits only three short lines.
+        /// </summary>
+        private static readonly Vector2 dialogSize = new(1100, 640);
 
         /// <summary>Cancels the open dialogs; used on the main thread only.</summary>
         private static readonly List<CancellationTokenSource> open = new();
@@ -75,9 +81,11 @@ namespace SEE.Tools.AI
         /// <param name="copyOf">The project folder <paramref name="workingDirectory"/> is a
         /// disposable copy of, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
+        /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
         /// <returns>The answer.</returns>
         internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
-                                                       string copyOf, int timeoutSeconds)
+                                                       string copyOf, int timeoutSeconds,
+                                                       IReadOnlyCollection<string> trusted = null)
         {
             timeoutSeconds = Math.Clamp(timeoutSeconds, 1, MaxTimeoutSeconds);
             using CancellationTokenSource stop = new();
@@ -90,7 +98,7 @@ namespace SEE.Tools.AI
             try
             {
                 ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
-                    Describe(requestedBy, command, workingDirectory, copyOf, timeoutSeconds, IsWindows),
+                    Describe(requestedBy, command, workingDirectory, copyOf, timeoutSeconds, IsWindows, trusted),
                     Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
                 if (result == ConfirmResult.Confirmed)
                 {
@@ -105,6 +113,9 @@ namespace SEE.Tools.AI
                 open.Remove(stop);
             }
         }
+
+        /// <summary>Whether a dialog is open and waits for the user's answer.</summary>
+        internal static bool IsAsking => open.Count > 0;
 
         /// <summary>
         /// Closes all open dialogs without running their commands, e.g. because Ask SEE stopped
@@ -128,14 +139,15 @@ namespace SEE.Tools.AI
         /// <param name="copyOf">The project folder that <paramref name="workingDirectory"/> is a copy of, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
         /// <returns>The rich text.</returns>
         internal static string Describe(string requestedBy, string command, string workingDirectory, string copyOf,
-                                        int timeoutSeconds, bool windows)
+                                        int timeoutSeconds, bool windows, IReadOnlyCollection<string> trusted = null)
         {
             StringBuilder text = new();
             text.Append("The AI agent (").Append(Plain(requestedBy))
                 .Append(") wants to run this command with your user rights:\n\n<b>")
-                .Append(Highlight(command, workingDirectory, windows, out bool risky))
+                .Append(Highlight(command, workingDirectory, windows, out bool risky, trusted))
                 .Append("</b>\n\nin ").Append(Plain(workingDirectory));
             if (!string.IsNullOrEmpty(copyOf))
             {
@@ -158,16 +170,23 @@ namespace SEE.Tools.AI
         /// <param name="workingDirectory">The folder the command runs in; paths inside it are not risky.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <param name="risky">Whether any part is red.</param>
+        /// <param name="trusted">Further files and folders whose paths are not risky, or null.</param>
         /// <returns>The rich text; everything but the color tags is shown literally.</returns>
-        internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky)
+        internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky,
+                                         IReadOnlyCollection<string> trusted = null)
         {
+            List<string> safe = new() { workingDirectory };
+            if (trusted != null)
+            {
+                safe.AddRange(trusted);
+            }
             StringBuilder result = new();
             StringBuilder plain = new();
             risky = false;
             foreach (Match match in part.Matches(command ?? ""))
             {
                 bool isRisky = match.Groups["op"].Success
-                               || (match.Groups["word"].Success && IsRiskyWord(match.Value, workingDirectory, windows));
+                               || (match.Groups["word"].Success && IsRiskyWord(match.Value, safe, windows));
                 if (!isRisky)
                 {
                     plain.Append(match.Value);
@@ -186,13 +205,14 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Whether <paramref name="word"/> (a part of a command without blanks, quotes or
-        /// operators) is a risky program or a path that may lead outside <paramref name="workingDirectory"/>.
+        /// operators) is a risky program or a path that may lead outside <paramref name="safe"/>.
         /// </summary>
         /// <param name="word">The word.</param>
-        /// <param name="workingDirectory">The folder the command runs in.</param>
+        /// <param name="safe">The folder the command runs in and the trusted files and folders;
+        /// null entries are ignored.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <returns>Whether the word is risky.</returns>
-        internal static bool IsRiskyWord(string word, string workingDirectory, bool windows)
+        internal static bool IsRiskyWord(string word, IReadOnlyCollection<string> safe, bool windows)
         {
             string program = word.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? word[..^4] : word;
             if (riskyPrograms.Contains(program))
@@ -210,7 +230,7 @@ namespace SEE.Tools.AI
                 : new[] { word };
             foreach (string candidate in candidates)
             {
-                if (IsAbsolutePath(candidate, windows) && !IsInside(candidate, workingDirectory, windows))
+                if (IsAbsolutePath(candidate, windows) && !safe.Any(folder => IsInside(candidate, folder, windows)))
                 {
                     return true;
                 }
@@ -232,9 +252,9 @@ namespace SEE.Tools.AI
             return path.StartsWith("/") && (!windows || path.IndexOf('/', 1) > 0);
         }
 
-        /// <summary>Whether the absolute <paramref name="path"/> lies inside <paramref name="folder"/>.</summary>
+        /// <summary>Whether the absolute <paramref name="path"/> is <paramref name="folder"/> or lies inside it.</summary>
         /// <param name="path">An absolute path.</param>
-        /// <param name="folder">An absolute folder, or null.</param>
+        /// <param name="folder">An absolute folder or file, or null.</param>
         /// <param name="windows">Whether paths are compared without case.</param>
         /// <returns>Whether it lies inside; false if either cannot be resolved.</returns>
         private static bool IsInside(string path, string folder, bool windows)

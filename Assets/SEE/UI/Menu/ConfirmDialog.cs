@@ -240,9 +240,7 @@ namespace SEE.UI.Menu
             Description.parseCtrlCharacters = false;
             if (configuration.Size.HasValue)
             {
-                // The content below the title bar stretches with the dialog.
-                ((RectTransform)Dialog.transform).sizeDelta = configuration.Size.Value;
-                Description.fontSizeMin = Mathf.Min(Description.fontSizeMin, 12);
+                ApplySize(configuration.Size.Value);
             }
             Title.text = configuration.Title;
             Description.text = configuration.Description;
@@ -260,6 +258,33 @@ namespace SEE.UI.Menu
             Dialog.transform.SetAsLastSibling();
             existingFade?.Kill();
             existingFade = CanvasGroup.DOFade(1f, animationDuration);
+        }
+
+        /// <summary>
+        /// Makes the dialog <paramref name="size"/> large (at most 90 % of the canvas) and lets the
+        /// description fill the space between the title bar and the buttons, for long texts.
+        /// </summary>
+        /// <remarks>
+        /// The prefab gives the description a fixed height that fits three short lines; without
+        /// this, a long text is shrunk to the minimal font size and still overflows over the title.
+        /// </remarks>
+        /// <param name="size">The wanted size in canvas units.</param>
+        private void ApplySize(Vector2 size)
+        {
+            if (Canvas.transform is RectTransform canvas && canvas.rect.width > 0 && canvas.rect.height > 0)
+            {
+                size = Vector2.Min(size, canvas.rect.size * 0.9f);
+            }
+            ((RectTransform)Dialog.transform).sizeDelta = size;
+            float titleBar = ((RectTransform)Title.transform.parent).rect.height;
+            float buttons = ((RectTransform)YesButton.transform.parent).rect.height;
+            const float padding = 16;
+            RectTransform description = Description.rectTransform;
+            description.sizeDelta = new Vector2(description.sizeDelta.x, Mathf.Max(80, size.y - titleBar - buttons - padding));
+            Description.alignment = TextAlignmentOptions.TopLeft;
+            Description.enableAutoSizing = true;
+            Description.fontSizeMax = 28;
+            Description.fontSizeMin = 20;
         }
 
         /// <summary>

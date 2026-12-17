@@ -218,13 +218,22 @@ namespace SEE.Tools.AI
             }
             if (!DebugAdapterInstaller.IsInstalled(adapter))
             {
-                return AgentCommandServer.Error($"The debug adapter netcoredbg is not installed in {adapter.AdapterWorkingDirectory}. "
+                return AgentCommandServer.Error($"The debug adapter netcoredbg is found neither in {adapter.AdapterWorkingDirectory} nor on PATH. "
                                                 + "Call debug_install_adapter; SEE then asks the user for consent.");
             }
 
+            // The program and the project of its city are what the user debugs: red there would be
+            // shown for every debug_start and so mean nothing.
+            AbstractSEECity programCity = CityContaining(programPath);
+            List<string> trusted = new() { programPath };
+            if (programCity != null)
+            {
+                trusted.Add(SourceLocator.SourceDirectoryOf(programCity));
+            }
             RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
                 "debug_start: the debugger netcoredbg starts this .NET program",
-                CommandLine(programPath, arguments), workingDirectory, null, RunConfirmation.DefaultTimeoutSeconds);
+                CommandLine(programPath, arguments), workingDirectory, null, RunConfirmation.DefaultTimeoutSeconds,
+                trusted);
             if (answer != RunConfirmation.Answer.Run)
             {
                 (string name, string reason) = answer switch
@@ -274,7 +283,7 @@ namespace SEE.Tools.AI
             NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
             if (DebugAdapterInstaller.IsInstalled(adapter))
             {
-                return new() { ["ok"] = true, ["message"] = $"netcoredbg is already installed in {adapter.AdapterWorkingDirectory}." };
+                return new() { ["ok"] = true, ["message"] = $"netcoredbg is already installed: {adapter.AdapterExecutablePath()}." };
             }
             if (!DebugAdapterInstaller.IsBusy)
             {

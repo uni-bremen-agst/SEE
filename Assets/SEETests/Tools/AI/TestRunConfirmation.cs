@@ -13,9 +13,9 @@ namespace SEE.Tools.AI
         private const string copy = @"C:\Temp\see-probe-1\worktree\App";
 
         /// <summary>The parts of <paramref name="command"/> shown in red.</summary>
-        private static string[] RedParts(string command, bool windows = true)
+        private static string[] RedParts(string command, bool windows = true, string[] trusted = null)
         {
-            string text = RunConfirmation.Highlight(command, copy, windows, out _);
+            string text = RunConfirmation.Highlight(command, copy, windows, out _, trusted);
             System.Collections.Generic.List<string> red = new();
             foreach (System.Text.RegularExpressions.Match match in
                      System.Text.RegularExpressions.Regex.Matches(text, "<color=[^>]+><noparse>(.*?)</noparse></color>"))
@@ -32,6 +32,24 @@ namespace SEE.Tools.AI
             RunConfirmation.Highlight("dotnet run --project App.csproj", copy, true, out bool risky);
             Assert.IsFalse(risky);
             CollectionAssert.IsEmpty(RedParts("python app.py /v"));
+        }
+
+        /// <summary>
+        /// For debug_start, the debugged program and its project are trusted and not red;
+        /// other absolute paths still are.
+        /// </summary>
+        [Test]
+        public void TrustedProgramAndProjectAreNotRed()
+        {
+            const string program = @"C:\SEE\debug-demo\bin\Debug\net8.0\DebugDemo.dll";
+            string[] trusted = { program, @"C:\SEE\debug-demo" };
+            CollectionAssert.IsEmpty(RedParts(program + @" C:\SEE\debug-demo\input.txt", trusted: trusted));
+            CollectionAssert.AreEqual(new[] { @"C:\Users\me\secret.txt" },
+                                      RedParts(program + @" C:\Users\me\secret.txt", trusted: trusted));
+            // A trusted file does not trust its siblings, and a prefix is no parent folder.
+            CollectionAssert.AreEqual(new[] { @"C:\SEE\debug-demo\bin\Debug\net8.0\Other.dll", @"C:\SEE\debug-demo2\x" },
+                                      RedParts(@"C:\SEE\debug-demo\bin\Debug\net8.0\Other.dll C:\SEE\debug-demo2\x",
+                                               trusted: new[] { program }));
         }
 
         /// <summary>The operators that chain commands are red.</summary>

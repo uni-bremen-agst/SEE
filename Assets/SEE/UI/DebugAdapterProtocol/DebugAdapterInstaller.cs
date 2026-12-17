@@ -42,11 +42,13 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <summary>Whether the dialog is open or an installation runs.</summary>
         internal static bool IsBusy => State is InstallState.AwaitingConsent or InstallState.Installing;
 
-        /// <summary>Whether the executable of <paramref name="adapter"/> exists.</summary>
+        /// <summary>
+        /// Whether the executable of <paramref name="adapter"/> exists: in its folder or on PATH
+        /// (see <see cref="DebugAdapter.DebugAdapter.AdapterExecutablePath"/>).
+        /// </summary>
         /// <param name="adapter">The adapter.</param>
         /// <returns>Whether it is installed.</returns>
-        internal static bool IsInstalled(DebugAdapter.DebugAdapter adapter) =>
-            File.Exists(Path.Combine(adapter.AdapterWorkingDirectory, adapter.AdapterFileName));
+        internal static bool IsInstalled(DebugAdapter.DebugAdapter adapter) => adapter.AdapterExecutablePath() != null;
 
         /// <summary>
         /// Asks the user whether to install netcoredbg and installs it if they agree. Does nothing
@@ -59,7 +61,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             if (IsInstalled(adapter))
             {
-                Finish(InstallState.Installed, $"netcoredbg is installed in {adapter.AdapterWorkingDirectory}.");
+                Finish(InstallState.Installed, $"netcoredbg is installed: {adapter.AdapterExecutablePath()}.");
                 return true;
             }
             if (IsBusy)
