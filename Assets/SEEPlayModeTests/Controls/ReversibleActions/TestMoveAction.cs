@@ -1,12 +1,16 @@
 ﻿using NUnit.Framework;
+using SEE.Controls.Interactables;
+using SEE.Controls.Modifiers;
 using SEE.Game;
 using SEE.Game.City;
 using SEE.Game.CityRendering;
 using SEE.Game.Operator;
 using SEE.GraphElementRefs;
 using SEE.Graphs;
+using SEE.Graphs.Reflexion;
 using SEE.Net;
 using SEE.ReversibleActionHistory;
+using SEE.SceneManipulation;
 using SEE.UI;
 using SEE.Utils;
 using SEE.XR;
@@ -22,7 +26,7 @@ namespace SEE.Controls.ReversibleActions
 {
     /// <summary>
     /// Verifies the history effects of the production move action without requiring mouse input or a network host.
-    /// Transform changes simulate the result of moving a node; raycasting and graph reparenting are not exercised.
+    /// Most tests simulate transform changes; recreation tests exercise production graph reparenting and mapping.
     /// </summary>
     [TestFixture]
     internal sealed class TestMoveAction : TestUI
@@ -479,6 +483,175 @@ namespace SEE.Controls.ReversibleActions
                 }
                 UnityEngine.Object.Destroy(cityObject);
                 UnityEngine.Object.Destroy(networkManagerObject);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that Undo and Redo restore reflexion mappings even after the moved node is recreated.
+        /// </summary>
+        /// <returns>An enumerator waiting for city initialization, node recreation, and movement.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RedoRestoresRecreatedNodeReflexionMapping()
+        {
+            const string nodeType = "Class";
+            string nodeID = System.Guid.NewGuid().ToString();
+            Vector3 originalPosition = node.transform.position;
+            Vector3 targetPosition = originalPosition + Vector3.right;
+            GameObject cityObject = null;
+            GameObject networkManagerObject = null;
+
+            try
+            {
+                UnityEngine.Object.Destroy(node);
+                yield return null;
+
+                cityObject = new GameObject("Reflexion move test city") { tag = Tags.CodeCity };
+                SEEReflexionCity city = cityObject.AddComponent<SEEReflexionCity>();
+                city.NodeTypes[nodeType] = new VisualNodeAttributes();
+                city.EdgeLayoutSettings.Kind = EdgeLayoutKind.None;
+                city.BaseAnimationDuration = 0.1f;
+                city.LabelSettings.Show = false;
+                yield return null;
+
+                Graph implementation = new("", "Test implementation");
+                Node implementationParent = new() { ID = parent.name, Type = nodeType };
+                Node movedNode = new() { ID = nodeID, Type = nodeType, SourceName = "Moved node" };
+                implementation.AddNode(implementationParent);
+                implementation.AddNode(movedNode);
+                implementationParent.AddChild(movedNode);
+
+                Graph architecture = new("", "Test architecture");
+                Node architectureTarget = new() { ID = otherParent.name, Type = nodeType };
+                architecture.AddNode(architectureTarget);
+
+                ReflexionGraph graph = new(implementation, architecture, new Graph("", "Test mapping"));
+                graph.FinalizeNodeHierarchy();
+                graph.RunAnalysis();
+
+                // The reflexion constructor copies its input graphs.
+                implementationParent = graph.GetNode(parent.name);
+                architectureTarget = graph.GetNode(otherParent.name);
+                movedNode = graph.GetNode(nodeID);
+
+                FieldInfo loadedGraphField = typeof(SEECity).GetField("loadedGraph", privateInstance);
+                Assert.That(loadedGraphField, Is.Not.Null);
+                loadedGraphField.SetValue(city, graph);
+                Assert.That(city.ReflexionGraph, Is.SameAs(graph));
+
+                parent.tag = Tags.Node;
+                parent.AddComponent<NodeRef>().Value = implementationParent;
+                parent.transform.SetParent(cityObject.transform, false);
+                otherParent.tag = Tags.Node;
+                otherParent.AddComponent<NodeRef>().Value = architectureTarget;
+                otherParent.transform.SetParent(cityObject.transform, false);
+
+                GraphRenderer renderer = new(city, graph);
+                node = renderer.DrawNode(movedNode);
+                node.transform.SetParent(parent.transform, false);
+                node.transform.position = originalPosition;
+                Portal.SetInfinitePortal(node);
+                yield return null;
+
+                // Initialize the label operator without requiring a local player or laser pointer.
+                node.GetComponent<ShowLabel>().On();
+
+                if (NetworkManager.Singleton == null)
+                {
+                    networkManagerObject = new GameObject("NetworkManager");
+                    networkManagerObject.AddComponent<NetworkManager>();
+                }
+                Assert.That(NetworkManager.Singleton.IsListening, Is.False);
+
+                ExpectOfflineMoveBroadcasts(2);
+                MoveAction move = PrepareMove();
+
+                // Simulate placement without raycasting, but use the actual reflexion mapper.
+                ReflexionMapper.SetParent(node, otherParent);
+                node.GetComponent<NodeOperator>().MoveTo(targetPosition, 0f);
+                InvokeMoveMethod(move, "ReportMovement", originalPosition, parent.transform);
+                ExpectOfflineMoveBroadcasts(1);
+                Assert.That(FinishMovement(move), Is.True);
+
+                Assert.That(node.transform.parent, Is.SameAs(otherParent.transform));
+                Assert.That(movedNode.Parent, Is.SameAs(implementationParent));
+                Assert.That(graph.IsExplicitlyMapped(movedNode), Is.True);
+                Assert.That(graph.MapsTo(movedNode), Is.SameAs(architectureTarget));
+
+                ExpectOfflineMoveBroadcasts(2);
+                move.Undo();
+
+                Assert.That(node.transform.parent, Is.SameAs(parent.transform));
+                Assert.That(movedNode.Parent, Is.SameAs(implementationParent));
+                Assert.That(graph.IsExplicitlyMapped(movedNode), Is.False);
+                Assert.That(graph.MapsTo(movedNode), Is.Null);
+                yield return new WaitForSeconds(0.3f);
+                Assert.That(Vector3.Distance(node.transform.position, originalPosition), Is.LessThan(0.001f));
+
+                // Simulate undoing and redoing the creation while keeping the move in history.
+                graph.RemoveNode(movedNode);
+                Destroyer.Destroy(node);
+                yield return null;
+                Assert.That(node == null, Is.True);
+
+                Node recreated = new() { ID = nodeID, Type = nodeType, SourceName = "Moved node" };
+                graph.AddToImplementation(recreated);
+                graph.AddChild(recreated, implementationParent);
+                graph.FinalizeNodeHierarchy();
+
+                node = renderer.DrawNode(recreated);
+                node.transform.SetParent(parent.transform, false);
+                node.transform.position = originalPosition;
+                Portal.SetInfinitePortal(node);
+                yield return null;
+
+                Assert.That(graph.IsExplicitlyMapped(recreated), Is.False);
+
+                ExpectOfflineMoveBroadcasts(2);
+                move.Redo();
+
+                Assert.That(node.GetComponent<NodeOperator>().TargetPosition, Is.EqualTo(targetPosition));
+                Assert.That(node.transform.parent, Is.SameAs(otherParent.transform));
+                Assert.That(recreated.Parent, Is.SameAs(implementationParent));
+                Assert.That(graph.IsExplicitlyMapped(recreated), Is.True);
+                Assert.That(graph.MapsTo(recreated), Is.SameAs(architectureTarget));
+                yield return new WaitForSeconds(0.3f);
+                Assert.That(Vector3.Distance(node.transform.position, targetPosition), Is.LessThan(0.001f));
+            }
+            finally
+            {
+                if (node != null)
+                {
+                    if (node.TryGetComponent(out InteractableObject interactable) && interactable.IsGrabbed)
+                    {
+                        interactable.SetGrab(false, false);
+                    }
+                    Destroyer.Destroy(node);
+                    node = null;
+                }
+                Destroyer.Destroy(cityObject);
+                UnityEngine.Object.Destroy(networkManagerObject);
+            }
+        }
+
+        /// <summary>
+        /// Expects the network errors produced by the specified number of offline broadcasts.
+        /// The current lazy network lookup logs a missing server only on its first invocation.
+        /// </summary>
+        /// <param name="count">Number of broadcasts made by the next operation.</param>
+        private static void ExpectOfflineMoveBroadcasts(int count)
+        {
+            if (!Network.ActionNetworkInst.IsValueCreated)
+            {
+                LogAssert.Expect(LogType.Error, new Regex("There is no game object named Server"));
+            }
+            else if (Network.ActionNetworkInst.Value != null)
+            {
+                const string message = "Rpc methods can only be invoked after starting the NetworkManager!";
+                for (int i = 0; i < count; i++)
+                {
+                    LogAssert.Expect(LogType.Error, message);
+                }
             }
         }
 

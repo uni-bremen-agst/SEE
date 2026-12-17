@@ -1,4 +1,5 @@
 ﻿using SEE.Extensions;
+using SEE.Factories;
 using SEE.Game.Operator;
 using SEE.GraphElementRefs;
 using UnityEngine;
@@ -56,20 +57,21 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Stops the selection effects if the graph element still has an active operator.
+        /// Stops blinking if the graph element still has an active operator and clears edge data flow
+        /// if the edge renderer is still available.
         /// </summary>
         protected override void Unhighlight()
         {
             // During destruction, the operator may already have released its animation state.
-            if (!TryGetComponent(out GraphElementOperator op) || !op.isActiveAndEnabled)
+            if (TryGetComponent(out GraphElementOperator op) && op.isActiveAndEnabled)
             {
-                return;
+                op.Blink(0);
             }
 
-            op.Blink(0);
-            if (op is EdgeOperator eop)
+            // Edge data flow is controlled by the material, independently of the operator's animation state.
+            if (gameObject.IsEdge() && TryGetComponent(out MeshRenderer meshRenderer))
             {
-                eop.AnimateDataFlow(false);
+                EdgeMaterial.SetEdgeFlow(meshRenderer.material, false);
             }
         }
     }
