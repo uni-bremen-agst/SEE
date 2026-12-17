@@ -135,32 +135,5 @@ namespace SEE.UI.Window.SnapshotsWindow
         {
             // Intentionally left empty - nothing to do, when the window is resized.
         }
-
-        /// <summary>
-        /// Converts the window data into <see cref="WindowValues"/>
-        /// </summary>
-        /// <returns>The resulting <see cref="WindowValues"/> object.</returns>
-        public override WindowValues ToValueObject()
-        {
-            return new WindowValues(Title, gameObject.name);
-        }
-
-        /// <summary>
-        /// Updates the current window with the data from a <see cref="WindowValues"/> network object.
-        /// </summary>
-        /// <param name="valueObject">The <see cref="WindowValues"/> to update.</param>
-        public override void UpdateFromNetworkValueObject(WindowValues valueObject)
-        {
-            Title = valueObject.Title;
-        }
-
-        /// <summary>
-        /// Initializes the window from a <see cref="WindowValues"/> object.
-        /// </summary>
-        /// <param name="valueObject">The <see cref="WindowValues"/> to initialize from.</param>
-        protected override void InitializeFromValueObject(WindowValues valueObject)
-        {
-            Title = valueObject.Title;
-        }
     }
 }

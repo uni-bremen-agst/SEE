@@ -84,6 +84,7 @@ namespace SEE.UI.Window
             codeWindow.EnterFromText(new[] { "first", "second", "third" });
             codeWindow.ScrolledVisibleLine = 2;
             codeWindow.FilePath = "some/directory/Shared.cs";
+            Assert.That(CodeValues(codeWindow).VisibleLine, Is.EqualTo(2));
 
             AssertRoundTripKeepsValues(codeWindow);
         }

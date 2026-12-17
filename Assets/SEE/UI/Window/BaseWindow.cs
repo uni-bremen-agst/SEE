@@ -36,6 +36,12 @@ namespace SEE.UI.Window
         }
 
         /// <summary>
+        /// Whether this window was re-created from the window of another player. Such a window
+        /// is controlled by that player and must not be used as a window of the local player.
+        /// </summary>
+        public bool IsRemote { get; private set; }
+
+        /// <summary>
         /// Resolution of the window.
         /// </summary>
         protected Vector2 Resolution = new(900, 500);
@@ -123,10 +129,15 @@ namespace SEE.UI.Window
         ///
         /// </summary>
         /// <param name="valueObject">The window value object whose values shall be used.</param>
+        /// <exception cref="NotSupportedException">If this type of window cannot be shared.</exception>
         /// <remarks>
         /// <see cref="Start"/> has not been called at this point.
+        /// Must be overridden by windows that can be shared (see <see cref="ToValueObject"/>).
         /// </remarks>
-        protected abstract void InitializeFromValueObject(WindowValues valueObject);
+        protected virtual void InitializeFromValueObject(WindowValues valueObject)
+        {
+            throw new NotSupportedException($"{GetType()} cannot be shared.");
+        }
 
         /// <summary>
         /// Updates this window from the values given in the <paramref name="valueObject"/>, which is a value object
@@ -137,55 +148,62 @@ namespace SEE.UI.Window
         ///
         /// </summary>
         /// <param name="valueObject">The window value object whose updated values shall be used.</param>
+        /// <exception cref="NotSupportedException">If this type of window cannot be shared.</exception>
+        /// <remarks>Must be overridden by windows that can be shared (see <see cref="ToValueObject"/>).</remarks>
         /// <example>
         /// For example, the code windows only take into account the visible line here, which changes when another
         /// player scrolls through the code window and which must always be updated.
         /// It does not take into account things like the title or the path to the source code file, as these cannot
         /// change and would use unnecessary resource to update to (e.g., having to re-read the file).
         /// </example>
-        public abstract void UpdateFromNetworkValueObject(WindowValues valueObject);
+        public virtual void UpdateFromNetworkValueObject(WindowValues valueObject)
+        {
+            throw new NotSupportedException($"{GetType()} cannot be shared.");
+        }
 
         /// <summary>
-        /// Recreates a window from the given <paramref name="valueObject"/> and attaches it to
-        /// the GameObject <paramref name="attachTo"/>.
+        /// Recreates the window of another player from the given <paramref name="valueObject"/>,
+        /// which determines the type of the window. The window is attached to the graph element
+        /// specified in <paramref name="valueObject"/>.
         /// </summary>
         /// <param name="valueObject">The value object from which the window should be constructed.</param>
-        /// <param name="attachTo">The game object the window should be attached to. If null,
-        /// the game object will be attached to the game object with the name specified in the value object.</param>
+        /// <param name="fallback">The game object the window is attached to if the graph element
+        /// specified in <paramref name="valueObject"/> does not exist for the local player.</param>
         /// <returns>The newly re-constructed window.</returns>
-        /// <exception cref="InvalidOperationException">If both <paramref name="attachTo"/> is null
-        /// and the game object specified in <paramref name="valueObject"/> can't be found.</exception>
-        public static BaseWindow FromValueObject<T>(WindowValues valueObject, GameObject attachTo = null)
-            where T : BaseWindow
+        /// <exception cref="UnsupportedTypeException">If <paramref name="valueObject"/> does not
+        /// describe a window that can be shared.</exception>
+        public static BaseWindow FromValueObject(WindowValues valueObject, GameObject fallback)
         {
+            GameObject attachTo = string.IsNullOrEmpty(valueObject.AttachedTo)
+                ? null : GraphElementIDMap.Find(valueObject.AttachedTo);
             if (attachTo == null)
             {
-                attachTo = GraphElementIDMap.Find(valueObject.AttachedTo);
-                if (attachTo == null)
-                {
-                    throw new InvalidOperationException($"GameObject with name {attachTo} could not be found.\n");
-                }
+                attachTo = fallback;
             }
 
-            T window = attachTo.AddComponent<T>();
+            BaseWindow window = SharedWindow.AddWindow(valueObject, attachTo);
+            window.IsRemote = true;
             window.Title = valueObject.Title;
             window.InitializeFromValueObject(valueObject);
             return window;
         }
 
         /// <summary>
-        /// Generates and returns a value object for this window.
+        /// Generates and returns a value object for this window, or null if this window
+        /// cannot be shared with other players, which is the default.
         /// </summary>
-        /// <returns>The newly created window value object, matching this class.</returns>
-        public abstract WindowValues ToValueObject();
+        /// <returns>The newly created window value object, matching this class, or null.</returns>
+        /// <remarks>The type of the value object must be registered in <see cref="SharedWindow"/>.</remarks>
+        public virtual WindowValues ToValueObject() => null;
     }
 
     /// <summary>
     /// Represents the values of a window needed to re-create its content.
     /// Used for serialization when sending a window over the network.
+    /// There is one subclass for each type of window that can be shared (see <see cref="SharedWindow"/>).
     /// </summary>
     [Serializable]
-    public class WindowValues
+    public abstract class WindowValues
     {
         /// <summary>
         /// Title of the window.

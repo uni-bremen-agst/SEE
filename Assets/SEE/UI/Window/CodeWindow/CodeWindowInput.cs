@@ -412,6 +412,21 @@ namespace SEE.UI.Window.CodeWindow
         }
 
         /// <summary>
+        /// Populates the code window with the content of another code window, that is, with a text which
+        /// already contains line numbers and rich-text tags. This will overwrite any existing text.
+        /// </summary>
+        /// <param name="formattedText">The <see cref="text"/> of the other code window. Must not be empty or null.</param>
+        private void EnterFormattedText(string formattedText)
+        {
+            text = formattedText;
+            /// <see cref="EnterFromText"/> terminates lines by newlines, while
+            /// <see cref="EnterFromTokens"/> separates them by newlines.
+            lines = text.Count(x => x == '\n') + (text.EndsWith('\n') ? 0 : 1);
+            neededPadding = $"{lines}".Length;
+            ExpandedTabs.Clear();
+        }
+
+        /// <summary>
         /// Populates the code window with the syntax-highlighted contents of the given file.
         /// This will overwrite any existing text.
         /// Syntax-highlighting will be done using the LSP, or Antlr if LSP is not configured for this code city.

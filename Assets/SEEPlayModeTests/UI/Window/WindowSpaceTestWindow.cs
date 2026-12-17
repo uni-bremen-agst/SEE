@@ -1,5 +1,4 @@
 ﻿
-using System;
 using UnityEngine;
 
 namespace SEE.UI.Window
@@ -8,6 +7,7 @@ namespace SEE.UI.Window
     /// Provides a minimal window for PlayMode tests of WindowSpace.
     /// Unlike regular SEE windows, this component does not instantiate
     /// the BaseWindow prefab or initialize unrelated game systems.
+    /// It cannot be shared with other players.
     /// </summary>
     public sealed class WindowSpaceTestWindow : BaseWindow
     {
@@ -29,52 +29,6 @@ namespace SEE.UI.Window
         /// </summary>
         public override void RebuildLayout()
         {
-        }
-
-        /// <summary>
-        /// Initializes a window from serialized values.
-        /// This operation is not supported by the test window.
-        /// </summary>
-        /// <param name="valueObject">The serialized window values.</param>
-        /// <exception cref="NotSupportedException">
-        /// Always thrown because the test window does not support serialization.
-        /// </exception>
-        protected override void InitializeFromValueObject(
-            WindowValues valueObject)
-        {
-            throw new NotSupportedException(
-                "The test window does not support deserialization.");
-        }
-
-        /// <summary>
-        /// Updates a window from values received over the network.
-        /// This operation is not supported by the test window.
-        /// </summary>
-        /// <param name="valueObject">The received window values.</param>
-        /// <exception cref="NotSupportedException">
-        /// Always thrown because the test window does not support networking.
-        /// </exception>
-        public override void UpdateFromNetworkValueObject(
-            WindowValues valueObject)
-        {
-            throw new NotSupportedException(
-                "The test window does not support network updates.");
-        }
-
-        /// <summary>
-        /// Converts the window into serialized values.
-        /// This operation is not supported by the test window.
-        /// </summary>
-        /// <returns>
-        /// No value is returned because serialization is unsupported.
-        /// </returns>
-        /// <exception cref="NotSupportedException">
-        /// Always thrown because the test window does not support serialization.
-        /// </exception>
-        public override WindowValues ToValueObject()
-        {
-            throw new NotSupportedException(
-                "The test window does not support serialization.");
         }
     }
 }
