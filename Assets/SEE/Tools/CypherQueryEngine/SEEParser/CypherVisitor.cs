@@ -658,10 +658,6 @@ namespace Cypher
 
         public override ASTNode VisitPropertyPostfix([NotNull] PropertyPostfixContext context)
         {
-            foreach (var child in context.children)
-            {
-
-            }
             return base.VisitPropertyPostfix(context);
         }
 
