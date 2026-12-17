@@ -218,7 +218,6 @@ namespace SEE.UI.Window.PropertyWindow
                         List<ExtractedResult<string>> results = Process.ExtractAll(description, codeBlocks, (s) => s).ToList();
                         Debug.Log($"Result >{FuzzyScoreThreshold}:{results.Where(x => x.Score > FuzzyScoreThreshold).Count()} ");
                         int indexLoop = 0;
-                        List<StudyDataManager.Highlighted> studyDataList = new List<StudyDataManager.Highlighted>();
                         foreach (ExtractedResult<string> a in results.Where(x => x.Score > FuzzyScoreThreshold).OrderByDescending(x => x.Score)) //Descending
                         {
 
@@ -231,21 +230,18 @@ namespace SEE.UI.Window.PropertyWindow
                             {
                                 interactable.gameObject.Operator().Highlight(duration: 10);
                                 interactable.SetSelect(true, false); // wird automatisch zu SelectedObjects hinzugefügt
-                                studyDataList.Add(new StudyDataManager.Highlighted() { date = DateTime.Now.ToString(), Blockname = a.Value, groupID = indexBlockHighligbt });
                             }
                             indexLoop++;
                             if (indexLoop >= maxFuzzyResult)
                                 break;
                         }
-                        StudyDataManager.SaveAppend(studyDataList);
                         indexBlockHighligbt++;
                         codeBlocks.Clear();
                     }
                 }
-
             }
-
         }
+
         // Rekusiver aufruf, um alle unterebenen in der GUI anzeigen zu können.
         object ParseJArrayToken(JToken token)
         {
