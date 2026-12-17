@@ -1,4 +1,10 @@
 ﻿using Cysharp.Threading.Tasks;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Unity.Collections;
+using Unity.Netcode;
+using UnityEngine;
 using SEE.Cities;
 using SEE.Controls.Interactables;
 using SEE.Extensions;
@@ -11,12 +17,6 @@ using SEE.Net.Actions.Table;
 using SEE.Net.Util;
 using SEE.UserSettings;
 using SEE.Utils;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using Unity.Collections;
-using Unity.Netcode;
-using UnityEngine;
 
 namespace SEE.Net
 {

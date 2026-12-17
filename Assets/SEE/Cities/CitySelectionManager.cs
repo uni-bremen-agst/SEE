@@ -1,4 +1,6 @@
 ﻿using Cysharp.Threading.Tasks;
+using UnityEngine;
+using Unity.Netcode;
 using SEE.Game;
 using SEE.Game.City;
 using SEE.Gizmos;
@@ -7,8 +9,6 @@ using SEE.Net.Actions.City;
 using SEE.UI.Notification;
 using SEE.UI.PropertyDialog.CitySelection;
 using SEE.Utils;
-using UnityEngine;
-using Unity.Netcode;
 using SEE.Controls.KeyActions;
 
 namespace SEE.Cities

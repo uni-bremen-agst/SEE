@@ -1,11 +1,5 @@
 using Michsky.MUIP;
 using NUnit.Framework;
-using SEE.Extensions;
-using SEE.Game.City;
-using SEE.Tools.OpenTelemetry;
-using SEE.UI;
-using SEE.UI.RuntimeConfigMenu;
-using SEE.UserSettings;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -16,6 +10,12 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Tools.OpenTelemetry;
+using SEE.UI;
+using SEE.UI.RuntimeConfigMenu;
+using SEE.UserSettings;
 
 /// <summary>
 /// Tests for SEE networking.

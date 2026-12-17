@@ -1,13 +1,13 @@
 ﻿using NUnit.Framework;
 using NUnit.Framework.Interfaces;
-using SEE.Net.Util;
-using SEE.Utils;
 using System;
 using System.Collections;
 using System.IO;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.TestTools;
+using SEE.Net.Util;
+using SEE.Utils;
 
 namespace SEE.Net
 {

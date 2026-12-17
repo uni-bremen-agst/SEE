@@ -1,14 +1,14 @@
-﻿using SEE.Audio;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using UnityEngine.Assertions;
+using SEE.Audio;
 using SEE.Game;
 using SEE.Game.Avatars;
 using SEE.Net.Actions;
 using SEE.UserSettings;
 using SEE.Utils;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using UnityEngine;
-using UnityEngine.Assertions;
 
 namespace SEE.Controls.Interactables
 {

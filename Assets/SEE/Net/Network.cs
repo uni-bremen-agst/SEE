@@ -1,12 +1,4 @@
-
 using Cysharp.Threading.Tasks;
-using SEE.Extensions;
-using SEE.Game.City;
-using SEE.Graphs.Config;
-using SEE.Tools.OpenTelemetry;
-using SEE.UI.Notification;
-using SEE.UserSettings;
-using SEE.Utils;
 using Sirenix.OdinInspector;
 using System;
 using System.Collections.Generic;
@@ -20,6 +12,13 @@ using Unity.Netcode.Transports.UTP;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using SEE.Extensions;
+using SEE.Game.City;
+using SEE.Graphs.Config;
+using SEE.Tools.OpenTelemetry;
+using SEE.UI.Notification;
+using SEE.UserSettings;
+using SEE.Utils;
 
 /// <summary>
 /// Networking services and their tests.

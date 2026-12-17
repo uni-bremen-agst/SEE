@@ -1,8 +1,8 @@
-﻿using SEE.Game.Drawable.Configurations;
+﻿using UnityEngine;
+using SEE.Game.Drawable.Configurations;
 using SEE.Game.Drawable.ValueHolders;
 using SEE.Extensions;
 using SEE.Utils;
-using UnityEngine;
 using static SEE.Game.Drawable.ActionHelpers.LineCapPointsCalculator;
 
 namespace SEE.Game.Drawable.Line

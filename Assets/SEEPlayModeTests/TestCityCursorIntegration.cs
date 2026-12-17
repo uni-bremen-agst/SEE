@@ -1,5 +1,11 @@
 ﻿using DG.Tweening;
 using NUnit.Framework;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.TestTools;
 using SEE.Controls.Interactables;
 using SEE.Factories;
 using SEE.Game;
@@ -11,12 +17,6 @@ using SEE.Net;
 using SEE.Net.Actions;
 using SEE.UserSettings;
 using SEE.Utils;
-using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
-using Unity.Netcode;
-using UnityEngine;
-using UnityEngine.TestTools;
 
 namespace SEE.Gizmos
 {

@@ -1,10 +1,10 @@
-﻿using SEE.Game.Drawable.Configurations;
-using SEE.Game.Drawable.ValueHolders;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Unity.Netcode;
 using UnityEngine;
+using SEE.Game.Drawable.Configurations;
+using SEE.Game.Drawable.ValueHolders;
 
 namespace SEE.Game.Drawable.Line
 {

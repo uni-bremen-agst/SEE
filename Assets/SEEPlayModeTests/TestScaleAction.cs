@@ -1,4 +1,9 @@
 ﻿using NUnit.Framework;
+using System.Collections;
+using System.Linq;
+using System.Reflection;
+using UnityEngine;
+using UnityEngine.TestTools;
 using SEE.Controls.ReversibleActions;
 using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game;
@@ -8,11 +13,6 @@ using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable.ValueHolders;
 using SEE.Net.Actions.Drawable;
 using SEE.UI.Drawable;
-using System.Collections;
-using System.Linq;
-using System.Reflection;
-using UnityEngine;
-using UnityEngine.TestTools;
 
 namespace SEE.Net
 {

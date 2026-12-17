@@ -1,10 +1,10 @@
 ﻿using NUnit.Framework;
-using SEE.Net.Util;
 using System.Collections;
 using System.IO;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.TestTools;
+using SEE.Net.Util;
 
 namespace SEE.Net
 {

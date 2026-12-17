@@ -1,4 +1,12 @@
 ﻿using NUnit.Framework;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 using SEE.Controls.Interactables;
 using SEE.Factories;
 using SEE.Game;
@@ -8,14 +16,6 @@ using SEE.Graphs;
 using SEE.Net;
 using SEE.ReversibleActionHistory;
 using SEE.UI;
-using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
-using Unity.Netcode;
-using UnityEngine;
-using UnityEngine.SceneManagement;
-using UnityEngine.TestTools;
 
 namespace SEE.Controls.ReversibleActions
 {

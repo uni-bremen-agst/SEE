@@ -1,8 +1,8 @@
-﻿using SEE.Game.Drawable.Configurations;
+﻿using System.Collections.Generic;
+using UnityEngine;
+using SEE.Game.Drawable.Configurations;
 using SEE.Net.Actions;
 using SEE.Net.Actions.Drawable;
-using System.Collections.Generic;
-using UnityEngine;
 
 namespace SEE.Game.Drawable
 {

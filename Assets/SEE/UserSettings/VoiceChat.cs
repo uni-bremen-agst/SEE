@@ -2,10 +2,10 @@ using Dissonance;
 using Dissonance.Audio.Capture;
 using Dissonance.Config;
 using Dissonance.Networking;
-using SEE.Tools.LiveKit;
 using System;
 using System.Linq;
 using UnityEngine;
+using SEE.Tools.LiveKit;
 
 /// <summary>
 /// Persistent user settings for SEE.

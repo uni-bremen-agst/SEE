@@ -1,7 +1,7 @@
-﻿using SEE.Game.Drawable.Line;
+﻿using UnityEngine;
+using SEE.Game.Drawable.Line;
 using SEE.Controls.ReversibleActions.Drawable;
 using SEE.Game.Drawable.ValueHolders;
-using UnityEngine;
 using SEE.Controls.ReversibleActions.Drawable.DrawShapes;
 
 namespace SEE.Net.Actions.Drawable

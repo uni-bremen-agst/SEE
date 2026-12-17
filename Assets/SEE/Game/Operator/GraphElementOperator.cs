@@ -1,6 +1,12 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using HighlightPlus;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Assertions;
 using SEE.Extensions;
 using SEE.Factories;
 using SEE.Game.City;
@@ -8,12 +14,6 @@ using SEE.GraphElementRefs;
 using SEE.Graphs.Events;
 using SEE.UI.Notification;
 using SEE.Utils;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using UnityEditor;
-using UnityEngine;
-using UnityEngine.Assertions;
 using ArgumentException = System.ArgumentException;
 
 namespace SEE.Game.Operator

@@ -1,11 +1,6 @@
 ﻿using Dissonance;
 using Dissonance.Networking;
 using NUnit.Framework;
-using SEE.Game.Avatars;
-using SEE.Net.Actions;
-using SEE.Net.Actions.Table;
-using SEE.Tools.MeetingSecretary;
-using SEE.UserSettings;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -16,6 +11,11 @@ using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using SEE.Game.Avatars;
+using SEE.Net.Actions;
+using SEE.Net.Actions.Table;
+using SEE.Tools.MeetingSecretary;
+using SEE.UserSettings;
 
 namespace SEE.Net
 {

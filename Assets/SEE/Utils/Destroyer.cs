@@ -1,7 +1,7 @@
-﻿using SEE.Controls.Interactables;
+﻿using UnityEngine;
+using SEE.Controls.Interactables;
 using SEE.Extensions;
 using SEE.GraphElementRefs;
-using UnityEngine;
 
 namespace SEE.Utils
 {

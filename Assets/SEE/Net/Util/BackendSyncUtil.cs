@@ -1,11 +1,5 @@
 ﻿using Cysharp.Threading.Tasks;
 using Newtonsoft.Json;
-using SEE.Game.City;
-using SEE.UserSettings;
-using SEE.Net.Util.FileSync;
-using SEE.UI.Notification;
-using SEE.Utils;
-using SEE.Utils.Paths;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -15,6 +9,12 @@ using System.Threading;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.Networking;
+using SEE.Game.City;
+using SEE.UserSettings;
+using SEE.Net.Util.FileSync;
+using SEE.UI.Notification;
+using SEE.Utils;
+using SEE.Utils.Paths;
 using SEE.Graphs.Utils;
 
 namespace SEE.Net.Util

@@ -1,5 +1,10 @@
 ﻿
 using NUnit.Framework;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEngine;
+using UnityEngine.TestTools;
 using SEE.Controls.Interactables;
 using SEE.Game;
 using SEE.Game.City;
@@ -7,11 +12,6 @@ using SEE.GraphElementRefs;
 using SEE.Graphs;
 using SEE.UI;
 using SEE.Utils;
-using System.Collections;
-using System.Collections.Generic;
-using System.Reflection;
-using UnityEngine;
-using UnityEngine.TestTools;
 
 namespace SEE.Gizmos
 {
