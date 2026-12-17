@@ -1,13 +1,14 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+using Cysharp.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using Cysharp.Threading.Tasks;
-using SEE.UI.Menu;
 using UnityEngine;
+using SEE.UI.Menu;
 
 namespace SEE.Tools.AI
 {
@@ -15,10 +16,14 @@ namespace SEE.Tools.AI
     /// Asks the user in SEE whether a program that an AI agent wants to start may run, for the
     /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>).
     ///
-    /// The dialog shows the exact command and its working directory. Parts of the command that
-    /// may reach outside the working directory or the computer are shown in red: absolute paths
-    /// outside the working directory, "..", git, download commands and the operators that chain
-    /// commands. The highlighting is only a hint; the user decides on the whole command.
+    /// The dialog shows the exact command, its working directory and all code the agent inserts
+    /// into the program (the expressions of <c>probe_run</c>, with file and line), completely and,
+    /// if needed, in a scroll view. It always warns that the program runs with the user's rights
+    /// and can change any of the user's files. Parts of the command that often reach outside the
+    /// working directory are also shown in red (e.g. paths outside the working directory, "..",
+    /// environment variables, escape characters, git, shells, package managers, interpreters
+    /// running inline code, and the operators that chain commands). The red marks are only a
+    /// hint and cannot be complete: the user decides on the whole command.
     /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
     /// is not run.
     /// </summary>
@@ -40,6 +45,14 @@ namespace SEE.Tools.AI
             Stopped
         }
 
+        /// <summary>
+        /// Code that the agent inserts into a file of the program, e.g. the expressions of a probe.
+        /// </summary>
+        /// <param name="File">The file, as the agent named it.</param>
+        /// <param name="Line">The line before which the code is inserted.</param>
+        /// <param name="Expressions">The expressions that are evaluated there.</param>
+        internal record InsertedCode(string File, int Line, IReadOnlyList<string> Expressions);
+
         /// <summary>The time limit for an answer if the request names none, in seconds.</summary>
         internal const int DefaultTimeoutSeconds = 60;
 
@@ -49,8 +62,14 @@ namespace SEE.Tools.AI
         /// <summary>Color of the risky parts of the command.</summary>
         private const string riskColor = "#FF5050";
 
-        /// <summary>The size of the dialog; the prefab's size fits only three short lines.</summary>
-        private static readonly Vector2 dialogSize = new(760, 460);
+        /// <summary>Color of the warning that is always shown.</summary>
+        private const string warningColor = "#FFC040";
+
+        /// <summary>
+        /// The size of the dialog in canvas units (the UI canvas is scaled from 1920 x 1080); the
+        /// prefab's size fits only three short lines.
+        /// </summary>
+        private static readonly Vector2 dialogSize = new(1100, 640);
 
         /// <summary>Cancels the open dialogs; used on the main thread only.</summary>
         private static readonly List<CancellationTokenSource> open = new();
@@ -62,10 +81,32 @@ namespace SEE.Tools.AI
         private static readonly Regex part =
             new(@"(?<op>&&|\|\||[|;&]|\r?\n|\r)|(?<word>[^\s""'|&;<>]+)|(?<other>[\s\S])", RegexOptions.Compiled);
 
-        /// <summary>Programs that change a repository or reach the network.</summary>
+        /// <summary>
+        /// Programs that change a repository, delete files, reach the network, run further
+        /// commands (shells) or install packages, without their extension.
+        /// </summary>
         private static readonly HashSet<string> riskyPrograms = new(StringComparer.OrdinalIgnoreCase)
         {
-            "git", "curl", "wget", "Invoke-WebRequest", "Invoke-RestMethod", "iwr", "irm"
+            "git", "curl", "wget", "Invoke-WebRequest", "Invoke-RestMethod", "iwr", "irm", "ssh", "scp",
+            "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "wsl", "Start-Process", "Invoke-Expression", "iex",
+            "del", "erase", "rd", "rmdir", "rm", "Remove-Item", "format", "reg", "setx", "schtasks", "icacls",
+            "takeown", "runas", "certutil", "bitsadmin", "mshta", "rundll32", "regsvr32",
+            "npm", "npx", "pnpm", "yarn", "pip", "pip3", "gem"
+        };
+
+        /// <summary>Extensions that a program may be called with, e.g. git.exe or git.cmd.</summary>
+        private static readonly string[] programExtensions = { ".exe", ".cmd", ".bat", ".com", ".ps1", ".sh" };
+
+        /// <summary>Interpreters that run code given as an argument with <see cref="inlineCodeOptions"/>.</summary>
+        private static readonly HashSet<string> interpreters = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "python", "python3", "py", "node", "ruby", "perl", "php", "deno", "bun"
+        };
+
+        /// <summary>The options of <see cref="interpreters"/> that run the next argument as code.</summary>
+        private static readonly HashSet<string> inlineCodeOptions = new(StringComparer.Ordinal)
+        {
+            "-c", "-e", "-E", "--eval", "-p", "--print", "-r"
         };
 
         /// <summary>Shows the dialog and waits for the answer; must run on the main thread.</summary>
@@ -74,10 +115,12 @@ namespace SEE.Tools.AI
         /// <param name="workingDirectory">The folder the command runs in.</param>
         /// <param name="copyOf">The project folder <paramref name="workingDirectory"/> is a
         /// disposable copy of, or null.</param>
+        /// <param name="insertedCode">The code the agent inserts into the program, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
         /// <returns>The answer.</returns>
         internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
-                                                       string copyOf, int timeoutSeconds)
+                                                       string copyOf, IReadOnlyList<InsertedCode> insertedCode,
+                                                       int timeoutSeconds)
         {
             timeoutSeconds = Math.Clamp(timeoutSeconds, 1, MaxTimeoutSeconds);
             using CancellationTokenSource stop = new();
@@ -90,7 +133,7 @@ namespace SEE.Tools.AI
             try
             {
                 ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
-                    Describe(requestedBy, command, workingDirectory, copyOf, timeoutSeconds, IsWindows),
+                    Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, timeoutSeconds, IsWindows),
                     Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
                 if (result == ConfirmResult.Confirmed)
                 {
@@ -105,6 +148,9 @@ namespace SEE.Tools.AI
                 open.Remove(stop);
             }
         }
+
+        /// <summary>Whether a dialog is open and waits for the user's answer.</summary>
+        internal static bool IsAsking => open.Count > 0;
 
         /// <summary>
         /// Closes all open dialogs without running their commands, e.g. because Ask SEE stopped
@@ -126,30 +172,57 @@ namespace SEE.Tools.AI
         /// <param name="command">The exact command.</param>
         /// <param name="workingDirectory">The folder the command runs in.</param>
         /// <param name="copyOf">The project folder that <paramref name="workingDirectory"/> is a copy of, or null.</param>
+        /// <param name="insertedCode">The code the agent inserts into the program, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <returns>The rich text.</returns>
         internal static string Describe(string requestedBy, string command, string workingDirectory, string copyOf,
-                                        int timeoutSeconds, bool windows)
+                                        IReadOnlyList<InsertedCode> insertedCode, int timeoutSeconds, bool windows)
         {
+            bool hasCode = insertedCode != null && insertedCode.Any(code => code.Expressions.Count > 0);
             StringBuilder text = new();
-            text.Append("The AI agent (").Append(Plain(requestedBy))
-                .Append(") wants to run this command with your user rights:\n\n<b>")
+            text.Append("The AI agent (").Append(Plain(requestedBy)).Append(") wants to run ")
+                .Append(hasCode ? "this command and the code it inserts" : "this command").Append(".\n")
+                .Append($"<color={warningColor}><b>They run with your user rights: they can read, change or delete "
+                        + "any of your files, not only the copy, and use the network. Click Run only if you "
+                        + "understand all of it.</b></color>\n\n")
+                .Append("Command:\n<b>")
                 .Append(Highlight(command, workingDirectory, windows, out bool risky))
                 .Append("</b>\n\nin ").Append(Plain(workingDirectory));
             if (!string.IsNullOrEmpty(copyOf))
             {
                 text.Append("\n(a disposable copy of ").Append(Plain(copyOf)).Append(')');
             }
+            if (hasCode)
+            {
+                text.Append("\n\nCode inserted into the copy, which runs as part of the program:");
+                foreach (InsertedCode code in insertedCode.Where(code => code.Expressions.Count > 0))
+                {
+                    text.Append("\n").Append(Plain(code.File)).Append(", before line ").Append(code.Line).Append(':');
+                    foreach (string expression in code.Expressions)
+                    {
+                        text.Append("\n    <b>").Append(Plain(Visible(expression))).Append("</b>");
+                    }
+                }
+            }
             text.Append("\n\n");
             if (risky)
             {
-                text.Append($"<color={riskColor}>Red parts may reach outside this folder, change a repository, "
-                            + "use the network or run further commands.</color> ");
+                text.Append($"<color={riskColor}>Red</color> marks parts of the command that often reach outside "
+                            + "the copy; parts that are not red are not necessarily safe. ");
             }
             text.Append($"Without an answer within {timeoutSeconds} s, nothing is run.");
             return text.ToString();
         }
+
+        /// <summary>
+        /// <paramref name="expression"/> on one line: its line breaks are shown as a visible mark,
+        /// so that no part of it can be hidden on lines that look like the dialog's own text.
+        /// </summary>
+        /// <param name="expression">An expression.</param>
+        /// <returns>The expression on one line.</returns>
+        private static string Visible(string expression) =>
+            Regex.Replace(expression, @"\r\n|\r|\n", " [line break] ");
 
         /// <summary>
         /// <paramref name="command"/> as rich text with its risky parts in red; see the class comment.
@@ -164,10 +237,27 @@ namespace SEE.Tools.AI
             StringBuilder result = new();
             StringBuilder plain = new();
             risky = false;
+            // The program of the current command: the first word after the start or an operator.
+            string program = null;
             foreach (Match match in part.Matches(command ?? ""))
             {
-                bool isRisky = match.Groups["op"].Success
-                               || (match.Groups["word"].Success && IsRiskyWord(match.Value, workingDirectory, windows));
+                bool isRisky;
+                if (match.Groups["op"].Success)
+                {
+                    isRisky = true;
+                    program = null;
+                }
+                else if (match.Groups["word"].Success)
+                {
+                    isRisky = IsRiskyWord(match.Value, workingDirectory, windows)
+                        || (program == null && riskyPrograms.Contains(ProgramName(match.Value)))
+                        || (program != null && interpreters.Contains(program) && inlineCodeOptions.Contains(match.Value));
+                    program ??= ProgramName(match.Value);
+                }
+                else
+                {
+                    isRisky = false;
+                }
                 if (!isRisky)
                 {
                     plain.Append(match.Value);
@@ -185,8 +275,22 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// The name of the program <paramref name="word"/> calls: without its folder and without
+        /// one of the <see cref="programExtensions"/>.
+        /// </summary>
+        /// <param name="word">A word of a command.</param>
+        /// <returns>The program name.</returns>
+        private static string ProgramName(string word)
+        {
+            string name = word[(word.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
+            string extension = programExtensions.FirstOrDefault(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+            return extension == null ? name : name[..^extension.Length];
+        }
+
+        /// <summary>
         /// Whether <paramref name="word"/> (a part of a command without blanks, quotes or
-        /// operators) is a risky program or a path that may lead outside <paramref name="workingDirectory"/>.
+        /// operators) is a risky program, contains an escape character or an environment variable,
+        /// or is a path that may lead outside <paramref name="workingDirectory"/>.
         /// </summary>
         /// <param name="word">The word.</param>
         /// <param name="workingDirectory">The folder the command runs in.</param>
@@ -194,8 +298,19 @@ namespace SEE.Tools.AI
         /// <returns>Whether the word is risky.</returns>
         internal static bool IsRiskyWord(string word, string workingDirectory, bool windows)
         {
-            string program = word.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? word[..^4] : word;
-            if (riskyPrograms.Contains(program))
+            // A risky program also as an argument (e.g. of cmd /c); a path such as src/format is
+            // checked as a path only, unless it is the command's program (see Highlight).
+            if (word.IndexOfAny(new[] { '/', '\\' }) < 0 && riskyPrograms.Contains(ProgramName(word)))
+            {
+                return true;
+            }
+            // ^ (cmd) and ` (PowerShell) are escape characters: g^it runs git.
+            if (word.Contains('^') || word.Contains('`'))
+            {
+                return true;
+            }
+            // An environment variable or a substitution may stand for any path or command.
+            if (Regex.IsMatch(word, @"%[^%\s]+%|\$env:|\$\{|\$\(|\$[A-Za-z_]", RegexOptions.IgnoreCase))
             {
                 return true;
             }
@@ -225,7 +340,7 @@ namespace SEE.Tools.AI
         /// <returns>Whether it is absolute.</returns>
         private static bool IsAbsolutePath(string path, bool windows)
         {
-            if (Regex.IsMatch(path, @"^([A-Za-z]:[\\/]|\\\\|~([\\/]|$)|\$HOME|%USERPROFILE%|\$env:)", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(path, @"^([A-Za-z]:[\\/]|\\\\|~([\\/]|$))"))
             {
                 return true;
             }
@@ -239,7 +354,7 @@ namespace SEE.Tools.AI
         /// <returns>Whether it lies inside; false if either cannot be resolved.</returns>
         private static bool IsInside(string path, string folder, bool windows)
         {
-            if (string.IsNullOrEmpty(folder) || path.StartsWith("~") || path.Contains("$") || path.Contains("%"))
+            if (string.IsNullOrEmpty(folder) || path.StartsWith("~"))
             {
                 return false;
             }

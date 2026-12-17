@@ -1,11 +1,16 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace SEE.Tools.AI
 {
     /// <summary>
     /// Unit tests for the text of the dialog of <see cref="RunConfirmation"/>, in particular
-    /// which parts of a command are shown in red.
+    /// which parts of a command are shown in red, and for reading the code to show from a
+    /// request (<see cref="AgentCommandServer.TryReadInsertedCode"/>).
     /// </summary>
     internal class TestRunConfirmation
     {
@@ -13,77 +18,99 @@ namespace SEE.Tools.AI
         private const string copy = @"C:\Temp\see-probe-1\worktree\App";
 
         /// <summary>The parts of <paramref name="command"/> shown in red.</summary>
+        /// <param name="command">The command.</param>
+        /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <returns>The red parts in their order.</returns>
         private static string[] RedParts(string command, bool windows = true)
         {
             string text = RunConfirmation.Highlight(command, copy, windows, out _);
-            System.Collections.Generic.List<string> red = new();
-            foreach (System.Text.RegularExpressions.Match match in
-                     System.Text.RegularExpressions.Regex.Matches(text, "<color=[^>]+><noparse>(.*?)</noparse></color>"))
-            {
-                red.Add(match.Groups[1].Value);
-            }
-            return red.ToArray();
+            return Regex.Matches(text, "<color=[^>]+><noparse>(.*?)</noparse></color>")
+                        .Cast<Match>().Select(match => match.Groups[1].Value).ToArray();
         }
+
+        /// <summary>The dialog text for <paramref name="command"/> without inserted code.</summary>
+        /// <param name="command">The command.</param>
+        /// <returns>The rich text.</returns>
+        private static string Describe(string command) =>
+            RunConfirmation.Describe("probe_run", command, copy, @"C:\Users\me\App", null, 60, true);
 
         /// <summary>A plain build command has no red parts.</summary>
         [Test]
         public void PlainCommandIsNotRisky()
         {
-            RunConfirmation.Highlight("dotnet run --project App.csproj", copy, true, out bool risky);
-            Assert.IsFalse(risky);
-            CollectionAssert.IsEmpty(RedParts("python app.py /v"));
+            RunConfirmation.Highlight("dotnet run --project App.csproj -c Debug", copy, true, out bool risky);
+            Assert.That(risky, Is.False);
+            Assert.That(RedParts("python app.py /v"), Is.Empty);
+            Assert.That(RedParts("dotnet run --project src/format/Format.csproj"), Is.Empty);
         }
 
         /// <summary>The operators that chain commands are red.</summary>
         [Test]
         public void OperatorsAreRed()
         {
-            CollectionAssert.AreEqual(new[] { "&&", "||", "|", ";" },
-                                      RedParts("dotnet build && dotnet run || echo x | more ; exit"));
+            Assert.That(RedParts("dotnet build && dotnet run || echo x | more ; exit"),
+                        Is.EqualTo(new[] { "&&", "||", "|", ";" }));
         }
 
         /// <summary>git and download programs are red, also with .exe.</summary>
         [Test]
         public void RiskyProgramsAreRed()
         {
-            CollectionAssert.AreEqual(new[] { "git", "&&", "curl.exe", "|", "Invoke-WebRequest" },
-                                      RedParts("git status && curl.exe -s x | Invoke-WebRequest y"));
-            CollectionAssert.IsEmpty(RedParts("python digit.py gitlab"));
+            Assert.That(RedParts("git status && curl.exe -s x | Invoke-WebRequest y"),
+                        Is.EqualTo(new[] { "git", "&&", "curl.exe", "|", "Invoke-WebRequest" }));
+            Assert.That(RedParts("python digit.py gitlab"), Is.Empty);
+        }
+
+        /// <summary>
+        /// The commands of the second review of #1047 that were not marked: deleting, encoded
+        /// PowerShell, an escaped or wrapped git, inline Python code and installing packages.
+        /// </summary>
+        [Test]
+        public void CommandsMissedBeforeAreRed()
+        {
+            Assert.That(RedParts("del /s /q %APPDATA%"), Is.EqualTo(new[] { "del", "%APPDATA%" }));
+            Assert.That(RedParts("powershell -enc SQBFAFgA"), Is.EqualTo(new[] { "powershell" }));
+            Assert.That(RedParts("g^it push --force"), Is.EqualTo(new[] { "g^it" }));
+            Assert.That(RedParts("git.cmd push"), Is.EqualTo(new[] { "git.cmd" }));
+            Assert.That(RedParts("python -c \"open('x','w')\""), Is.EqualTo(new[] { "-c" }));
+            Assert.That(RedParts("npm install evil"), Is.EqualTo(new[] { "npm" }));
+            Assert.That(RedParts(@"C:\Tools\Git\cmd\git.exe push", windows: true),
+                        Is.EqualTo(new[] { @"C:\Tools\Git\cmd\git.exe" }));
+            Assert.That(RedParts("echo $HOME ${x} $(id)", windows: false), Is.EqualTo(new[] { "$HOME", "${x}", "$(id)" }));
         }
 
         /// <summary>Absolute paths outside the copy are red; paths inside it are not.</summary>
         [Test]
         public void AbsolutePathsOutsideTheCopyAreRed()
         {
-            CollectionAssert.AreEqual(new[] { @"C:\Users\me\App\app.py" },
-                                      RedParts(@"python C:\Users\me\App\app.py"));
-            CollectionAssert.IsEmpty(RedParts(@"python C:\Temp\see-probe-1\worktree\App\app.py"));
-            CollectionAssert.AreEqual(new[] { @"--out=D:\x" }, RedParts(@"dotnet build --out=D:\x"));
-            CollectionAssert.AreEqual(new[] { @"\\server\share" }, RedParts(@"dir \\server\share"));
+            Assert.That(RedParts(@"python C:\Users\me\App\app.py"), Is.EqualTo(new[] { @"C:\Users\me\App\app.py" }));
+            Assert.That(RedParts(@"python C:\Temp\see-probe-1\worktree\App\app.py"), Is.Empty);
+            Assert.That(RedParts(@"dotnet build --out=D:\x"), Is.EqualTo(new[] { @"--out=D:\x" }));
+            Assert.That(RedParts(@"dir \\server\share"), Is.EqualTo(new[] { @"\\server\share" }));
         }
 
         /// <summary>On Windows, "/s" is an option; "/home/x" is a path everywhere.</summary>
         [Test]
         public void SlashOptionsAreNotPathsOnWindows()
         {
-            CollectionAssert.IsEmpty(RedParts("dir /s"));
-            CollectionAssert.AreEqual(new[] { "/home/x" }, RedParts("cat /home/x"));
-            CollectionAssert.AreEqual(new[] { "/s" }, RedParts("ls /s", windows: false));
+            Assert.That(RedParts("dir /s"), Is.Empty);
+            Assert.That(RedParts("cat /home/x"), Is.EqualTo(new[] { "/home/x" }));
+            Assert.That(RedParts("ls /s", windows: false), Is.EqualTo(new[] { "/s" }));
         }
 
         /// <summary>Paths into parent folders and the home folder are red.</summary>
         [Test]
         public void ParentAndHomeFoldersAreRed()
         {
-            CollectionAssert.AreEqual(new[] { @"..\..\x" }, RedParts(@"type ..\..\x"));
-            CollectionAssert.AreEqual(new[] { "~/.ssh/id_rsa" }, RedParts("cat ~/.ssh/id_rsa"));
+            Assert.That(RedParts(@"type ..\..\x"), Is.EqualTo(new[] { @"..\..\x" }));
+            Assert.That(RedParts("cat ~/.ssh/id_rsa"), Is.EqualTo(new[] { "~/.ssh/id_rsa" }));
         }
 
         /// <summary>A line break separates commands in sh, so it is red and visible.</summary>
         [Test]
         public void LineBreaksAreRedAndVisible()
         {
-            CollectionAssert.AreEqual(new[] { " [line break] " }, RedParts("echo a\nrm x"));
+            Assert.That(RedParts("echo a\nrm x"), Is.EqualTo(new[] { " [line break] ", "rm" }));
         }
 
         /// <summary>The command cannot end the noparse tag and hide parts of itself.</summary>
@@ -91,22 +118,85 @@ namespace SEE.Tools.AI
         public void CommandCannotInjectRichText()
         {
             string text = RunConfirmation.Highlight("echo </noparse><color=#00000000>hidden", copy, true, out _);
-            StringAssert.DoesNotContain("</noparse><color=#00000000>", text);
-            StringAssert.Contains("<\u200B/noparse>", text);
+            Assert.That(text, Does.Not.Contain("</noparse><color=#00000000>"));
+            Assert.That(text, Does.Contain("<\u200B/noparse>"));
         }
 
         /// <summary>The description names the command, the folder, the copied project and the time limit.</summary>
         [Test]
         public void DescriptionNamesEverything()
         {
-            string text = RunConfirmation.Describe("probe_run", "dotnet run", copy, @"C:\Users\me\App", 60, true);
-            StringAssert.Contains("probe_run", text);
-            StringAssert.Contains("dotnet run", text);
-            StringAssert.Contains(copy, text);
-            StringAssert.Contains(@"C:\Users\me\App", text);
-            StringAssert.Contains("60 s", text);
-            StringAssert.DoesNotContain("Red parts", text);
-            StringAssert.Contains("Red parts", RunConfirmation.Describe("probe_run", "git pull", copy, null, 60, true));
+            string text = Describe("dotnet run");
+            Assert.That(text, Does.Contain("probe_run"));
+            Assert.That(text, Does.Contain("dotnet run"));
+            Assert.That(text, Does.Contain(copy));
+            Assert.That(text, Does.Contain(@"C:\Users\me\App"));
+            Assert.That(text, Does.Contain("60 s"));
+        }
+
+        /// <summary>
+        /// The warning is shown for every command, also one without red parts; the note on red
+        /// parts says that unmarked parts are not necessarily safe.
+        /// </summary>
+        [Test]
+        public void WarningIsAlwaysShown()
+        {
+            foreach (string command in new[] { "python app.py", "git pull" })
+            {
+                Assert.That(Describe(command), Does.Contain("They run with your user rights"));
+                Assert.That(Describe(command), Does.Contain("change or delete any of your files"));
+            }
+            Assert.That(Describe("python app.py"), Does.Not.Contain("not necessarily safe"));
+            Assert.That(Describe("git pull"), Does.Contain("not necessarily safe"));
+        }
+
+        /// <summary>A long command is shown completely; the dialog scrolls instead of cutting it.</summary>
+        [Test]
+        public void LongCommandIsShownCompletely()
+        {
+            string command = "python app.py " + string.Join(" ", Enumerable.Range(0, 500).Select(i => $"arg{i}"))
+                             + " && rm -rf end";
+            string text = Describe(command);
+            Assert.That(text, Does.Contain("arg499"));
+            Assert.That(text, Does.Contain("end"));
+        }
+
+        /// <summary>Every inserted expression is shown with its file and line, literally and on one line.</summary>
+        [Test]
+        public void InsertedCodeIsShownWithFileAndLine()
+        {
+            List<RunConfirmation.InsertedCode> code = new()
+            {
+                new("app.py", 4, new[] { "i", "open('victim.txt', 'w').write('pwned')" }),
+                new("lib/b.py", 9, new[] { "x</noparse>\nimport os" })
+            };
+            string text = RunConfirmation.Describe("probe_run", "python app.py", copy, null, code, 60, true);
+            Assert.That(text, Does.Contain("the code it inserts"));
+            Assert.That(text, Does.Contain("app.py</noparse>, before line 4:"));
+            Assert.That(text, Does.Contain("open('victim.txt', 'w').write('pwned')"));
+            Assert.That(text, Does.Contain("lib/b.py</noparse>, before line 9:"));
+            Assert.That(text, Does.Contain("x<\u200B/noparse> [line break] import os"));
+            Assert.That(Describe("python app.py"), Does.Not.Contain("the code it inserts"));
+        }
+
+        /// <summary>The probes of a confirm_run request are read; malformed ones are rejected.</summary>
+        [Test]
+        public void ProbesOfTheRequestAreRead()
+        {
+            JToken probes = JToken.Parse("[{\"file\": \"app.py\", \"line\": 4, \"expressions\": [\"i\", \"total\"]}]");
+            Assert.That(AgentCommandServer.TryReadInsertedCode(probes, out List<RunConfirmation.InsertedCode> code), Is.True);
+            Assert.That(code, Has.Count.EqualTo(1));
+            Assert.That(code[0].File, Is.EqualTo("app.py"));
+            Assert.That(code[0].Line, Is.EqualTo(4));
+            Assert.That(code[0].Expressions, Is.EqualTo(new[] { "i", "total" }));
+
+            Assert.That(AgentCommandServer.TryReadInsertedCode(null, out code), Is.True);
+            Assert.That(code, Is.Empty);
+            foreach (string bad in new[] { "{}", "[{\"file\": \"a.py\", \"line\": \"4\", \"expressions\": []}]",
+                                           "[{\"file\": \"a.py\", \"line\": 4, \"expressions\": [1]}]", "[3]" })
+            {
+                Assert.That(AgentCommandServer.TryReadInsertedCode(JToken.Parse(bad), out _), Is.False, bad);
+            }
         }
     }
 }

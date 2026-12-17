@@ -233,7 +233,12 @@ namespace SEE.Tools.AI
 
         #region Background thread
 
-        /// <summary>Accepts requests until <paramref name="httpListener"/> is stopped.</summary>
+        /// <summary>
+        /// Accepts requests until <paramref name="httpListener"/> is stopped. Each request is
+        /// handled on a thread of the thread pool, so that a command that waits for the user
+        /// (<c>confirm_run</c>) does not hold up the commands of other clients, which would time
+        /// out and run later although they were reported as failed.
+        /// </summary>
         /// <param name="httpListener">The listener this thread serves.</param>
         private void Listen(HttpListener httpListener)
         {
@@ -248,14 +253,21 @@ namespace SEE.Tools.AI
                 {
                     break; // listener stopped
                 }
-                try
-                {
-                    Handle(context);
-                }
-                catch (Exception e)
-                {
-                    Debug.LogWarning($"[{nameof(AgentCommandServer)}] {e.Message}\n");
-                }
+                ThreadPool.QueueUserWorkItem(_ => HandleSafely(context));
+            }
+        }
+
+        /// <summary>Handles one request and logs instead of throwing.</summary>
+        /// <param name="context">The HTTP request and response.</param>
+        private void HandleSafely(HttpListenerContext context)
+        {
+            try
+            {
+                Handle(context);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[{nameof(AgentCommandServer)}] {e.Message}\n");
             }
         }
 
@@ -365,8 +377,10 @@ namespace SEE.Tools.AI
         /// The command <c>confirm_run</c>: asks the user whether a program may run (see
         /// <see cref="RunConfirmation"/>) and sets the answer of <paramref name="pending"/>.
         /// Arguments: <c>command</c>, <c>working_directory</c>, optionally <c>copy_of</c>,
-        /// <c>requested_by</c> and <c>timeout_s</c>. The answer has <c>run</c> (true only if
-        /// the user pressed Run) and <c>answer</c>: run, cancelled, no_answer or stopped.
+        /// <c>requested_by</c>, <c>timeout_s</c> and <c>probes</c> (the code inserted into the
+        /// program: a list of <c>{file, line, expressions}</c>). The answer has <c>run</c> (true
+        /// only if the user pressed Run), <c>answer</c> (run, cancelled, no_answer or stopped)
+        /// and <c>probes_shown</c>, the number of probes shown in the dialog.
         /// </summary>
         /// <param name="pending">The command, already claimed by the main thread.</param>
         private async UniTaskVoid ConfirmRunAsync(PendingCommand pending)
@@ -381,11 +395,16 @@ namespace SEE.Tools.AI
                     pending.Response = Error("confirm_run needs command and working_directory.");
                     return;
                 }
+                if (!TryReadInsertedCode(args["probes"], out List<RunConfirmation.InsertedCode> insertedCode))
+                {
+                    pending.Response = Error("confirm_run: probes must be a list of {file, line, expressions}.");
+                    return;
+                }
                 string requestedBy = StringArgument(args, "requested_by") ?? "an agent tool";
                 int timeout = IntArgument(args, "timeout_s") ?? RunConfirmation.DefaultTimeoutSeconds;
                 Debug.Log($"[{nameof(AgentCommandServer)}] confirm_run: asking the user to run '{command}' in {directory}\n");
                 RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
-                    requestedBy, command, directory, StringArgument(args, "copy_of"), timeout);
+                    requestedBy, command, directory, StringArgument(args, "copy_of"), insertedCode, timeout);
                 (string name, string message) = answer switch
                 {
                     RunConfirmation.Answer.Run => ("run", "The user allowed the command to run."),
@@ -399,7 +418,8 @@ namespace SEE.Tools.AI
                     ["ok"] = true,
                     ["run"] = answer == RunConfirmation.Answer.Run,
                     ["answer"] = name,
-                    ["message"] = message
+                    ["message"] = message,
+                    ["probes_shown"] = insertedCode.Count
                 };
             }
             catch (Exception e)
@@ -411,6 +431,38 @@ namespace SEE.Tools.AI
             {
                 pending.Done.Set();
             }
+        }
+
+        /// <summary>
+        /// Reads the <c>probes</c> argument of <c>confirm_run</c>: a list of
+        /// <c>{file, line, expressions}</c>; a missing argument is an empty list.
+        /// </summary>
+        /// <param name="token">The argument, or null.</param>
+        /// <param name="insertedCode">The code to show, if the argument is valid.</param>
+        /// <returns>Whether the argument is valid.</returns>
+        internal static bool TryReadInsertedCode(JToken token, out List<RunConfirmation.InsertedCode> insertedCode)
+        {
+            insertedCode = new();
+            if (token == null || token.Type == JTokenType.Null)
+            {
+                return true;
+            }
+            if (token is not JArray probes)
+            {
+                return false;
+            }
+            foreach (JToken probe in probes)
+            {
+                if (probe is not JObject entry || entry["file"]?.Type != JTokenType.String
+                    || entry["line"]?.Type != JTokenType.Integer || entry["expressions"] is not JArray expressions
+                    || expressions.Any(expression => expression.Type != JTokenType.String))
+                {
+                    return false;
+                }
+                insertedCode.Add(new((string)entry["file"], (int)entry["line"],
+                                     expressions.Select(expression => (string)expression).ToList()));
+            }
+            return true;
         }
 
         /// <summary>Runs one command.</summary>

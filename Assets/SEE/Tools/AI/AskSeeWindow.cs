@@ -218,6 +218,9 @@ namespace SEE.Tools.AI
         /// <summary>Style of the box itself, including its title.</summary>
         private GUIStyle windowStyle;
 
+        /// <summary>Style of the small strip drawn while SEE's dialog is open.</summary>
+        private GUIStyle stripStyle;
+
         /// <summary>Style of the explanation above the question field.</summary>
         private GUIStyle labelStyle;
 
@@ -856,12 +859,46 @@ namespace SEE.Tools.AI
                 return;
             }
             CreateStyles();
+            if (SeeDialogIsOpen())
+            {
+                DrawWhileDialogIsOpen();
+                return;
+            }
             windowRect.width = Mathf.Min(large ? 1000 : 620, Screen.width - 40);
             // GUILayout.Window only grows to fit its content; starting small every frame lets it
             // also shrink, e.g. after switching back from the large size.
             windowRect.height = 50;
             windowRect = GUILayout.Window(GetInstanceID(), windowRect, DrawWindowWithCursor,
                                           $"Ask SEE   ({OpenKeyName()} opens · Enter asks · Esc closes)", windowStyle);
+        }
+
+        /// <summary>
+        /// Whether SEE shows a dialog the user must answer: the confirmation of a command
+        /// (<see cref="RunConfirmation"/>).
+        /// </summary>
+        /// <returns>Whether such a dialog is open.</returns>
+        private static bool SeeDialogIsOpen() => RunConfirmation.IsAsking;
+
+        /// <summary>
+        /// Draws only a small strip in the top-left corner while SEE's dialog is open. The box is
+        /// drawn with IMGUI, which Unity always paints over SEE's dialogs (uGUI), so the full box
+        /// would cover the dialog's text and buttons. The strip keeps the Stop button.
+        /// </summary>
+        private void DrawWhileDialogIsOpen()
+        {
+            float width = Mathf.Min(520, Screen.width - 20);
+            GUILayout.BeginArea(new Rect(10, 10, width, 3 * FontSize + 24), stripStyle);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Ask SEE waits for your answer in SEE's dialog.", labelStyle, GUILayout.ExpandWidth(true));
+            GUI.enabled = Running;
+            if (GUILayout.Button("Stop", buttonStyle, GUILayout.ExpandWidth(false)))
+            {
+                StopProcess();
+                Finish("Stopped.", error: true);
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         /// <summary>
@@ -1137,6 +1174,7 @@ namespace SEE.Tools.AI
                 border = new(2, 2, 2, 2)
             };
             SetBackground(windowStyle, new(0.11f, 0.12f, 0.15f, 0.97f), text);
+            stripStyle = new(windowStyle) { padding = new(12, 12, 8, 8) };
 
             labelStyle = new(GUI.skin.label) { fontSize = FontSize, wordWrap = true, richText = false };
             labelStyle.normal.textColor = text;
