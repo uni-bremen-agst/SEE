@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
-using SEE.Utils.Paths;
 
 namespace SEE.Issues.Trackers
 {
@@ -148,7 +146,7 @@ namespace SEE.Issues.Trackers
             transport.Respond("GET", allIssuesUrl,
                               Ok(Fixture("issues-page1.json"), NextLink("https://api.github.com.example.org/issues?page=2")));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker(token: "secret").GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker(token: "secret").GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.InvalidResponse, e.Kind);
             Assert.AreEqual(1, transport.Requests.Count);
@@ -162,7 +160,7 @@ namespace SEE.Issues.Trackers
                               Ok("[]", NextLink("https://github.example.org/api/v3x/issues?page=2")));
             GitHubIssueTracker tracker = new("team", "project", "secret", transport, baseUrl);
 
-            IssueTrackerException e = await CatchAsync(() => tracker.GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => tracker.GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.InvalidResponse, e.Kind);
         }
@@ -176,7 +174,7 @@ namespace SEE.Issues.Trackers
         {
             transport.Respond("GET", allIssuesUrl, new HttpResponse(404, Fixture("not-found.json")));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.NotFound, e.Kind);
             Assert.AreEqual(404, e.StatusCode);
@@ -188,7 +186,7 @@ namespace SEE.Issues.Trackers
         {
             transport.Respond("GET", allIssuesUrl, new HttpResponse(401, "{\"message\":\"Bad credentials\"}"));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.Authentication, e.Kind);
             StringAssert.Contains("Bad credentials", e.Message);
@@ -201,7 +199,7 @@ namespace SEE.Issues.Trackers
             transport.Respond("GET", allIssuesUrl,
                               new HttpResponse(403, "{\"message\":\"API rate limit exceeded\"}", headers));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.RateLimit, e.Kind);
         }
@@ -212,7 +210,7 @@ namespace SEE.Issues.Trackers
             Dictionary<string, string> headers = new() { { "Retry-After", "60" } };
             transport.Respond("GET", allIssuesUrl, new HttpResponse(429, string.Empty, headers));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.RateLimit, e.Kind);
         }
@@ -223,7 +221,7 @@ namespace SEE.Issues.Trackers
             transport.Respond("GET", allIssuesUrl,
                               new HttpResponse(403, "{\"message\":\"Resource not accessible by personal access token\"}"));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.Authorization, e.Kind);
         }
@@ -233,7 +231,7 @@ namespace SEE.Issues.Trackers
         {
             transport.Respond("GET", allIssuesUrl, new HttpResponse(502, "<html>Bad Gateway</html>"));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.Server, e.Kind);
             Assert.AreEqual(502, e.StatusCode);
@@ -244,7 +242,7 @@ namespace SEE.Issues.Trackers
         {
             transport.Respond("GET", allIssuesUrl, Ok("<html>Maintenance</html>"));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.InvalidResponse, e.Kind);
         }
@@ -254,7 +252,7 @@ namespace SEE.Issues.Trackers
         {
             transport.Respond("GET", allIssuesUrl, Ok("{\"message\":\"surprise\"}"));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.InvalidResponse, e.Kind);
         }
@@ -266,7 +264,7 @@ namespace SEE.Issues.Trackers
             ((JObject)issues[0]).Remove("title");
             transport.Respond("GET", allIssuesUrl, Ok(issues.ToString()));
 
-            IssueTrackerException e = await CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
+            IssueTrackerException e = await AsyncAssert.CatchAsync(() => NewTracker().GetIssuesAsync(IssueStateFilter.All));
 
             Assert.AreEqual(IssueTrackerErrorKind.InvalidResponse, e.Kind);
             StringAssert.Contains("title", e.Message);
@@ -339,7 +337,7 @@ namespace SEE.Issues.Trackers
             transport.Respond("POST", repositoryUrl + "/issues",
                               new HttpResponse(422, "{\"message\":\"Validation Failed\"}"));
 
-            IssueTrackerException e = await CatchAsync(
+            IssueTrackerException e = await AsyncAssert.CatchAsync(
                 () => NewTracker(token: "secret").CreateIssueAsync(new NewIssue { Title = "Title",
                                                                                   Assignees = new List<string> { "nobody" } }));
 
@@ -350,7 +348,7 @@ namespace SEE.Issues.Trackers
         [Test]
         public async Task TestCreateIssueRequiresTitleAsync()
         {
-            ArgumentException e = await CatchAsync<ArgumentException, Issue>(
+            ArgumentException e = await AsyncAssert.CatchAsync<ArgumentException, Issue>(
                 () => NewTracker(token: "secret").CreateIssueAsync(new NewIssue { Title = " " }));
 
             Assert.IsNotNull(e);
@@ -395,7 +393,7 @@ namespace SEE.Issues.Trackers
         /// <returns>The content of the file.</returns>
         private static string Fixture(string name)
         {
-            return File.ReadAllText(Path.Combine(DataPath.ProjectFolder(), "Data", "IssueTrackers", "GitHub", name));
+            return RecordedResponses.Read("GitHub", name);
         }
 
         /// <summary>
@@ -419,41 +417,6 @@ namespace SEE.Issues.Trackers
         private static IDictionary<string, string> NextLink(string url)
         {
             return new Dictionary<string, string> { { "link", $"<{url}>; rel=\"next\"" } };
-        }
-
-        /// <summary>
-        /// Awaits <paramref name="action"/> and returns the <see cref="IssueTrackerException"/>
-        /// it throws. Fails the test if it throws none.
-        /// </summary>
-        /// <typeparam name="T">The result type of <paramref name="action"/>.</typeparam>
-        /// <param name="action">The action expected to fail.</param>
-        /// <returns>The thrown exception.</returns>
-        private static Task<IssueTrackerException> CatchAsync<T>(Func<UniTask<T>> action)
-        {
-            return CatchAsync<IssueTrackerException, T>(action);
-        }
-
-        /// <summary>
-        /// Awaits <paramref name="action"/> and returns the exception of type
-        /// <typeparamref name="TException"/> it throws. Fails the test if it throws none.
-        /// </summary>
-        /// <typeparam name="TException">The type of the expected exception.</typeparam>
-        /// <typeparam name="T">The result type of <paramref name="action"/>.</typeparam>
-        /// <param name="action">The action expected to fail.</param>
-        /// <returns>The thrown exception.</returns>
-        private static async Task<TException> CatchAsync<TException, T>(Func<UniTask<T>> action)
-            where TException : Exception
-        {
-            try
-            {
-                await action();
-            }
-            catch (TException e)
-            {
-                return e;
-            }
-            Assert.Fail($"Expected an exception of type {typeof(TException).Name}.");
-            return null;
         }
 
         #endregion

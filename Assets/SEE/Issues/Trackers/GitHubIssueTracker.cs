@@ -70,11 +70,6 @@ namespace SEE.Issues.Trackers
         private readonly IHttpTransport transport;
 
         /// <summary>
-        /// <see cref="ApiBaseUrl"/> as a URI.
-        /// </summary>
-        private readonly Uri apiBaseUri;
-
-        /// <summary>
         /// The URL of the repository in the REST API.
         /// </summary>
         private string RepositoryUrl => $"{ApiBaseUrl}/repos/{Uri.EscapeDataString(Owner)}/{Uri.EscapeDataString(Repository)}";
@@ -104,15 +99,9 @@ namespace SEE.Issues.Trackers
             {
                 throw new ArgumentException("The repository name must not be empty.", nameof(repository));
             }
-            if (!Uri.TryCreate(apiBaseUrl?.TrimEnd('/'), UriKind.Absolute, out Uri baseUri)
-                || (baseUri.Scheme != Uri.UriSchemeHttps && baseUri.Scheme != Uri.UriSchemeHttp))
-            {
-                throw new ArgumentException($"Not an absolute HTTP(S) URL: '{apiBaseUrl}'.", nameof(apiBaseUrl));
-            }
             Owner = owner.Trim();
             Repository = repository.Trim();
-            ApiBaseUrl = apiBaseUrl.TrimEnd('/');
-            apiBaseUri = baseUri;
+            ApiBaseUrl = ApiUrl.Normalize(apiBaseUrl, nameof(apiBaseUrl));
             this.token = token;
             this.transport = transport ?? throw new ArgumentNullException(nameof(transport));
         }
@@ -247,31 +236,12 @@ namespace SEE.Issues.Trackers
                 url = LinkHeader.GetNextUrl(response.GetHeader("Link"));
                 // The token is sent along with each request, hence we must not follow
                 // links that lead elsewhere.
-                if (url != null && !IsApiUrl(url))
+                if (url != null && !ApiUrl.IsBelow(url, ApiBaseUrl))
                 {
                     throw IssueJson.Invalid(trackerName, $"the next page is outside of the API: {url}");
                 }
             }
             return items;
-        }
-
-        /// <summary>
-        /// Whether <paramref name="url"/> refers to the same API as <see cref="ApiBaseUrl"/>,
-        /// i.e., has the same scheme, host, and port, and a path below its path.
-        /// </summary>
-        /// <param name="url">The URL to be checked.</param>
-        /// <returns>True if <paramref name="url"/> belongs to the API.</returns>
-        private bool IsApiUrl(string url)
-        {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri))
-            {
-                return false;
-            }
-            string basePath = apiBaseUri.AbsolutePath.TrimEnd('/') + "/";
-            return uri.Scheme == apiBaseUri.Scheme
-                && string.Equals(uri.Host, apiBaseUri.Host, StringComparison.OrdinalIgnoreCase)
-                && uri.Port == apiBaseUri.Port
-                && uri.AbsolutePath.StartsWith(basePath, StringComparison.Ordinal);
         }
 
         /// <summary>

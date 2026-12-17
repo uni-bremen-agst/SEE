@@ -76,9 +76,10 @@ namespace SEE.Issues
         public DateTimeOffset? ClosedAt { get; set; }
 
         /// <summary>
-        /// The number of comments on the issue.
+        /// The number of comments on the issue, or null if the issue tracker does not
+        /// report it along with the issue (Jira).
         /// </summary>
-        public int CommentCount { get; set; }
+        public int? CommentCount { get; set; }
 
         /// <summary>
         /// Returns <see cref="Key"/> followed by <see cref="Title"/>.

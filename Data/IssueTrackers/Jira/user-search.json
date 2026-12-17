@@ -1,0 +1,20 @@
+[
+  {
+    "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3Ab345d451-4f10-4ff5-813a-97a6fd1d0b52",
+    "accountId": "557057:b345d451-4f10-4ff5-813a-97a6fd1d0b52",
+    "accountType": "atlassian",
+    "displayName": "Richard Atkins",
+    "active": true,
+    "timeZone": "Australia/Sydney",
+    "locale": "en_US"
+  },
+  {
+    "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=5b10ac8d82e05b22cc7d4ef5",
+    "accountId": "5b10ac8d82e05b22cc7d4ef5",
+    "accountType": "atlassian",
+    "displayName": "Richard Atkinson",
+    "active": true,
+    "timeZone": "Europe/Berlin",
+    "locale": "en_US"
+  }
+]

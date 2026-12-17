@@ -1,0 +1,42 @@
+{
+  "issues": [
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "679608",
+      "self": "https://ecosystem.atlassian.net/rest/api/3/issue/679608",
+      "key": "CACHE-256",
+      "fields": {
+        "summary": "\"EAP\"",
+        "created": "2025-06-25T12:12:14.769-0500",
+        "resolutiondate": null,
+        "description": null,
+        "reporter": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=712020%3A595dbfb6-5704-445e-b097-ac83593c9531",
+          "accountId": "712020:595dbfb6-5704-445e-b097-ac83593c9531",
+          "displayName": "dg",
+          "active": true,
+          "timeZone": "America/Chicago",
+          "accountType": "atlassian"
+        },
+        "assignee": null,
+        "updated": "2025-06-25T12:12:14.878-0500",
+        "status": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/status/14236",
+          "description": "",
+          "iconUrl": "https://ecosystem.atlassian.net/images/icons/statuses/generic.png",
+          "name": "Needs Triage",
+          "id": "14236",
+          "statusCategory": {
+            "self": "https://ecosystem.atlassian.net/rest/api/3/statuscategory/2",
+            "id": 2,
+            "key": "new",
+            "colorName": "blue-gray",
+            "name": "To Do"
+          }
+        },
+        "labels": []
+      }
+    }
+  ],
+  "isLast": true
+}

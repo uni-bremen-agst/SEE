@@ -1,0 +1,6 @@
+{
+  "errorMessages": [],
+  "errors": {
+    "labels": "The label 'bad label' contains spaces which is invalid."
+  }
+}

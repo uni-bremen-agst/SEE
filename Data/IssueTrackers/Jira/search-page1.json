@@ -1,0 +1,346 @@
+{
+  "issues": [
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "340275",
+      "self": "https://ecosystem.atlassian.net/rest/api/3/issue/340275",
+      "key": "CACHE-247",
+      "fields": {
+        "summary": "Deadlock between ehcache DelegatingCachedReference.getIfPresent and reset",
+        "created": "2021-03-23T05:07:54.000-0500",
+        "resolutiondate": "2021-03-24T22:06:55.968-0500",
+        "description": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Inside ehcache "
+                },
+                {
+                  "type": "text",
+                  "text": "DelegatingCachedReference.getIfPresent",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": ", we attempt to obtain a read lock on the delegate cache before checking to see if the cache key is there, and if the entry hasn't expired (as a side effect of "
+                },
+                {
+                  "type": "text",
+                  "text": "LoadingCache.getQuiet",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "). However, this uses different locks to those provided by "
+                },
+                {
+                  "type": "text",
+                  "text": "BlockingCache.cacheLockProvider",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": ", as this class fails to override the implementation of "
+                },
+                {
+                  "type": "text",
+                  "text": "acquireReadLockOnKey",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " and all related methods. This can lead to a situation where "
+                },
+                {
+                  "type": "text",
+                  "text": "DelegatingCachedReference.getIfPresent",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " is holding the segment read lock of the underlying cache, while "
+                },
+                {
+                  "type": "text",
+                  "text": "DelegatingCachedReference.reset",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " holds the write lock for "
+                },
+                {
+                  "type": "text",
+                  "text": "BlockingCache",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": ", but cannot acquire the segment write lock for the underlying cache. If the "
+                },
+                {
+                  "type": "text",
+                  "text": "LoadingCache.getQuiet",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " still succeeds, the subsequent "
+                },
+                {
+                  "type": "text",
+                  "text": "LoadingCache.get",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " may still fail to get a value from the underlying cache, and then block trying to acquire the write lock for "
+                },
+                {
+                  "type": "text",
+                  "text": "BlockingCache",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": ", leading to deadlock between these two threads."
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "This needs to be fixed so that "
+                },
+                {
+                  "type": "text",
+                  "text": "getIfPresent",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " can never acquire these locks out of order. Better yet: the read lock acquired by "
+                },
+                {
+                  "type": "text",
+                  "text": "getIfPresent",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " should prevent a "
+                },
+                {
+                  "type": "text",
+                  "text": "reset",
+                  "marks": [
+                    {
+                      "type": "code"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": " from proceeding concurrently."
+                }
+              ]
+            }
+          ]
+        },
+        "reporter": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3Ab345d451-4f10-4ff5-813a-97a6fd1d0b52",
+          "accountId": "557057:b345d451-4f10-4ff5-813a-97a6fd1d0b52",
+          "displayName": "Richard Atkins",
+          "active": true,
+          "timeZone": "Australia/Sydney",
+          "accountType": "atlassian"
+        },
+        "assignee": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3Ab345d451-4f10-4ff5-813a-97a6fd1d0b52",
+          "accountId": "557057:b345d451-4f10-4ff5-813a-97a6fd1d0b52",
+          "displayName": "Richard Atkins",
+          "active": true,
+          "timeZone": "Australia/Sydney",
+          "accountType": "atlassian"
+        },
+        "updated": "2024-09-24T21:47:50.567-0500",
+        "status": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/status/10023",
+          "description": "Ticket is completed.",
+          "iconUrl": "https://ecosystem.atlassian.net/images/icons/subtask.gif",
+          "name": "Done",
+          "id": "10023",
+          "statusCategory": {
+            "self": "https://ecosystem.atlassian.net/rest/api/3/statuscategory/3",
+            "id": 3,
+            "key": "done",
+            "colorName": "green",
+            "name": "Done"
+          }
+        },
+        "labels": []
+      }
+    },
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "326486",
+      "self": "https://ecosystem.atlassian.net/rest/api/3/issue/326486",
+      "key": "CACHE-244",
+      "fields": {
+        "summary": "Bump EhCache version due to security vulnerabilities",
+        "created": "2020-12-02T01:15:39.088-0600",
+        "resolutiondate": "2020-12-04T05:56:48.068-0600",
+        "description": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Bumping EhCache version to 2.10.8.4.3"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Currently used ehcache version depends on vulnerable libraries:"
+                }
+              ]
+            },
+            {
+              "type": "bulletList",
+              "content": [
+                {
+                  "type": "listItem",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "jackson-databind"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "listItem",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "jetty"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "reporter": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3A775f1486-2393-4d79-ad1b-fdb2b08b063d",
+          "accountId": "557057:775f1486-2393-4d79-ad1b-fdb2b08b063d",
+          "displayName": "Tomasz Zwierzchowski",
+          "active": false,
+          "timeZone": "America/Chicago",
+          "accountType": "atlassian"
+        },
+        "assignee": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3A775f1486-2393-4d79-ad1b-fdb2b08b063d",
+          "accountId": "557057:775f1486-2393-4d79-ad1b-fdb2b08b063d",
+          "displayName": "Tomasz Zwierzchowski",
+          "active": false,
+          "timeZone": "America/Chicago",
+          "accountType": "atlassian"
+        },
+        "updated": "2024-09-24T21:47:51.296-0500",
+        "status": {
+          "self": "https://ecosystem.atlassian.net/rest/api/3/status/10023",
+          "description": "Ticket is completed.",
+          "iconUrl": "https://ecosystem.atlassian.net/images/icons/subtask.gif",
+          "name": "Done",
+          "id": "10023",
+          "statusCategory": {
+            "self": "https://ecosystem.atlassian.net/rest/api/3/statuscategory/3",
+            "id": 3,
+            "key": "done",
+            "colorName": "green",
+            "name": "Done"
+          }
+        },
+        "labels": [
+          "resolved-in-vf",
+          "security",
+          "security-imported"
+        ]
+      }
+    }
+  ],
+  "nextPageToken": "Ck1jcmVhdGVkJmNyZWF0ZWQmT1JERVJfREVTQyNMb25nJk1UWXdOamc1TXpNek9UQTRPQT09JVN0cmluZyZRMEZEU0VVPSVJbnQmTWpRMBACGKeuu5qoNCJycHJvamVjdD1DQUNIRSBBTkQgc3RhdHVzQ2F0ZWdvcnk9RG9uZSBBTkQgZGVzY3JpcHRpb24gaXMgbm90IEVNUFRZIEFORCBhc3NpZ25lZSBpcyBub3QgRU1QVFkgT1JERVIgQlkgY3JlYXRlZCBERVNDKgJbXQ==",
+  "isLast": false
+}

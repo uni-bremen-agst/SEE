@@ -1,0 +1,134 @@
+{
+  "startAt": 0,
+  "maxResults": 100,
+  "total": 2,
+  "comments": [
+    {
+      "self": "https://ecosystem.atlassian.net/rest/api/3/issue/278478/comment/519632",
+      "id": "519632",
+      "author": {
+        "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=5e563fbb96f7d50ca054602f",
+        "accountId": "5e563fbb96f7d50ca054602f",
+        "displayName": "Giuseppe Taroni",
+        "active": true,
+        "timeZone": "America/Chicago",
+        "accountType": "atlassian"
+      },
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Tracked in "
+              },
+              {
+                "type": "text",
+                "text": "https://bulldog.internal.atlassian.com/browse/BSP-1398",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "href": "https://bulldog.internal.atlassian.com/browse/BSP-1398"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "updateAuthor": {
+        "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=5e563fbb96f7d50ca054602f",
+        "accountId": "5e563fbb96f7d50ca054602f",
+        "displayName": "Giuseppe Taroni",
+        "active": true,
+        "timeZone": "America/Chicago",
+        "accountType": "atlassian"
+      },
+      "created": "2020-06-22T02:30:24.641-0500",
+      "updated": "2020-06-22T02:30:24.641-0500",
+      "jsdPublic": true
+    },
+    {
+      "self": "https://ecosystem.atlassian.net/rest/api/3/issue/278478/comment/674246",
+      "id": "674246",
+      "author": {
+        "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3Acbc8e67b-9cb7-4238-87d4-9d289b22b027",
+        "accountId": "557057:cbc8e67b-9cb7-4238-87d4-9d289b22b027",
+        "displayName": "Krystian Brazulewicz",
+        "active": true,
+        "timeZone": "America/Chicago",
+        "accountType": "atlassian"
+      },
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hi,"
+              },
+              {
+                "type": "hardBreak"
+              },
+              {
+                "type": "text",
+                "text": "Thank you for raising this issue."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "We know how important it is to you, however due to changing on our priorities, where we’re primarily focusing on security bug fixes, at this point in time we regret to inform you that we have no plans to implement it in the foreseeable future."
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "In order to set expectations, we're closing this request. This is an automated update triggered by priorities changes. We hope you will appreciate our candid and transparent communication and our attempts to become more transparent about our priorities. Making tradeoffs and saying no is never an easy task to perform. "
+              },
+              {
+                "type": "hardBreak"
+              },
+              {
+                "type": "text",
+                "text": "Kind regards,"
+              },
+              {
+                "type": "hardBreak"
+              },
+              {
+                "type": "text",
+                "text": "Enterprise DC Platform Team"
+              }
+            ]
+          }
+        ]
+      },
+      "updateAuthor": {
+        "self": "https://ecosystem.atlassian.net/rest/api/3/user?accountId=557057%3Acbc8e67b-9cb7-4238-87d4-9d289b22b027",
+        "accountId": "557057:cbc8e67b-9cb7-4238-87d4-9d289b22b027",
+        "displayName": "Krystian Brazulewicz",
+        "active": true,
+        "timeZone": "America/Chicago",
+        "accountType": "atlassian"
+      },
+      "created": "2021-11-22T02:45:44.078-0600",
+      "updated": "2021-11-22T02:45:44.078-0600",
+      "jsdPublic": true
+    }
+  ]
+}

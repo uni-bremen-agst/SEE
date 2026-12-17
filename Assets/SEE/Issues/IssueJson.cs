@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -13,6 +14,12 @@ namespace SEE.Issues
     /// </summary>
     public static class IssueJson
     {
+        /// <summary>
+        /// Matches a time-zone offset without colon at the end of a date, e.g., "-0500".
+        /// Group 1 is the time before the offset, group 2 the hours with sign, group 3 the minutes.
+        /// </summary>
+        private static readonly Regex offsetWithoutColon = new(@"(T[\d:.]+)([+-]\d{2})(\d{2})$", RegexOptions.Compiled);
+
         /// <summary>
         /// Parses <paramref name="text"/> as JSON.
         /// </summary>
@@ -139,6 +146,10 @@ namespace SEE.Issues
         /// Returns the value of property <paramref name="name"/> of <paramref name="json"/>
         /// as a point in time, or null if the property is missing or null.
         /// </summary>
+        /// <remarks>
+        /// Accepts ISO 8601 dates, also with a time-zone offset without colon
+        /// (e.g., "2021-03-23T05:07:54.000-0500"), which Jira uses.
+        /// </remarks>
         /// <param name="json">The object holding the property.</param>
         /// <param name="name">The name of the property.</param>
         /// <returns>The point in time or null.</returns>
@@ -150,7 +161,9 @@ namespace SEE.Issues
             {
                 return null;
             }
-            if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+            // Insert the colon into an offset like -0500, which DateTimeOffset does not accept.
+            string normalized = offsetWithoutColon.Replace(value, "$1$2:$3");
+            if (!DateTimeOffset.TryParse(normalized, CultureInfo.InvariantCulture,
                                          DateTimeStyles.AssumeUniversal, out DateTimeOffset result))
             {
                 throw Invalid(null, $"property '{name}' is not a date: '{value}'");
