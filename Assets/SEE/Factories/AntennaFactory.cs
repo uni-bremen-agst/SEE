@@ -68,13 +68,13 @@ namespace SEE.Factories
         /// will be an immediate child of the node to be decorated. The antenna
         /// segments are the immediate children of this antenna game object.
         /// </summary>
-        private const string antennaGameObjectName = "Antenna";
+        internal const string AntennaGameObjectName = "Antenna";
 
         /// <summary>
         /// Adds an antenna above <paramref name="gameNode"/>. The antenna consists of
         /// antenna segments as specified by the <see cref="AntennaAttributes"/> passed
         /// to the constructor. All created antenna segments will be children of a new
-        /// empty game object named <see cref="antennaGameObjectName"/>, which in turn
+        /// empty game object named <see cref="AntennaGameObjectName"/>, which in turn
         /// will be an immediate child of <paramref name="gameNode"/>. If <paramref name="gameNode"/>
         /// does not have any of the metrics specified in <see cref="antennaAttributes"/>,
         /// nothing happens.
@@ -134,7 +134,7 @@ namespace SEE.Factories
             {
                 if (antenna == null)
                 {
-                    antenna = new(antennaGameObjectName)
+                    antenna = new(AntennaGameObjectName)
                     {
                         tag = Tags.Decoration
                     };
@@ -154,6 +154,18 @@ namespace SEE.Factories
         }
 
         /// <summary>
+        /// Returns true if <paramref name="transform"/> is the root of an antenna
+        /// created by <see cref="AddAntenna"/>, that is, the empty game object
+        /// holding all antenna segments of a game node.
+        /// </summary>
+        /// <param name="transform">The transform to be checked.</param>
+        /// <returns>True if <paramref name="transform"/> is the root of an antenna.</returns>
+        internal static bool IsAntenna(Transform transform)
+        {
+            return transform.name == AntennaGameObjectName && transform.CompareTag(Tags.Decoration);
+        }
+
+        /// <summary>
         /// Removes the antenna from <paramref name="gameNode"/> if it has one.
         /// </summary>
         /// <param name="gameNode">The game node to be decorated (must have a graph
@@ -164,7 +176,7 @@ namespace SEE.Factories
         {
             foreach (Transform child in gameNode.transform)
             {
-                if (child.name == antennaGameObjectName && child.CompareTag(Tags.Decoration))
+                if (IsAntenna(child))
                 {
                     child.transform.SetParent(null);
                     Destroyer.Destroy(child.gameObject);
