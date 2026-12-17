@@ -1,7 +1,8 @@
-using Michsky.UI.ModernUIPack;
+//using Michsky.UI.ModernUIPack;
 using SEE.Utils;
 using SEE.Controls;
-using SEE.DataModel.DG;
+using SEE.Graphs;
+using SEE.GraphElementRefs;
 
 using System;
 using System.Collections.Generic;
@@ -10,7 +11,9 @@ using UnityEngine;
 using SEE;
 using SEE.Game.City;
 using SEE.Game;
-using SEE.GO;
+using SEE.Extensions;
+
+//using SEE.GO;
 
 using TMPro;
 using UnityEngine.UI;

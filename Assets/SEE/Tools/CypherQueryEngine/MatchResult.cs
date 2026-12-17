@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 
 namespace Cypher
 {

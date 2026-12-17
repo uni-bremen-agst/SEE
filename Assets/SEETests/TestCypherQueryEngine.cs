@@ -2,7 +2,7 @@
 using NUnit.Framework;
 using Cypher;
 using System.Collections.Generic;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 
 namespace SEE.Utils
 {

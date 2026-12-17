@@ -3,6 +3,9 @@ using SEE.UI.Window;
 using SEE.UI.Window.CypherQueryWindow;
 using UnityEngine;
 
+using SEE.Controls.KeyActions;
+using SEE.Controls.Players;
+
 namespace SEE.Controls.Actions
 {
     /// <summary>
@@ -18,7 +21,7 @@ namespace SEE.Controls.Actions
             if (SEEInput.OpenCypherQuerysView())
             {
 
-                WindowSpace manager = WindowSpaceManager.ManagerInstance[WindowSpaceManager.LocalPlayer];
+                WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
 
                 if (manager.Windows.OfType<CypherQueryWindow>().FirstOrDefault() is { } cypherqueryWindow)
                 {

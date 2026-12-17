@@ -3,8 +3,9 @@ using System.Xml;
 using System.Collections.Generic;
 using System.Linq;
 using System;
-using SEE.DataModel.DG;
 using UnityEngine;
+
+using SEE.Graphs;
 
 namespace Cypher
 {

@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using UnityEngine;
 using System.Diagnostics;
 
@@ -55,20 +55,17 @@ namespace Cypher
             foreach (Edge edge in graph.Edges())
             {
                 // Nur gültige Edges zulassen
-                if (!string.IsNullOrEmpty(pattern.Start.Type))
-                {
-                    if (pattern.Start.Type != edge.Source.Type)
-                    {continue;}}
+                if (!string.IsNullOrEmpty(pattern.Start.Type) &&
+                    pattern.Start.Type != edge.Source.Type)
+                {continue;}
 
-                if (!string.IsNullOrEmpty(pattern.Relation?.Type))
-                {
-                    if (pattern.Relation.Type != edge.Type)
-                    {continue;}}
+                if (!string.IsNullOrEmpty(pattern.Relation?.Type) &&
+                    pattern.Relation.Type != edge.Type)
+                {continue;}
 
-                if (!string.IsNullOrEmpty(pattern.Goal.Type))
-                {
-                    if (pattern.Goal.Type != edge.Target.Type)
-                    {continue;}}
+                if (!string.IsNullOrEmpty(pattern.Goal.Type) &&
+                    pattern.Goal.Type != edge.Target.Type)
+                {continue;}
 
                 // Variablenzuordnung
                 Dictionary<string, GraphElement> variables = new();
@@ -99,13 +96,9 @@ namespace Cypher
             List<MatchResult> found = new();
             foreach (Node node in graph.Nodes())
             {
-                if (!string.IsNullOrEmpty(pattern.Start.Type))
-                {
-                    //Debug.Log($"PatternType: {pattern.Start.Type}");
-                    //Debug.Log($"NodeType{node.Type}");
-                    if (pattern.Start.Type != node.Type)
+                if (!string.IsNullOrEmpty(pattern.Start.Type) &&
+                    pattern.Start.Type != node.Type)
                     {continue;}
-                }
 
                 Dictionary<string, GraphElement> variables = new();
                 if (!string.IsNullOrEmpty(pattern.Start.Variable))
@@ -128,15 +121,7 @@ namespace Cypher
         /// <returns>Filtered List</returns>
         public List<MatchResult> FilterPatternsWhereCondition(List<MatchResult> found, Condition c)
         {
-            List<MatchResult> filtered = new();
-            foreach (Cypher.MatchResult match in found)
-            {
-                if (c.CheckCondition(c, match))
-                {
-                    filtered.Add(match);
-                }
-            }
-            return filtered;
+            return found.Where(match => c.CheckCondition(c, match)).ToList();
         }
         #endregion
         #region RETURN
@@ -215,16 +200,15 @@ namespace Cypher
             Pattern pattern, Condition condition)
         {
             // check if condition has variable
-            if (!string.IsNullOrEmpty(condition.Variable))
+            if (!string.IsNullOrEmpty(condition.Variable) &&
+                condition.Variable != pattern.Start.Variable &&
+                condition.Variable != pattern.Goal?.Variable &&
+                condition.Variable != pattern.Relation?.Variable)
             {
-                if (condition.Variable != pattern.Start.Variable &&
-                    condition.Variable != pattern.Goal?.Variable &&
-                    condition.Variable != pattern.Relation?.Variable)
-                {
-                    throw new Exception(
-                        $"WHERE Variable '{condition.Variable}' NOT in MATCH");
-                }
+                throw new Exception(
+                    $"WHERE Variable '{condition.Variable}' NOT in MATCH");
             }
+
 
             // Linken Teilbaum prüfen
             if (condition.Left != null)
