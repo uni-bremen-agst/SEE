@@ -138,7 +138,6 @@ namespace SEE.Tools.LSP
         All = ~(~0 << 4)
     }
 
-
     /// <summary>
     /// A class that creates a graph from the output of a language server.
     /// </summary>
@@ -151,7 +150,7 @@ namespace SEE.Tools.LSP
     /// <param name="AvoidSelfReferences">If true, no self-references will be created.</param>
     /// <param name="AvoidParentReferences">If true, no edges to parent nodes will be created.</param>
     public record LSPImporter(
-        LSPHandler Handler,
+        ILSPHandler Handler,
         IList<string> SourcePaths,
         IList<string> ExcludedPaths,
         NodeKind IncludeNodeTypes = NodeKind.All,
@@ -261,6 +260,10 @@ namespace SEE.Tools.LSP
                                  + "hence, some diagnostics might be missing.\n");
             }
 
+            // Pulled diagnostics can only be attached to nodes once the range trees exist,
+            // which in turn requires all documents to be loaded. Hence, we keep them until then.
+            List<(string path, IEnumerable<Diagnostic> diagnostics)> pulledDiagnostics = new();
+
             int documentCount;
             for (documentCount = 0; documentCount < relevantDocuments.Count; documentCount++)
             {
@@ -288,7 +291,7 @@ namespace SEE.Tools.LSP
                             IEnumerable<Diagnostic> diagnostics = await Handler.PullDocumentDiagnosticsAsync(path);
                             if (diagnostics != null)
                             {
-                                HandleDiagnostics(diagnostics, path);
+                                pulledDiagnostics.Add((path, diagnostics));
                             }
                         }
                     }
@@ -337,6 +340,11 @@ namespace SEE.Tools.LSP
                                                                               .ToDictionary(x => x.Key, x => x.ToList(), PathComparer);
             rangeTrees = relevantNodesByPath.ToDictionary(x => x.Key, x => new KDIntervalTree<Node>(x.Value, node => node.SourceRange),
                                                           PathComparer);
+
+            foreach ((string path, IEnumerable<Diagnostic> diagnostics) in pulledDiagnostics)
+            {
+                HandleDiagnostics(diagnostics, path);
+            }
 
             int i = 0;
             foreach ((string path, List<Node> nodes) in relevantNodesByPath)
@@ -427,7 +435,7 @@ namespace SEE.Tools.LSP
 
             IEnumerable<string> RelevantDocumentsForPath(string path)
             {
-                return relevantExtensions.SelectMany(x => Directory.EnumerateFiles(path, $"*.{x}", SearchOption.AllDirectories));
+                return relevantExtensions.SelectMany(x => Directory.EnumerateFiles(path, $"*.{x}", SearchOption.AllDirectories)).Select(x => Filenames.OnCurrentPlatform(x));
             }
 
             void HandleJavaClasses(IList<Node> nodes)
@@ -625,8 +633,10 @@ namespace SEE.Tools.LSP
                 node.SourceName = symbol.Name;
                 node.Filename = Path.GetFileName(path);
                 node.Directory = Path.GetDirectoryName(path);
+
                 // Node.Path() joins with '/', while Windows file paths may use '\\'.
                 Assert.AreEqual(Path.GetFullPath(path), Path.GetFullPath(node.Path()));
+
                 node.Type = symbol.Kind.ToNodeKind().ToString();
                 node.SourceRange = LSPRange.FromLspRange(symbol.Range);
                 node.SourceLine = symbol.SelectionRange.Start.Line + 1;
@@ -658,6 +668,10 @@ namespace SEE.Tools.LSP
                     }
 
                     graph.AddNode(node);
+                    // Note: We need to use AbsolutePlatformPath() because path is a platform path.
+                    // Moreover, we can check this assertion here once the node has been added to the graph,
+                    // since AbsolutePlatformPath() will access the graph's BasePath.
+                    Assert.AreEqual(path, node.AbsolutePlatformPath());
                     node.Reparent(parent);
                 }
                 else
@@ -705,18 +719,16 @@ namespace SEE.Tools.LSP
                 directoryPath = directoryPath[..^1];
             }
             // The node for the directory does not yet exist, so we create it.
+            string relativePath = Path.GetRelativePath(Handler.ProjectPath, directoryPath);
             node = new Node
             {
-                ID = Path.GetRelativePath(Handler.ProjectPath, directoryPath) + '/',
+                // For the project's root directory, the relative path would be just ".",
+                // so we use the more descriptive directory name instead.
+                ID = relativePath == "." ? Path.GetFileName(directoryPath) : relativePath + '/',
                 SourceName = Path.GetFileName(directoryPath),
                 Directory = directoryPath,
                 Type = "Directory"
             };
-            if (node.ID == ".")
-            {
-                // In case the project path is the root directory, we make the ID a bit more descriptive.
-                node.ID = Path.GetFileName(Handler.ProjectPath);
-            }
             nodeAtDirectory[directoryPath] = node;
             graph.AddNode(node);
 
@@ -770,7 +782,6 @@ namespace SEE.Tools.LSP
                 }
             }
         }
-
 
         /// <summary>
         /// Adds an edge between the given <paramref name="source"/> and <paramref name="target"/> nodes
@@ -907,7 +918,7 @@ namespace SEE.Tools.LSP
             }
             else
             {
-                foreach (NodeKind nodeKind in Enum.GetValues(typeof(NodeKind)).Cast<NodeKind>().Where(x => x.HasFlag(kind)))
+                foreach (NodeKind nodeKind in Enum.GetValues(typeof(NodeKind)).Cast<NodeKind>().Where(x => x != NodeKind.None && x != NodeKind.All && kind.HasFlag(x)))
                 {
                     // This has to do the inverse to the above, i.e., log2, to get the original enum value.
                     int nodeKindValue = (int)nodeKind;
@@ -964,7 +975,7 @@ namespace SEE.Tools.LSP
             }
             else
             {
-                foreach (DiagnosticKind diagnosticKind in Enum.GetValues(typeof(DiagnosticKind)).Cast<DiagnosticKind>().Where(x => x.HasFlag(kind)))
+                foreach (DiagnosticKind diagnosticKind in Enum.GetValues(typeof(DiagnosticKind)).Cast<DiagnosticKind>().Where(x => x != DiagnosticKind.None && x != DiagnosticKind.All && kind.HasFlag(x)))
                 {
                     // This has to do the inverse to the above, i.e., log2, to get the original enum value.
                     int diagnosticKindValue = (int)diagnosticKind;
