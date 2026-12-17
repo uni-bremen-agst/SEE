@@ -44,22 +44,34 @@ namespace SEE.UI.DebugAdapterProtocol
         internal string LaunchError => launchError;
 
         /// <summary>
-        /// Records the answer to the launch (or restart) request.
+        /// The number of stops reported so far (see <see cref="RecordStop"/>); tells
+        /// <see cref="OnLaunchAnswered"/> whether the program stopped before the answer arrived.
+        /// </summary>
+        private int stopCount;
+
+        /// <summary>
+        /// Records the answer to the launch (or restart) request. The program counts as running
+        /// only if it has not stopped since the request was sent: the debug adapter may report a
+        /// stop (e.g. at a breakpoint in the first line) before it answers the request.
         /// </summary>
         /// <param name="error">The reason it failed, or null if the program was launched.</param>
-        private void OnLaunchAnswered(string error)
+        /// <param name="stopsAtRequest">The value of <see cref="stopCount"/> when the request was sent.</param>
+        private void OnLaunchAnswered(string error, int stopsAtRequest)
         {
             if (error == null)
             {
                 launchError = null;
                 launched = true;
-                IsRunning = true;
+                if (System.Threading.Volatile.Read(ref stopCount) == stopsAtRequest)
+                {
+                    IsRunning = true;
+                }
             }
             else
             {
                 launchError = error;
                 ConsoleWindow.AddMessage($"The program could not be launched: {error}\n", "Adapter", "Error");
-                Debug.LogWarning($"The program could not be launched: {error}");
+                Debug.LogWarning($"The program could not be launched: {error}\n");
             }
         }
 
@@ -233,6 +245,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="stoppedEvent">The stopped event.</param>
         private void RecordStop(StoppedEvent stoppedEvent)
         {
+            System.Threading.Interlocked.Increment(ref stopCount);
             launched = true;
             lastStopReason = stoppedEvent.Reason.ToString();
             // The thread that stopped, which need not be the first one (#1083).

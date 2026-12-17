@@ -193,9 +193,14 @@ namespace SEE.UI.DebugAdapterProtocol
         }
 
         /// <summary>
-        /// The currently active threads.
+        /// The currently active threads. The debug adapter's thread changes them while the main
+        /// thread reads them, so the list is never changed in place: it is replaced by a changed
+        /// copy under <see cref="threadsLock"/>, and readers take the reference once.
         /// </summary>
-        private List<Thread> threads = new();
+        private volatile List<Thread> threads = new();
+
+        /// <summary>Serializes the replacements of <see cref="threads"/>.</summary>
+        private readonly object threadsLock = new();
 
         /// <summary>The value of <see cref="stoppedThreadId"/> if the last stop named no thread.</summary>
         private const int noThread = int.MinValue;
@@ -216,7 +221,8 @@ namespace SEE.UI.DebugAdapterProtocol
             get
             {
                 int id = stoppedThreadId;
-                return (id != noThread ? threads.FirstOrDefault(t => t.Id == id) : null) ?? threads.FirstOrDefault();
+                List<Thread> current = threads;
+                return (id != noThread ? current.FirstOrDefault(t => t.Id == id) : null) ?? current.FirstOrDefault();
             }
         }
 
@@ -355,7 +361,10 @@ namespace SEE.UI.DebugAdapterProtocol
         protected override void OnDestroy()
         {
             actions.Clear();
-            threads.Clear();
+            lock (threadsLock)
+            {
+                threads = new();
+            }
             stackFrames.Clear();
             ClearLastCodePosition();
 
@@ -468,7 +477,11 @@ namespace SEE.UI.DebugAdapterProtocol
             }
             try
             {
-                threads = adapterHost.SendRequestSync(new ThreadsRequest()).Threads;
+                List<Thread> fetched = adapterHost.SendRequestSync(new ThreadsRequest()).Threads ?? new();
+                lock (threadsLock)
+                {
+                    threads = fetched;
+                }
             }
             catch (Exception e)
             {
@@ -486,7 +499,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             fetchError ??= $"The {what} of the stop could not be fetched: {error.Message}";
             ConsoleWindow.AddMessage(fetchError + "\n", "Adapter", "Warning");
-            Debug.LogWarning(fetchError);
+            Debug.LogWarning(fetchError + "\n");
         }
 
         /// <summary>

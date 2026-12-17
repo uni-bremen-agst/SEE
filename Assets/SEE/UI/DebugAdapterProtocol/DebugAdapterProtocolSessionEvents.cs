@@ -130,8 +130,9 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             actions.Enqueue(() =>
             {
-                adapterHost.SendRequest(Adapter.GetLaunchRequest(), _ => OnLaunchAnswered(null),
-                                        (_, e) => OnLaunchAnswered(e.Message));
+                int stops = stopCount;
+                adapterHost.SendRequest(Adapter.GetLaunchRequest(), _ => OnLaunchAnswered(null, stops),
+                                        (_, e) => OnLaunchAnswered(e.Message, stops));
                 foreach ((string path, Dictionary<int, SourceBreakpoint> breakpoints) in DebugBreakpointManager.Breakpoints)
                 {
                     adapterHost.SendRequest(new SetBreakpointsRequest
@@ -248,13 +249,17 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="threadEvent">The event.</param>
         private void OnThreadEvent(ThreadEvent threadEvent)
         {
-            if (threadEvent.Reason == ThreadEvent.ReasonValue.Started)
+            // Runs on the debug adapter's thread: threads is replaced, not changed (see threads).
+            lock (threadsLock)
             {
-                threads.Add(new(threadEvent.ThreadId, threadEvent.ThreadId.ToString()));
-            }
-            else if (threadEvent.Reason == ThreadEvent.ReasonValue.Exited)
-            {
-                threads.RemoveAll(t => t.Id == threadEvent.ThreadId);
+                if (threadEvent.Reason == ThreadEvent.ReasonValue.Started)
+                {
+                    threads = new(threads) { new(threadEvent.ThreadId, threadEvent.ThreadId.ToString()) };
+                }
+                else if (threadEvent.Reason == ThreadEvent.ReasonValue.Exited)
+                {
+                    threads = threads.Where(t => t.Id != threadEvent.ThreadId).ToList();
+                }
             }
         }
 
@@ -440,8 +445,9 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             actions.Enqueue(() =>
             {
-                adapterHost.SendRequest(new RestartRequest { Arguments = Adapter.GetLaunchRequest() }, _ => OnLaunchAnswered(null),
-                                        (_, e) => OnLaunchAnswered(e.Message));
+                int stops = stopCount;
+                adapterHost.SendRequest(new RestartRequest { Arguments = Adapter.GetLaunchRequest() },
+                                        _ => OnLaunchAnswered(null, stops), (_, e) => OnLaunchAnswered(e.Message, stops));
             });
         }
 
