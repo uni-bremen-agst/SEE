@@ -1,7 +1,7 @@
 using SEE.Game;
 using UnityEngine;
 
-namespace SEE.Controls
+namespace SEE.Controls.Interactables
 {
     /// <summary>
     /// Interactable auxiliary objects like resize handles, etc.

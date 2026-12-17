@@ -1,10 +1,9 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using HighlightPlus;
-using SEE.DataModel;
 using SEE.Game.City;
-using SEE.GO;
-using SEE.GO.Factories;
+using SEE.Extensions;
+using SEE.Factories;
 using SEE.UI.Notification;
 using SEE.Utils;
 using System;
@@ -14,6 +13,8 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Assertions;
 using ArgumentException = System.ArgumentException;
+using SEE.GraphElementRefs;
+using SEE.Graphs.Events;
 
 namespace SEE.Game.Operator
 {
@@ -47,6 +48,13 @@ namespace SEE.Game.Operator
         /// Whether the glow effect is currently (supposed to be) enabled.
         /// </summary>
         protected bool GlowEnabled;
+
+        /// <summary>
+        /// Whether the glow effect is currently (supposed to be) enabled, i.e., whether
+        /// <see cref="GlowIn"/> was called last rather than <see cref="GlowOut"/>, even if the
+        /// animation has not finished yet.
+        /// </summary>
+        public bool IsGlowing => GlowEnabled;
 
         /// <summary>
         /// Backing field for <see cref="City"/>.
@@ -260,7 +268,7 @@ namespace SEE.Game.Operator
         {
             if (!useAlpha)
             {
-                using IEnumerator<float> alphas = AsEnumerable(targetColor).Select(c => c.a).GetEnumerator();
+                using IEnumerator<float> alphas = AsEnumerable(TargetColor).Select(c => c.a).GetEnumerator();
                 targetColor = ModifyColor(targetColor, c =>
                 {
                     // Use alpha values from the current color.

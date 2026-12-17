@@ -1,12 +1,10 @@
 using Cysharp.Threading.Tasks;
 using MoreLinq;
-using SEE.DataModel;
-using SEE.DataModel.DG;
-using SEE.DataModel.DG.IO;
+using SEE.Graphs;
+using SEE.Graphs.IO.GXL;
 using SEE.Game.CityRendering;
-using SEE.GameObjects;
-using SEE.GameObjects.BranchCity;
-using SEE.GO;
+using SEE.Extensions;
+using SEE.GraphElementRefs;
 using SEE.GraphProviders;
 using SEE.Layout;
 using SEE.Layout.IO;
@@ -15,9 +13,8 @@ using SEE.Net.Util;
 using SEE.UI;
 using SEE.UI.Notification;
 using SEE.UI.RuntimeConfigMenu;
-using SEE.User;
+using SEE.UserSettings;
 using SEE.Utils;
-using SEE.Utils.Config;
 using SEE.Utils.Paths;
 using Sirenix.OdinInspector;
 using Sirenix.Serialization;
@@ -28,6 +25,10 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Assertions;
+using SEE.Cities;
+using SEE.Components.GameNodes.BranchCity;
+using SEE.Graphs.Utils;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -179,7 +180,7 @@ namespace SEE.Game.City
 
             if (!gameObject.IsCodeCityDrawn())
             {
-                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n");
+                Debug.LogWarning($"There is no drawn code city for {gameObject.name}.\n", gameObject);
                 return;
             }
             LoadAsync().Forget();
@@ -379,6 +380,10 @@ namespace SEE.Game.City
                     Debug.LogException(ex);
                     ShowNotification.Error("Data failure", $"Graph provider failed with: {ex.Message}\n", log: false);
                     throw;
+                }
+                finally
+                {
+                    IsPipelineRunning = false;
                 }
             }
             else
@@ -673,7 +678,7 @@ namespace SEE.Game.City
         {
             SaveData();
             SaveLayout();
-            if (!string.IsNullOrEmpty(UserSettings.BackendServerAPI))
+            if (!string.IsNullOrEmpty(UserSetting.BackendServerAPI))
             {
                 SEECitySnapshot snapshot = new()
                 {

@@ -1,6 +1,6 @@
 ﻿using SEE.Game.Drawable.Configurations;
 using SEE.Game.Drawable.ValueHolders;
-using SEE.GO;
+using SEE.Extensions;
 using SEE.UI.Notification;
 using SEE.Utils;
 using SEE.Utils.Config;
@@ -10,6 +10,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using SEE.Graphs.Utils;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.Drawable
 {
@@ -274,7 +276,7 @@ namespace SEE.Game.Drawable
         /// <summary>
         /// Creates a new <see cref="DrawablesConfigs"/> from the given drawables.
         /// </summary>
-        /// <param name="drawables<">The drawables for which a configuration is to be created.</param>
+        /// <param name="drawables">The drawables for which a configuration is to be created.</param>
         /// <returns>The created <see cref="DrawablesConfigs"/>.</returns>
         internal static DrawablesConfigs GetDrawablesConfigs(GameObject[] drawables)
         {
@@ -355,28 +357,28 @@ namespace SEE.Game.Drawable
 
             foreach (LineConf line in source.LineConfigs.Where(line => line.AssociatedPage == page))
             {
-                LineConf clone = (LineConf)line.Clone();
+                LineConf clone = line.Clone();
                 clone.AssociatedPage = 0;
                 result.LineConfigs.Add(clone);
             }
 
             foreach (TextConf text in source.TextConfigs.Where(text => text.AssociatedPage == page))
             {
-                TextConf clone = (TextConf)text.Clone();
+                TextConf clone = text.Clone();
                 clone.AssociatedPage = 0;
                 result.TextConfigs.Add(clone);
             }
 
             foreach (ImageConf image in source.ImageConfigs.Where(image => image.AssociatedPage == page))
             {
-                ImageConf clone = (ImageConf)image.Clone();
+                ImageConf clone = image.Clone();
                 clone.AssociatedPage = 0;
                 result.ImageConfigs.Add(clone);
             }
 
             foreach (MindMapNodeConf node in source.MindMapNodeConfigs.Where(node => node.AssociatedPage == page))
             {
-                MindMapNodeConf clone = (MindMapNodeConf)node.Clone();
+                MindMapNodeConf clone = node.Clone();
                 clone.AssociatedPage = 0;
                 result.MindMapNodeConfigs.Add(clone);
             }

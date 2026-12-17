@@ -91,7 +91,10 @@ namespace SEE.Audio
             /// <summary>
             /// Sound for hovering over objects.
             /// </summary>
-            HoverSound
+            HoverSound,
+
+            /// <summary>A damped click used by menu controls.</summary>
+            MenuClickSound
         }
 
         /// <summary>

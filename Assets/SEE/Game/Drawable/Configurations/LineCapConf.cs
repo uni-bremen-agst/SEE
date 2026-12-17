@@ -1,10 +1,11 @@
 ﻿using SEE.Game.Drawable.ActionHelpers;
+using SEE.Game.Drawable.Line;
 using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using static SEE.Game.Drawable.GameDrawer;
 
 namespace SEE.Game.Drawable.Configurations
 {
@@ -12,13 +13,8 @@ namespace SEE.Game.Drawable.Configurations
     /// Represents the configuration of a line cap (decoration at the start or end of a line).
     /// A line cap defines both the type of the cap and its visual appearance.
     /// </summary>
-    /// <remarks>
-    /// TODO (#964): Replace <see cref="ICloneable"/> with a strongly typed cloning
-    /// mechanism as part of a dedicated refactoring. This class currently follows the
-    /// cloning approach used throughout the drawable configuration hierarchy.
-    /// </remarks>
     [Serializable]
-    public class LineCapConf : ICloneable, ILineVisualConf, IEquatable<LineCapConf>
+    public class LineCapConf : ILineVisualConf, IEquatable<LineCapConf>
     {
         /// <summary>
         /// The type of the line cap.
@@ -158,10 +154,11 @@ namespace SEE.Game.Drawable.Configurations
         public bool UseOwnVisuals;
 
         /// <summary>
-        /// Creates a deep copy of this <see cref="LineCapConf"/>.
+        /// Returns an independent clone of this <see cref="LineCapConf"/>.
+        /// This configuration contains only value type data, so no mutable nested state is shared.
         /// </summary>
-        /// <returns>A cloned instance of this <see cref="LineCapConf"/>.</returns>
-        public object Clone()
+        /// <returns>A new <see cref="LineCapConf"/> with the values of this object.</returns>
+        public LineCapConf Clone()
         {
             LineCapConf clone = new LineCapConf
             {
@@ -191,7 +188,7 @@ namespace SEE.Game.Drawable.Configurations
         /// <remarks>
         /// Floating-point values are compared using <see cref="Mathf.Approximately(float, float)"/>.
         ///
-        /// This value-based comparison is used, for example, by <see cref="Controls.Actions.Drawable.EditAction"/>
+        /// This value-based comparison is used, for example, by <see cref="Controls.ReversibleActions.Drawable.EditAction"/>
         /// to determine whether a line cap configuration has been modified.
         /// </remarks>
         public bool Equals(LineCapConf other)
@@ -308,7 +305,7 @@ namespace SEE.Game.Drawable.Configurations
                 return CreateNone();
             }
 
-            List<GameObject> caps = GetLineCapObjects(line, startCap);
+            List<GameObject> caps = GameLineCapRenderer.GetLineCapObjects(line, startCap);
             if (caps.Count == 0)
             {
                 return CreateNone();
@@ -391,13 +388,13 @@ namespace SEE.Game.Drawable.Configurations
             writer.BeginGroup(label);
             writer.Save(CapKind.ToString(), capKindLabel);
             writer.Save(ColorKind.ToString(), colorKindLabel);
-            writer.Save(PrimaryColor, primaryColorLabel);
-            writer.Save(SecondaryColor, secondaryColorLabel);
+            writer.SaveColor(PrimaryColor, primaryColorLabel);
+            writer.SaveColor(SecondaryColor, secondaryColorLabel);
             writer.Save(Thickness, thicknessLabel);
             writer.Save(LineKind.ToString(), lineKindLabel);
             writer.Save(Tiling, tilingLabel);
             writer.Save(FillOutStatus, fillOutStatusLabel);
-            writer.Save(FillOutColor, fillOutColorLabel);
+            writer.SaveColor(FillOutColor, fillOutColorLabel);
             writer.EndGroup();
         }
 
@@ -435,7 +432,7 @@ namespace SEE.Game.Drawable.Configurations
             }
 
             Color primary = Color.clear;
-            if (ConfigIO.Restore(attributes, primaryColorLabel, ref primary))
+            if (UnityConfigIO.RestoreColor(attributes, primaryColorLabel, ref primary))
             {
                 PrimaryColor = primary;
             }
@@ -446,7 +443,7 @@ namespace SEE.Game.Drawable.Configurations
             }
 
             Color secondary = Color.clear;
-            if (ConfigIO.Restore(attributes, secondaryColorLabel, ref secondary))
+            if (UnityConfigIO.RestoreColor(attributes, secondaryColorLabel, ref secondary))
             {
                 SecondaryColor = secondary;
             }
@@ -498,7 +495,7 @@ namespace SEE.Game.Drawable.Configurations
             }
 
             Color fillOut = Color.clear;
-            if (ConfigIO.Restore(attributes, fillOutColorLabel, ref fillOut))
+            if (UnityConfigIO.RestoreColor(attributes, fillOutColorLabel, ref fillOut))
             {
                 FillOutColor = fillOut;
             }

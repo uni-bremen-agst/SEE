@@ -785,6 +785,9 @@ MonoBehaviour:
   filmGrainLumaAttenuation:
     m_OverrideState: 0
     m_Value: 0.8
+  filmGrainColoration:
+    m_OverrideState: 0
+    m_Value: 1
   filmGrainDirtSpotsAmount:
     m_OverrideState: 0
     m_Value: 0

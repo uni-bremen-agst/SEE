@@ -1,8 +1,8 @@
-﻿using SEE.UI;
-using SEE.Utils.Config;
+﻿using SEE.Graphs.Config;
+using SEE.UI;
 using System.Collections.Generic;
 
-namespace SEE.User
+namespace SEE.UserSettings
 {
     /// <summary>
     /// Represents the audio settings for the SEE application. These are attributes
@@ -18,7 +18,7 @@ namespace SEE.User
         /// <summary>
         /// Indicates whether music is muted.
         /// </summary>
-        public bool MusicMuted = false;
+        public bool MusicMuted = true;
 
         /// <summary>
         /// Current sound effects volume.
@@ -34,6 +34,16 @@ namespace SEE.User
         /// Stores whether remote sound effects are muted or not.
         /// </summary>
         public bool RemoteSoundEffectsMuted = false;
+
+        /// <summary>
+        /// Stores the microphone settings.
+        /// </summary>
+        public readonly Microphone Microphone = new();
+
+        /// <summary>
+        /// Stores the settings for the transcription of the voice chat.
+        /// </summary>
+        public readonly Transcription Transcription = new();
 
         #region Configuration I/O
         /// <summary>
@@ -62,6 +72,16 @@ namespace SEE.User
         private const string remoteSoundEffectsMutedLabel = "remoteSoundEffectsMuted";
 
         /// <summary>
+        /// Label of the attribute <see cref="Microphone"/> in the configuration file.
+        /// </summary>
+        private const string microphoneLabel = "microphone";
+
+        /// <summary>
+        /// Label of the attribute <see cref="Transcription"/> in the configuration file.
+        /// </summary>
+        private const string transcriptionLabel = "transcription";
+
+        /// <summary>
         /// Saves the settings of this <see cref="Video"/> using <paramref name="writer"/>.
         /// </summary>
         /// <param name="writer">The writer to be used to save the settings.</param>
@@ -74,6 +94,8 @@ namespace SEE.User
             writer.Save(MusicMuted, musicMutedLabel);
             writer.Save(SoundEffectsMuted, soundEffectsMutedLabel);
             writer.Save(RemoteSoundEffectsMuted, remoteSoundEffectsMutedLabel);
+            Microphone.Save(writer, microphoneLabel);
+            Transcription.Save(writer, transcriptionLabel);
             writer.EndGroup();
         }
 
@@ -93,6 +115,8 @@ namespace SEE.User
                 ConfigIO.Restore(values, musicMutedLabel, ref MusicMuted);
                 ConfigIO.Restore(values, soundEffectsMutedLabel, ref SoundEffectsMuted);
                 ConfigIO.Restore(values, remoteSoundEffectsMutedLabel, ref RemoteSoundEffectsMuted);
+                Microphone.Restore(values, microphoneLabel);
+                Transcription.Restore(values, transcriptionLabel);
             }
         }
         #endregion

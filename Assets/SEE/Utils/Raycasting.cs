@@ -1,16 +1,20 @@
-﻿using System.Collections.Generic;
-using SEE.Controls;
-using SEE.DataModel.DG;
-using SEE.GO;
+﻿using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Assertions;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
-using SEE.XR;
-using SEE.Game;
-using SEE.UI;
+using SEE.Controls;
 using SEE.Controls.Interactables;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.UI;
+using SEE.UserSettings;
+using SEE.XR;
 
 namespace SEE.Utils
 {
@@ -187,31 +191,30 @@ namespace SEE.Utils
                 }
 
                 // Is it a node at all?
-                NodeRef hitNodeRef = hit.transform.GetComponent<NodeRef>();
-                if (hitNodeRef == null || hitNodeRef.Value == null)
+                if (!hit.transform.gameObject.TryGetNode(out Node candidateNode))
                 {
                     continue;
                 }
 
                 // Is it in the same graph as the reference node, if present?
-                if (referenceNode == null || referenceNode.Value == null || hitNodeRef.Value.ItsGraph != referenceNode.Value.ItsGraph)
+                if (referenceNode == null || referenceNode.Value == null || candidateNode.ItsGraph != referenceNode.Value.ItsGraph)
                 {
                     continue;
                 }
 
                 // Have we found a node deeper into the tree than the current hitNode?
-                if (hitNode != null && hitNode.Level >= hitNodeRef.Value.Level)
+                if (hitNode != null && hitNode.Level >= candidateNode.Level)
                 {
                     continue;
                 }
 
                 // Check whether descendants are to be ignored and if so, whether the hit node is a descendant
-                if (referenceNode != null && hitNodeRef.Value.IsDescendantOf(referenceNode.Value))
+                if (referenceNode != null && candidateNode.IsDescendantOf(referenceNode.Value))
                 {
                     continue;
                 }
 
-                hitNode = hitNodeRef.Value;
+                hitNode = candidateNode;
                 raycastHit = hit;
             }
             return hitNode != null;
@@ -354,6 +357,31 @@ namespace SEE.Utils
         }
 
         /// <summary>
+        /// Checks for windows drawn with Unity's immediate-mode GUI (<c>OnGUI</c>), which the
+        /// <see cref="EventSystem"/> does not know about. Each returns true if the mouse is over
+        /// such a window, so that clicks and scrolling on it do not also reach the code city.
+        /// </summary>
+        internal static event Func<bool> MouseOverImmediateModeGUI;
+
+        /// <summary>Whether any of the <see cref="MouseOverImmediateModeGUI"/> checks is true.</summary>
+        /// <returns>True if the mouse is over an immediate-mode GUI window.</returns>
+        private static bool IsMouseOverImmediateModeGUI()
+        {
+            if (MouseOverImmediateModeGUI == null)
+            {
+                return false;
+            }
+            foreach (Delegate check in MouseOverImmediateModeGUI.GetInvocationList())
+            {
+                if (((Func<bool>)check)())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Whether the mouse currently hovers over a GUI element.
         /// <para>
         /// Note: If no <see cref="EventSystem"/> exists in the scene, internal calls will fail
@@ -365,9 +393,13 @@ namespace SEE.Utils
         /// <returns>Whether the mouse currently hovers over a GUI element.</returns>
         public static bool IsMouseOverGUI()
         {
-            if (User.UserSettings.Instance.InputType != PlayerInputType.DesktopPlayer)
+            if (UserSetting.Instance.InputType != PlayerInputType.DesktopPlayer)
             {
                 return false;
+            }
+            if (IsMouseOverImmediateModeGUI())
+            {
+                return true;
             }
             InputSystemUIInputModule inputModule = EventSystem.current.currentInputModule as InputSystemUIInputModule;
             if (inputModule == null)
@@ -397,7 +429,7 @@ namespace SEE.Utils
         /// <param name="hitInsideClippingArea">Whether the clipping plane was hit inside of its clipping area.</param>
         /// <param name="hitPointOnPlane">The hit position on the plane or <see cref="Vector3.zero"/>, if the plane was not hit.</param>
         public static void RaycastClippingPlane(
-                GO.Plane clippingPlane,
+                Cities.Plane clippingPlane,
                 out bool hit,
                 out bool hitInsideClippingArea,
                 out Vector3 hitPointOnPlane)
@@ -432,9 +464,10 @@ namespace SEE.Utils
         /// </summary>
         /// <param name="plane">The plane to raycast against.</param>
         /// <param name="hit">The hit point on the plane or <see cref="Vector3.positiveInfinity"/>,
-        /// if ray and plane are parallel.</param>
+        /// if ray and plane are parallel. Will be <see cref="Vector3.positiveInfinity"/> if
+        /// this method returns false.</param>
         /// <returns>Whether the plane was hit.</returns>
-        public static bool RaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
+        public static bool TryRaycastPlane(UnityEngine.Plane plane, out Vector3 hit)
         {
             Ray ray = UserPointsTo();
             bool result = plane.Raycast(ray, out float enter);
@@ -451,14 +484,14 @@ namespace SEE.Utils
         {
             Camera mainCamera = MainCamera.Camera;
             Vector3 screenPoint;
-            if (User.UserSettings.IsVR)
+            if (UserSetting.IsVR)
             {
                 XRSEEActions.RayInteractor.TryGetCurrent3DRaycastHit(out RaycastHit hit);
                 screenPoint = mainCamera.WorldToScreenPoint(hit.point);
             }
             else
             {
-                screenPoint = Input.mousePosition;
+                screenPoint = SEEInput.MousePosition;
             }
 
             return mainCamera != null

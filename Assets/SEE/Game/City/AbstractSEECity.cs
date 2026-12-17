@@ -1,9 +1,9 @@
 using MoreLinq;
-using SEE.DataModel.DG;
+using SEE.Graphs;
 using SEE.Game.CityRendering;
-using SEE.Game.Table;
-using SEE.GO;
-using SEE.GO.Factories;
+using SEE.Game.Tables;
+using SEE.Extensions;
+using SEE.Factories;
 using SEE.UI.Notification;
 using SEE.UI.RuntimeConfigMenu;
 using SEE.Utils;
@@ -16,6 +16,9 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
+using Plane = SEE.Cities.Plane;
+using SEE.GraphElementRefs;
+using SEE.Graphs.Config;
 
 namespace SEE.Game.City
 {
@@ -570,28 +573,6 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Returns all (transitive) descendants of <paramref name="gameObject"/> tagged by any of
-        /// the <paramref name="tags"/>.
-        /// </summary>
-        /// <param name="gameObject">Game objects whose descendants are required.</param>
-        /// <param name="tags">The list of tags against which to check the descendants.</param>
-        /// <returns>(transitive) descendants of the game object this AbstractSEECity is attached to tagged by
-        /// any of the <paramref name="tags"/>.</returns>
-        private static ICollection<GameObject> AllDescendantsTaggedBy(GameObject gameObject, string[] tags)
-        {
-            List<GameObject> result = new();
-            foreach (Transform child in gameObject.transform)
-            {
-                if (tags.Contains(child.tag))
-                {
-                    result.Add(child.gameObject);
-                }
-                result.AddRange(AllDescendantsTaggedBy(child.gameObject, tags));
-            }
-            return result;
-        }
-
-        /// <summary>
         /// Returns all (transitive) descendants of <paramref name="go"/> that are tagged
         /// by Tags.Node (including <paramref name="go"/> if it is tagged by Tags.Node).
         /// </summary>
@@ -599,7 +580,7 @@ namespace SEE.Game.City
         /// <returns>All node descendants of <paramref name="go"/>.</returns>
         protected static ICollection<GameObject> AllNodeDescendants(GameObject go)
         {
-            return AllDescendantsTaggedBy(go, new string[] { Tags.Node });
+            return go.FindAllDescendantsWithTag(Tags.Node);
         }
 
         /// <summary>
@@ -736,9 +717,9 @@ namespace SEE.Game.City
         /// <returns>True if user is hovering over the code city represented by <paramref name="gameObject"/>.</returns>
         public static bool UserIsHoveringCity(GameObject gameObject)
         {
-            if (!gameObject.TryGetComponent(out GO.Plane clippingPlane) || clippingPlane == null)
+            if (!gameObject.TryGetComponent(out Plane clippingPlane) || clippingPlane == null)
             {
-                Debug.LogError($"Code city {gameObject.FullName()} has no {typeof(GO.Plane)}.\n");
+                Debug.LogError($"Code city {gameObject.FullName()} has no {typeof(Plane)}.\n");
                 return false;
             }
 
@@ -843,7 +824,9 @@ namespace SEE.Game.City
                     // The first one is that the user wanted the edge type to be hidden.
                     if (edge.HasToggle(Edge.IsHiddenToggle))
                     {
-                        edge.Operator().Hide(EdgeLayoutSettings.AnimationKind, factor: 0);
+                        // Not every edge of the graph has a game edge (e.g. when one of its
+                        // nodes is not drawn); such edges are skipped.
+                        edge.Operator(mustFind: false)?.Hide(EdgeLayoutSettings.AnimationKind, factor: 0);
                     }
                     else
                     {
@@ -871,11 +854,13 @@ namespace SEE.Game.City
             {
                 case ShowEdgeStrategy.Never or ShowEdgeStrategy.OnHoverOnly:
                     edge.SetToggle(Edge.IsHiddenToggle);
-                    edge.Operator().Hide(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
+                    // Not every edge of the graph has a game edge (e.g. when one of its nodes
+                    // is not drawn); the toggle is still set, but there is nothing to animate.
+                    edge.Operator(mustFind: false)?.Hide(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
                     break;
                 case ShowEdgeStrategy.Always:
                     edge.UnsetToggle(Edge.IsHiddenToggle);
-                    edge.Operator().Show(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
+                    edge.Operator(mustFind: false)?.Show(EdgeLayoutSettings.AnimationKind, factor: animationFactor);
                     break;
                 default:
                     throw new NotImplementedException($"Unhandled {EdgeLayoutSettings.ShowEdges}");

@@ -1,31 +1,35 @@
+using Cysharp.Threading.Tasks;
+using Michsky.MUIP;
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using Cysharp.Threading.Tasks;
-using Michsky.UI.ModernUIPack;
-using SEE.Audio;
-using SEE.Controls;
-using SEE.Controls.KeyActions;
-using SEE.Game;
-using SEE.GO;
-using SEE.Net.Actions;
-using SEE.Tools.LiveKit;
-using SEE.UI.Menu;
-using SEE.UI.Notification;
-using SEE.User;
-using SEE.Utils;
-using SEE.Utils.Extensions;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
+using SEE.Audio;
+using SEE.Controls.KeyActions;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Net.Actions;
+using SEE.Tools.LiveKit;
+using SEE.Tools.MeetingSecretary;
+using SEE.UI.Extensions;
+using SEE.UI.Menu;
+using SEE.UI.Notification;
+using SEE.UserSettings;
+using SEE.Utils;
 
+/// <summary>
+/// User interface components for SEE.
+/// </summary>
 namespace SEE.UI
 {
     /// <summary>
     /// Handles the user interactions with the settings menu.
     /// </summary>
+    /// <remarks>This component is attached to a player via DesktopPlayer.prefab./></remarks>
     public class SettingsMenu : PlatformDependentComponent
     {
         /// <summary>
@@ -89,6 +93,26 @@ namespace SEE.UI
         private Toggle remoteSfxToggle;
 
         /// <summary>
+        /// Dropdown for selecting the microphone device to use.
+        /// </summary>
+        private Dropdown microphoneDropdown;
+
+        /// <summary>
+        /// Checkbox whenever echo cancellation should be enabled.
+        /// </summary>
+        private Toggle echoCancellationToggle;
+
+        /// <summary>
+        /// Checkbox whenever noise suppression should be enabled.
+        /// </summary>
+        private Toggle noiseSuppressionToggle;
+
+        /// <summary>
+        /// Checkbox whenever auto gain control should be enabled.
+        /// </summary>
+        private Toggle autoGainControlToggle;
+
+        /// <summary>
         /// The slider that allows to change the sound effect volume.
         /// </summary>
         private Slider sfxVolumeSlider;
@@ -97,6 +121,21 @@ namespace SEE.UI
         /// The slider that allows to change the music volume.
         /// </summary>
         private Slider musicVolumeSlider;
+
+        /// <summary>
+        /// Checkbox that turns the transcription of the local player's voice on and off.
+        /// </summary>
+        private Toggle transcriptionToggle;
+
+        /// <summary>
+        /// Dropdown for selecting the language of the transcription.
+        /// </summary>
+        private Dropdown transcriptionLanguageDropdown;
+
+        /// <summary>
+        /// The component transcribing the voice of the local player; null if there is none.
+        /// </summary>
+        private VoiceChatTranscriber voiceChatTranscriber;
         #endregion
 
         #region LiveKit components
@@ -144,16 +183,6 @@ namespace SEE.UI
             if (bindingToRebind != null)
             {
                 SEEInput.KeyboardShortcutsEnabled = false;
-                // the next button that gets pressed will be the new keyBind.
-                if (Input.anyKeyDown)
-                {
-                    KeyCode newKey = Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
-                                         .FirstOrDefault(key => Input.GetKeyDown(key) && KeyBindings.AssignableKeyCode(key));
-                    if (newKey != KeyCode.None)
-                    {
-                        ReassignKeyAsync(bindingToRebind, newKey).Forget();
-                    }
-                }
             }
             if (SEEInput.ToggleSettings())
             {
@@ -189,29 +218,51 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Reassigns the binding of the given <paramref name="descriptor"/> to the new key <paramref name="newKey"/>
+        /// Reassigns the binding of the given <paramref name="descriptor"/> to the new Input System control path
         /// after confirming the action with the user.
         /// </summary>
         /// <param name="descriptor">The key binding to reassign.</param>
-        /// <param name="newKey">The new key code to assign to the key binding.</param>
-        private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, KeyCode newKey)
+        /// <param name="bindingPath">The Input System control path to assign, or an empty string to unbind.</param>
+        private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, string bindingPath)
         {
             bindingToRebind = null;
-            SEEInput.KeyboardShortcutsEnabled = true;
-            bindingNotification.Close();
-            string question = $"Do you really want to reassign action \"{descriptor.Name}\" to key {newKey}?";
+            EnableKeyboardShortcutsNextFrameAsync().Forget();
+            if (bindingNotification != null)
+            {
+                bindingNotification.Close();
+                bindingNotification = null;
+            }
+            string displayName = KeyBindings.BindingDisplayName(bindingPath);
+            string question = string.IsNullOrEmpty(bindingPath)
+                ? $"Do you really want to remove the key binding for action \"{descriptor.Name}\"?"
+                : $"Do you really want to reassign action \"{descriptor.Name}\" to key {displayName}?";
             if (!await ConfirmDialog.ConfirmAsync(new(question, Title: "Change Key?")))
             {
                 return;
             }
             try
             {
-                KeyBindings.SetBindingForKey(descriptor, newKey);
-                shortNameOfBindingToLabel[descriptor.Name].text = newKey.ToString();
+                KeyBindings.SetBindingForPath(descriptor, bindingPath);
+                shortNameOfBindingToLabel[descriptor.Name].text = displayName;
             }
             catch (KeyMap.KeyBindingsExistsException ex)
             {
                 ShowNotification.Error("Key code already bound", ex.Message, log: false);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // The new binding is already in effect; only saving it failed.
+                shortNameOfBindingToLabel[descriptor.Name].text = displayName;
+                string change = string.IsNullOrEmpty(bindingPath)
+                    ? $"The key binding for action \"{descriptor.Name}\" is now removed"
+                    : $"Action \"{descriptor.Name}\" is now bound to key {displayName}";
+                ShowNotification.Error("Key binding not saved",
+                    $"{change}, but this could not be saved "
+                    + $"and will be lost when SEE is restarted: {ex.Message}");
+            }
+            catch (ArgumentException ex)
+            {
+                ShowNotification.Error("Key binding not changed", ex.Message);
             }
         }
 
@@ -220,8 +271,38 @@ namespace SEE.UI
         /// </summary>
         private void StartRebindFor(KeyActionDescriptor binding)
         {
-            bindingNotification = ShowNotification.Info("Bind action to key", "Press a key to bind this action.");
+            KeyBindings.CancelInteractiveRebind();
             bindingToRebind = binding;
+            SEEInput.KeyboardShortcutsEnabled = false;
+            bindingNotification = ShowNotification.Info("Bind action to key", "Press a key to bind this action.");
+            KeyBindings.StartInteractiveRebind(binding,
+                path => ReassignKeyAsync(binding, path).Forget(),
+                () =>
+                {
+                    bindingToRebind = null;
+                    EnableKeyboardShortcutsNextFrameAsync().Forget();
+                    bindingNotification.Close();
+                    bindingNotification = null;
+                });
+        }
+
+        /// <summary>
+        /// Re-enables the keyboard shortcuts in the next frame after a rebind has completed
+        /// or was cancelled.
+        /// </summary>
+        /// <remarks>The rebind operation finishes during the Input System update, before the
+        /// <c>Update</c> methods of this frame run. The key the user has just pressed (e.g.,
+        /// Escape to cancel) is therefore still reported as pressed in this frame. If the
+        /// shortcuts were enabled immediately, that key would also trigger the action it is
+        /// currently bound to. If another rebind has started in the meantime, the shortcuts
+        /// remain disabled.</remarks>
+        private async UniTaskVoid EnableKeyboardShortcutsNextFrameAsync()
+        {
+            await UniTask.NextFrame();
+            if (bindingToRebind == null)
+            {
+                SEEInput.KeyboardShortcutsEnabled = true;
+            }
         }
 
         /// <summary>
@@ -276,7 +357,7 @@ namespace SEE.UI
 
         /// <summary>
         /// Initializes the LiveKit settings UI in the SettingsMenu.
-        /// This includes binding input fields to <see cref="UserSettings.Instance.Video"/>,
+        /// This includes binding input fields to <see cref="UserSetting.Instance.Video"/>,
         /// setting up connect/disconnect/share buttons, and disabling keyboard shortcuts
         /// while typing in the fields.
         /// </summary>
@@ -291,15 +372,15 @@ namespace SEE.UI
                 .GetComponentInChildren<TMP_InputField>();
 
             // Buttons and important GameObjects of the LiveKit settings page.
-            ButtonManagerWithIcon share = settingsMenuGameObject.FindDescendant("Share")
-                .MustGetComponent<ButtonManagerWithIcon>();
+            ButtonManager share = settingsMenuGameObject.FindDescendant("Share")
+                .MustGetComponent<ButtonManager>();
             GameObject connectGO = settingsMenuGameObject.FindDescendant("Connect");
-            ButtonManagerWithIcon connect = connectGO.MustGetComponent<ButtonManagerWithIcon>();
+            ButtonManager connect = connectGO.MustGetComponent<ButtonManager>();
             GameObject disconnectGO = settingsMenuGameObject.FindDescendant("Disconnect");
-            ButtonManagerWithIcon disconnect = disconnectGO.MustGetComponent<ButtonManagerWithIcon>();
+            ButtonManager disconnect = disconnectGO.MustGetComponent<ButtonManager>();
             disconnectGO.SetActive(false);
 
-            if (LocalPlayer.TryGetLiveKitVideoManager(out LiveKitVideoManager liveKitVideoManager))
+            if (LocalPlayer.TryGetLiveKitVideoManager(out LiveKitManager liveKitVideoManager))
             {
                 UpdateLiveKitSettings();
 
@@ -311,35 +392,35 @@ namespace SEE.UI
                 // Bind input fields to depending attributes
                 liveKitURLInputField.onEndEdit.AddListener(input =>
                 {
-                    UserSettings.Instance.Video.LiveKitUrl = input;
-                    UserSettings.Instance.Save();
+                    UserSetting.Instance.Video.LiveKitUrl = input;
+                    UserSetting.Instance.Save();
                 });
 
                 tokenURLInputField.onEndEdit.AddListener(input =>
                 {
-                    UserSettings.Instance.Video.TokenUrl = input;
-                    UserSettings.Instance.Save();
+                    UserSetting.Instance.Video.TokenUrl = input;
+                    UserSetting.Instance.Save();
                 });
 
                 roomNameInputField.onEndEdit.AddListener(input =>
                 {
-                    UserSettings.Instance.Video.RoomName = input;
-                    UserSettings.Instance.Save();
+                    UserSetting.Instance.Video.RoomName = input;
+                    UserSetting.Instance.Save();
                 });
 
-                share.clickEvent.AddListener(() =>
+                share.onClick.AddListener(() =>
                 {
-                    new LiveKitSettingsNetAction(UserSettings.Instance.Video.LiveKitUrl,
-                                                 UserSettings.Instance.Video.TokenUrl,
-                                                 UserSettings.Instance.Video.RoomName).Execute();
+                    new LiveKitSettingsNetAction(UserSetting.Instance.Video.LiveKitUrl,
+                                                 UserSetting.Instance.Video.TokenUrl,
+                                                 UserSetting.Instance.Video.RoomName).Execute();
                 });
 
-                connect.clickEvent.AddListener(() =>
+                connect.onClick.AddListener(() =>
                 {
                     StartCoroutine(ConnectRoutine());
                 });
 
-                disconnect.clickEvent.AddListener(() =>
+                disconnect.onClick.AddListener(() =>
                 {
                     liveKitVideoManager.Disconnect();
                     disconnectGO.SetActive(false);
@@ -355,26 +436,26 @@ namespace SEE.UI
                         liveKitVideoManager.FetchTokenAndJoinRoomAsync().ToCoroutine()
                     );
 
-                    while (liveKitVideoManager.ConnectionState == LiveKitVideoManager.ConnectionStatus.Disconnected)
+                    while (liveKitVideoManager.ConnectionState == LiveKitManager.ConnectionStatus.Disconnected)
                     {
                         yield return null;
                     }
 
                     switch (liveKitVideoManager.ConnectionState)
                     {
-                        case LiveKitVideoManager.ConnectionStatus.Connected:
+                        case LiveKitManager.ConnectionStatus.Connected:
                             connectGO.SetActive(false);
                             disconnectGO.SetActive(true);
                             liveKitURLInputField.SetNormalState();
                             roomNameInputField.SetNormalState();
                             tokenURLInputField.SetNormalState();
                             break;
-                        case LiveKitVideoManager.ConnectionStatus.TokenFailed:
+                        case LiveKitManager.ConnectionStatus.TokenFailed:
                             tokenURLInputField.SetErrorState();
                             liveKitURLInputField.SetNormalState();
                             roomNameInputField.SetNormalState();
                             break;
-                        case LiveKitVideoManager.ConnectionStatus.RoomConnectionFailed:
+                        case LiveKitManager.ConnectionStatus.RoomConnectionFailed:
                             liveKitURLInputField.SetErrorState();
                             roomNameInputField.SetErrorState();
                             tokenURLInputField.SetNormalState();
@@ -392,15 +473,15 @@ namespace SEE.UI
 
         /// <summary>
         /// Updates the UI input fields with the current LiveKit configuration
-        /// retrieved from the <see cref="UserSettings"/>.
+        /// retrieved from the <see cref="UserSetting"/>.
         /// </summary>
         public void UpdateLiveKitSettings()
         {
             if (liveKitURLInputField != null && tokenURLInputField != null && roomNameInputField != null)
             {
-                liveKitURLInputField.text = UserSettings.Instance.Video.LiveKitUrl;
-                tokenURLInputField.text = UserSettings.Instance.Video.TokenUrl;
-                roomNameInputField.text = UserSettings.Instance.Video.RoomName;
+                liveKitURLInputField.text = UserSetting.Instance.Video.LiveKitUrl;
+                tokenURLInputField.text = UserSetting.Instance.Video.TokenUrl;
+                roomNameInputField.text = UserSetting.Instance.Video.RoomName;
             }
         }
 
@@ -428,6 +509,11 @@ namespace SEE.UI
             sfxVolumeSlider = settingsMenuGameObject.FindDescendant("SFXVolumeSlider").MustGetComponent<Slider>();
             remoteSfxToggle = settingsMenuGameObject.FindDescendant("RemoteSFXToggle").MustGetComponent<Toggle>();
 
+            microphoneDropdown = settingsMenuGameObject.FindDescendant("MicrophoneSelectDropdown").MustGetComponent<Dropdown>();
+            echoCancellationToggle = settingsMenuGameObject.FindDescendant("EchoCancellationToggle").MustGetComponent<Toggle>();
+            noiseSuppressionToggle = settingsMenuGameObject.FindDescendant("NoiseSuppressionToggle").MustGetComponent<Toggle>();
+            autoGainControlToggle = settingsMenuGameObject.FindDescendant("AutoGainControlToggle").MustGetComponent<Toggle>();
+
             audioManager = AudioManagerImpl.Instance();
             musicVolumeSlider.value = audioManager.MusicVolume;
             musicVolumeSlider.interactable = !audioManager.MusicMuted;
@@ -437,6 +523,41 @@ namespace SEE.UI
             sfxToggle.isOn = !audioManager.SoundEffectsMuted;
             remoteSfxToggle.isOn = !audioManager.RemoteSoundEffectsMuted;
             remoteSfxToggle.interactable = !audioManager.SoundEffectsMuted;
+            echoCancellationToggle.isOn = VoiceChat.EchoCancellation;
+            noiseSuppressionToggle.isOn = VoiceChat.NoiseSuppression;
+            autoGainControlToggle.isOn = UserSetting.Instance.Audio.Microphone.AutoGainControl;
+
+            string[] devices = UnityEngine.Microphone.devices;
+            microphoneDropdown.options.Clear();
+            microphoneDropdown.options.Add(new Dropdown.OptionData("System default"));
+            foreach (string mic in devices)
+            {
+                microphoneDropdown.options.Add(new Dropdown.OptionData(mic));
+            }
+            microphoneDropdown.SetValueWithoutNotify(System.Array.IndexOf(devices, UserSetting.Instance.Audio.Microphone.MicrophoneDevice) + 1);
+            microphoneDropdown.RefreshShownValue();
+
+            microphoneDropdown.onValueChanged.AddListener((value) =>
+            {
+                string device = value == 0 ? string.Empty : devices[value - 1];
+                UserSetting.Instance.Audio.Microphone.MicrophoneDevice = device;
+                VoiceChat.ApplyMicrophoneDevice(device, UserSetting.Instance.VoiceChat);
+            });
+
+            echoCancellationToggle.onValueChanged.AddListener((value) =>
+            {
+                VoiceChat.EchoCancellation = value;
+            });
+
+            noiseSuppressionToggle.onValueChanged.AddListener((value) =>
+            {
+                VoiceChat.NoiseSuppression = value;
+            });
+
+            autoGainControlToggle.onValueChanged.AddListener((value) =>
+            {
+                UserSetting.Instance.Audio.Microphone.AutoGainControl = value;
+            });
 
             sfxVolumeSlider.onValueChanged.AddListener((value) =>
             {
@@ -465,6 +586,85 @@ namespace SEE.UI
             {
                 audioManager.RemoteSoundEffectsMuted = !value;
             });
+
+            InitializeTranscriptionSettings();
+        }
+
+        /// <summary>
+        /// Initializes the controls for the transcription in the audio settings:
+        /// the checkbox turning the transcription on and off and the dropdown
+        /// for its language.
+        /// </summary>
+        /// <remarks>
+        /// - The method expects child objects named "TranscriptionToggle" and
+        ///   "TranscriptionLanguageDropdown" within <see cref="settingsMenuGameObject"/>.
+        /// - Whether the transcription is on is not saved; it is off at every start.
+        /// - The language is saved; it is used the next time the transcription is started.
+        /// </remarks>
+        private void InitializeTranscriptionSettings()
+        {
+            transcriptionToggle = settingsMenuGameObject.FindDescendant("TranscriptionToggle").MustGetComponent<Toggle>();
+            transcriptionLanguageDropdown = settingsMenuGameObject.FindDescendant("TranscriptionLanguageDropdown").MustGetComponent<Dropdown>();
+
+            // This menu is part of the desktop player, which is a child of the local player.
+            voiceChatTranscriber = GetComponentInParent<VoiceChatTranscriber>();
+            if (voiceChatTranscriber == null)
+            {
+                Debug.LogWarning($"No {nameof(VoiceChatTranscriber)} found in the parents of {name}. "
+                                 + "The transcription cannot be turned on in the settings.\n");
+                transcriptionToggle.SetIsOnWithoutNotify(false);
+                transcriptionToggle.interactable = false;
+            }
+            else
+            {
+                ShowTranscriptionState(voiceChatTranscriber.State);
+                // The transcription can also be toggled by a keyboard shortcut, and turning it on may fail.
+                voiceChatTranscriber.OnStateChanged += ShowTranscriptionState;
+                transcriptionToggle.onValueChanged.AddListener((value) =>
+                {
+                    voiceChatTranscriber.SetActive(value);
+                });
+            }
+
+            TranscriptionLanguage[] languages = (TranscriptionLanguage[])Enum.GetValues(typeof(TranscriptionLanguage));
+            transcriptionLanguageDropdown.options.Clear();
+            foreach (TranscriptionLanguage language in languages)
+            {
+                transcriptionLanguageDropdown.options.Add(new Dropdown.OptionData(language.ToString()));
+            }
+            transcriptionLanguageDropdown.SetValueWithoutNotify(Array.IndexOf(languages, UserSetting.Instance.Audio.Transcription.Language));
+            transcriptionLanguageDropdown.RefreshShownValue();
+
+            transcriptionLanguageDropdown.onValueChanged.AddListener((value) =>
+            {
+                UserSetting.Instance.Audio.Transcription.Language = languages[value];
+                UserSetting.Instance.Save();
+            });
+        }
+
+        /// <summary>
+        /// Checks the <see cref="transcriptionToggle"/> if the transcription is starting
+        /// or on, and unchecks it if the transcription is off or a start was given up.
+        /// </summary>
+        /// <param name="state">The state of the transcription.</param>
+        private void ShowTranscriptionState(TranscriptionState state)
+        {
+            // The toggle is only updated here; the transcription must not be toggled again.
+            transcriptionToggle.SetIsOnWithoutNotify(state == TranscriptionState.Starting
+                                                     || state == TranscriptionState.On);
+        }
+
+        /// <summary>
+        /// Stops listening to the <see cref="voiceChatTranscriber"/>.
+        /// </summary>
+        protected override void OnDestroy()
+        {
+            // The check for null is Unity's: it is also true if the component was destroyed.
+            if (voiceChatTranscriber != null)
+            {
+                voiceChatTranscriber.OnStateChanged -= ShowTranscriptionState;
+            }
+            base.OnDestroy();
         }
 
         /// <summary>
@@ -522,12 +722,27 @@ namespace SEE.UI
                         .Find("Key/Text (TMP)").gameObject.MustGetComponent<TextMeshProUGUI>();
 
                     // The name of the key code bound.
-                    key.text = descriptor.KeyCode.ToString();
+                    key.text = KeyBindings.BindingDisplayName(descriptor.BindingPath);
                     shortNameOfBindingToLabel[descriptor.Name] = key;
 
                     // add the actionlistener to be able to change the key code of a binding.
-                    keyBindingContentGO.transform.Find("Key").gameObject.MustGetComponent<Button>()
-                        .onClick.AddListener(() => StartRebindFor(descriptor));
+                    Button keyButton = keyBindingContentGO.transform.Find("Key").gameObject.MustGetComponent<Button>();
+                    keyButton.onClick.AddListener(() => StartRebindFor(descriptor));
+
+                    Button clearButton = Instantiate(keyButton, keyButton.transform.parent);
+                    clearButton.name = "ClearBinding";
+                    clearButton.onClick = new Button.ButtonClickedEvent();
+                    clearButton.onClick.AddListener(() =>
+                    {
+                        KeyBindings.CancelInteractiveRebind();
+                        ReassignKeyAsync(descriptor, string.Empty).Forget();
+                    });
+                    clearButton.GetComponentInChildren<TextMeshProUGUI>().text = "×";
+                    RectTransform clearRect = (RectTransform)clearButton.transform;
+                    clearRect.sizeDelta = new(50, 60);
+                    RectTransform keyRect = (RectTransform)keyButton.transform;
+                    keyRect.sizeDelta = new(140, 60);
+                    keyRect.anchoredPosition = new(-60, 0);
                 }
             }
         }

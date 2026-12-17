@@ -1,14 +1,14 @@
-using Michsky.UI.ModernUIPack;
-using SEE.Controls;
+using Michsky.MUIP;
 using SEE.Game;
 using SEE.Game.City;
-using SEE.GO;
+using SEE.Extensions;
 using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using SEE.UI.PropertyDialog;
 using SEE.Utils;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using SEE.Controls.KeyActions;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
@@ -108,9 +108,9 @@ namespace SEE.UI.DebugAdapterProtocol
         /// Adds listeners and tooltips to the BaseWindow buttons.
         /// </summary>
         protected override void StartDesktop() {
-            RunButton.MustGetComponent<ButtonManagerBasic>().clickEvent.AddListener(Run);
-            DebugAdapterConfigButton.MustGetComponent<ButtonManagerBasic>().clickEvent.AddListener(OpenDebugAdapterConfig);
-            LaunchConfigButton.MustGetComponent<ButtonManagerBasic>().clickEvent.AddListener(OpenLaunchConfig);
+            RunButton.MustGetComponent<ButtonManager>().onClick.AddListener(Run);
+            DebugAdapterConfigButton.MustGetComponent<ButtonManager>().onClick.AddListener(OpenDebugAdapterConfig);
+            LaunchConfigButton.MustGetComponent<ButtonManager>().onClick.AddListener(OpenLaunchConfig);
 
             PointerHelper pointerHelper = RunButton.MustGetComponent<PointerHelper>();
             pointerHelper.EnterEvent.AddListener(_ => Tooltip.ActivateWith("Run"));
@@ -196,7 +196,7 @@ namespace SEE.UI.DebugAdapterProtocol
             OnAdapterChanged();
             debugAdapterProperty.OnComponentInitialized += () =>
             {
-                debugAdapterProperty.HorizontalSelector.selectorEvent.AddListener(_ =>
+                debugAdapterProperty.HorizontalSelector.onValueChanged.AddListener(_ =>
                 {
                     UpdateValues();
                     adapter = adapters[debugAdapterProperty.HorizontalSelector.index];

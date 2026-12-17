@@ -1,5 +1,6 @@
-﻿using Michsky.UI.ModernUIPack;
-using SEE.GO;
+﻿using Michsky.MUIP;
+using SEE.Extensions;
+using SEE.UserSettings;
 using SEE.Utils;
 using System;
 using System.Linq;
@@ -54,7 +55,7 @@ namespace SEE.UI.PropertyDialog
             try
             {
                 dialog = PrefabInstantiator.InstantiatePrefab(dialogPrefab, Canvas.transform, false);
-                if (User.UserSettings.IsVR)
+                if (UserSetting.IsVR)
                 {
                     dialog.transform.Find("Background").gameObject.transform.localScale = new Vector3(0.5f, 0.5f, 0.5f);
                 }
@@ -74,6 +75,7 @@ namespace SEE.UI.PropertyDialog
                     modal.icon = Icon;
                 }
                 modal.descriptionText = Description;
+                modal.UpdateUI();
 
                 Transform contentChild = dialog.transform.Find(contentChildName);
                 foreach (PropertyGroup group in groups)
@@ -90,6 +92,11 @@ namespace SEE.UI.PropertyDialog
                 {
                     modal.onConfirm.AddListener(() => DialogShouldBeShown = false);
                     modal.onCancel.AddListener(() => DialogShouldBeShown = false);
+                }
+                else
+                {
+                    modal.onConfirm.RemoveListener(modal.CloseWindow);
+                    modal.onCancel.RemoveListener(modal.CloseWindow);
                 }
 
                 EnableOnClick(modal.confirmButton, allowClosing);
@@ -183,7 +190,7 @@ namespace SEE.UI.PropertyDialog
         /// <param name="button">The button for which to register/unregister <see cref="CloseDesktop"/>.</param>
         /// <param name="add">If true, <see cref="CloseDesktop"/> is registered on onClick,
         /// otherwise unregistered.</param>
-        private void EnableOnClick(Button button, bool add)
+        private void EnableOnClick(ButtonManager button, bool add)
         {
             if (add)
             {

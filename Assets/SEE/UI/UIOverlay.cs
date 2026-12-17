@@ -1,4 +1,5 @@
-using SEE.GO;
+using SEE.Extensions;
+using SEE.Tools.MeetingSecretary;
 using SEE.Utils;
 using TMPro;
 using UnityEngine;
@@ -10,6 +11,7 @@ namespace SEE.UI
     /// for any system or component. Designed to remain visible independently of other
     /// UI elements, providing real-time feedback to the user.
     /// </summary>
+    /// <remarks>This component is attached to a player via DesktopPlayer.prefab./></remarks>
     public class UIOverlay : PlatformDependentComponent
     {
         /// <summary>
@@ -31,6 +33,11 @@ namespace SEE.UI
         /// Color used for inactive states indicators.
         /// </summary>
         private static readonly Color inactiveColor = Color.grey;
+
+        /// <summary>
+        /// Color used for the indicator of a system that is starting.
+        /// </summary>
+        private static readonly Color startingColor = Color.yellow;
 
         /// <summary>
         /// Represents a generic UI status element consisting of:
@@ -107,9 +114,14 @@ namespace SEE.UI
         private static StatusIndicator bodyAnimator;
 
         /// <summary>
-        /// Status indicator for the LiveKit system.
+        /// Status indicator for the LiveKit video system.
         /// </summary>
-        private static StatusIndicator liveKit;
+        private static StatusIndicator livekitVideo;
+
+        /// <summary>
+        /// Status indicator for the LiveKit audio system.
+        /// </summary>
+        private static StatusIndicator livekitAudio;
 
         /// <summary>
         /// The main webcam status icon. Its color reflects whether the webcam is active.
@@ -132,6 +144,7 @@ namespace SEE.UI
         {
             overlayGameObject = PrefabInstantiator.InstantiatePrefab(uiOverlayPrefab, Canvas.transform, false);
             RegisterWebcamOverlay(overlayGameObject);
+            RegisterTranscriptionOverlay(overlayGameObject);
         }
 
         #region Webcam Overlay Methods
@@ -161,7 +174,7 @@ namespace SEE.UI
             };
 
             GameObject livekitObj = webcamOverlay.FindDescendant("LiveKitStatus");
-            liveKit = new StatusIndicator
+            livekitVideo = new StatusIndicator
             {
                 Container = livekitObj,
                 Text = livekitObj.GetComponent<TextMeshProUGUI>(),
@@ -169,10 +182,20 @@ namespace SEE.UI
                 Label = "LiveKit"
             };
 
+            GameObject livekitAudioObj = webcamOverlay.FindDescendant("LiveKitMicrophoneStatus");
+            livekitAudio = new StatusIndicator
+            {
+                Container = livekitAudioObj,
+                Text = livekitAudioObj.GetComponent<TextMeshProUGUI>(),
+                Tooltip = livekitAudioObj.GetComponent<UIHoverTooltip>(),
+                Label = "Livekit Audio"
+            };
+
             webcamSlashOverlay.GetComponent<TextMeshProUGUI>().color = inactiveColor;
             DeactivateWebcam();
             SetBodyAnimatorActive(false);
             SetLiveKitActive(false);
+            SetLiveKitAudioActive(false);
         }
 
         /// <summary>
@@ -185,7 +208,7 @@ namespace SEE.UI
             webcamStatus.color = inactiveColor;
             webcamSlashOverlay.SetActive(true);
             bodyAnimator.ShowContainer(false);
-            liveKit.ShowContainer(false);
+            livekitVideo.ShowContainer(false);
         }
 
         /// <summary>
@@ -197,7 +220,7 @@ namespace SEE.UI
             webcamStatus.color = activeColor;
             webcamSlashOverlay.SetActive(false);
             bodyAnimator.ShowContainer(true);
-            liveKit.ShowContainer(true);
+            livekitVideo.ShowContainer(true);
         }
 
         /// <summary>
@@ -213,7 +236,7 @@ namespace SEE.UI
         /// </summary>
         private static void SetLiveKitActive(bool active)
         {
-            liveKit.SetActive(active, activeColor, inactiveColor);
+            livekitVideo.SetActive(active, activeColor, inactiveColor);
         }
 
         /// <summary>
@@ -234,8 +257,98 @@ namespace SEE.UI
         /// </summary>
         public static void ToggleLiveKit()
         {
-            bool isActive = liveKit.Text.color == activeColor;
-            liveKit.SetActive(!isActive, activeColor, inactiveColor);
+            bool isActive = livekitVideo.Text.color == activeColor;
+            livekitVideo.SetActive(!isActive, activeColor, inactiveColor);
+        }
+
+        /// <summary>
+        /// Sets the LiveKit microphone indicator to the given publishing state.
+        /// </summary>
+        /// <param name="active">Whether microphone audio is being published.</param>
+        public static void SetLiveKitAudioActive(bool active)
+        {
+            livekitAudio.SetActive(active, activeColor, inactiveColor);
+        }
+        #endregion
+
+        #region Transcription Overlay
+        /// <summary>
+        /// The name of the game object in the prefab showing the state of the transcription.
+        /// </summary>
+        private const string transcriptionStatusName = "TranscriptionStatus";
+
+        /// <summary>
+        /// The icon whose color shows the state of the transcription;
+        /// null if there is no overlay.
+        /// </summary>
+        private static TextMeshProUGUI transcriptionStatus;
+
+        /// <summary>
+        /// The tooltip of <see cref="transcriptionStatus"/>; may be null.
+        /// </summary>
+        private static UIHoverTooltip transcriptionTooltip;
+
+        /// <summary>
+        /// Locates the indicator of the transcription in the prefab and
+        /// sets it to <see cref="TranscriptionState.Off"/>.
+        /// </summary>
+        /// <param name="overlayGameObject">The object from which to retrieve the indicator.</param>
+        private static void RegisterTranscriptionOverlay(GameObject overlayGameObject)
+        {
+            GameObject status = overlayGameObject.FindDescendant(transcriptionStatusName);
+            if (status == null)
+            {
+                Debug.LogWarning($"The UI overlay has no game object named {transcriptionStatusName}. "
+                                 + "The state of the transcription will not be shown.\n");
+                return;
+            }
+            transcriptionStatus = status.GetComponent<TextMeshProUGUI>();
+            transcriptionTooltip = status.GetComponent<UIHoverTooltip>();
+            SetTranscriptionState(TranscriptionState.Off);
+        }
+
+        /// <summary>
+        /// Shows <paramref name="state"/> as the state of the transcription: grey if it is
+        /// off or a start was given up, yellow while it is starting, and green if it is on.
+        /// </summary>
+        /// <param name="state">The state of the transcription of the local player's voice.</param>
+        public static void SetTranscriptionState(TranscriptionState state)
+        {
+            // There is no indicator before the overlay is created, after
+            // it was destroyed, and on platforms other than the desktop.
+            if (transcriptionStatus == null)
+            {
+                return;
+            }
+
+            Color color;
+            string message;
+            switch (state)
+            {
+                case TranscriptionState.Starting:
+                    color = startingColor;
+                    message = "Transcription starting";
+                    break;
+                case TranscriptionState.On:
+                    color = activeColor;
+                    message = "Transcription on";
+                    break;
+                case TranscriptionState.Stopping:
+                    // Nothing is transcribed anymore; only the loading of the model must end.
+                    color = inactiveColor;
+                    message = "Transcription off (canceling the start)";
+                    break;
+                default:
+                    color = inactiveColor;
+                    message = "Transcription off";
+                    break;
+            }
+
+            transcriptionStatus.color = color;
+            if (transcriptionTooltip != null)
+            {
+                transcriptionTooltip.Message = message;
+            }
         }
         #endregion
     }

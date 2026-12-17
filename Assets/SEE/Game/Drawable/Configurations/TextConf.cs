@@ -1,4 +1,6 @@
-﻿using SEE.Game.Drawable.ValueHolders;
+﻿using SEE.Game.Drawable.Text;
+using SEE.Game.Drawable.ValueHolders;
+using SEE.Graphs.Config;
 using SEE.Utils.Config;
 using System;
 using System.Collections.Generic;
@@ -10,13 +12,8 @@ namespace SEE.Game.Drawable.Configurations
     /// <summary>
     /// The configuration class for a drawable text.
     /// </summary>
-    /// <remarks>
-    /// TODO (#964): Replace <see cref="ICloneable"/> with a strongly typed cloning
-    /// mechanism as part of a dedicated refactoring. This class currently follows the
-    /// cloning approach used throughout the drawable configuration hierarchy.
-    /// </remarks>
     [Serializable]
-    public class TextConf : DrawableType, ICloneable
+    public class TextConf : DrawableType
     {
         /// <summary>
         /// The written text.
@@ -75,7 +72,7 @@ namespace SEE.Game.Drawable.Configurations
                     Text = tmp.text,
                     FontColor = tmp.color,
                     OutlineColor = tmp.outlineColor,
-                    IsOutlined = tmp.fontMaterial.IsKeywordEnabled(GameTexter.OutlineKeyWord),
+                    IsOutlined = GameTextAppearance.IsOutlineEnabled(tmp),
                     OutlineThickness = tmp.outlineWidth,
                     FontStyles = tmp.fontStyle,
                     FontSize = tmp.fontSize,
@@ -87,10 +84,12 @@ namespace SEE.Game.Drawable.Configurations
         }
 
         /// <summary>
-        /// Returns a clone of this <see cref="TextConf"/> object.
+        /// Returns an independent clone of this <see cref="TextConf"/>.
+        /// This configuration contains only value type and immutable string data,
+        /// so no mutable nested state is shared.
         /// </summary>
         /// <returns>A new <see cref="TextConf"/> with the values of this object.</returns>
-        public object Clone()
+        public TextConf Clone()
         {
             return new TextConf
             {
@@ -154,9 +153,9 @@ namespace SEE.Game.Drawable.Configurations
         protected override void SaveAttributes(ConfigWriter writer)
         {
             writer.Save(Text, textLabel);
-            writer.Save(FontColor, fontColorLabel);
+            writer.SaveColor(FontColor, fontColorLabel);
             writer.Save(IsOutlined, outlineStatusLabel);
-            writer.Save(OutlineColor, outlineColorLabel);
+            writer.SaveColor(OutlineColor, outlineColorLabel);
             writer.Save(OutlineThickness, outlineThicknessColorLabel);
             writer.Save(FontSize, fontSizeLabel);
             writer.Save(FontStyles.ToString(), fontStylesLabel);
@@ -187,7 +186,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the font color.
             Color loadedFontColor = Color.black;
-            if (ConfigIO.Restore(attributes, fontColorLabel, ref loadedFontColor))
+            if (UnityConfigIO.RestoreColor(attributes, fontColorLabel, ref loadedFontColor))
             {
                 FontColor = loadedFontColor;
             }
@@ -199,7 +198,7 @@ namespace SEE.Game.Drawable.Configurations
 
             /// Try to restore the outline color.
             Color loadedOutlineColor = Color.clear;
-            if (ConfigIO.Restore(attributes, outlineColorLabel, ref loadedOutlineColor))
+            if (UnityConfigIO.RestoreColor(attributes, outlineColorLabel, ref loadedOutlineColor))
             {
                 OutlineColor = loadedOutlineColor;
             }

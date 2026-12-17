@@ -1,4 +1,4 @@
-﻿using SEE.Controls;
+﻿using SEE.Controls.KeyActions;
 using UnityEngine;
 
 namespace SEE.UI.PropertyDialog.Drawable
@@ -97,6 +97,15 @@ namespace SEE.UI.PropertyDialog.Drawable
             url = "";
             filename = "";
             return false;
+        }
+
+        /// <summary>
+        /// Closes the dialog and discards any input that has not yet been consumed.
+        /// </summary>
+        internal void CloseDialog()
+        {
+            GotInput = false;
+            Close();
         }
     }
 }
