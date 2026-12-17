@@ -396,11 +396,17 @@ def process_alive(pid):
     return True
 
 
+_open_copies = set()
+"""The temporary folders of the copies this process is using at the moment."""
+
+
 def remove_abandoned_copies():
-    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE).
+    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE),
+    and the copies of this process that close() could not delete (e.g. a build server kept a
+    file open) and that are no longer in use.
 
     Only folders see-probe-* in the temporary folder that contain OWNER_FILE are considered,
-    so other folders, and copies of a running MCP server, are left alone.
+    so other folders, and the copies of other running MCP servers, are left alone.
     """
     temp_root = tempfile.gettempdir()
     try:
@@ -416,8 +422,11 @@ def remove_abandoned_copies():
                 owner = int(stream.read().strip())
         except (OSError, ValueError):
             continue  # not a copy, a copy of an older version, or one being made
-        if owner != os.getpid() and not process_alive(owner):
-            remove_tree(folder)
+        if owner == os.getpid() and folder not in _open_copies or owner != os.getpid() and not process_alive(owner):
+            try:
+                remove_tree(folder)
+            except OSError:
+                pass  # still locked; tried again with the next copy
 
 
 class DisposableCopy:
@@ -435,6 +444,7 @@ class DisposableCopy:
         self.project_root = os.path.normpath(os.path.abspath(project_root))
         remove_abandoned_copies()
         self.temp = tempfile.mkdtemp(prefix="see-probe-")
+        _open_copies.add(self.temp)
         with open(os.path.join(self.temp, OWNER_FILE), "w", encoding="utf-8") as stream:
             stream.write(str(os.getpid()))
         self.notes = []
@@ -575,10 +585,11 @@ class DisposableCopy:
                 git(self.top, "worktree", "remove", "--force", self.worktree, check=False)
             except OSError:
                 pass
+        _open_copies.discard(self.temp)
         try:
             remove_tree(self.temp)
         except OSError:
-            pass  # e.g. a file still opened by a process that outlived the timeout
+            pass  # e.g. a file still opened by a build server; the next copy deletes it
         # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
         # removed here once the folder is gone; otherwise a later run removes it.
         admin = getattr(self, "admin", None)

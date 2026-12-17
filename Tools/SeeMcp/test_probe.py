@@ -601,6 +601,14 @@ class RunTest(unittest.TestCase):
         self.assertTrue(os.path.exists(running))
         self.assertTrue(os.path.exists(foreign))
 
+    def test_own_copies_left_by_close_are_deleted_by_the_next_run(self):
+        left = tempfile.mkdtemp(prefix="see-probe-")  # as if close() failed on a locked file
+        with open(os.path.join(left, probe.OWNER_FILE), "w", encoding="utf-8") as stream:
+            stream.write(str(os.getpid()))
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertFalse(os.path.exists(left))
+
     def test_untracked_nested_repository_and_dangling_link_are_copied(self):
         self.make_repository()
         nested = os.path.join(self.folder, "vendor")
