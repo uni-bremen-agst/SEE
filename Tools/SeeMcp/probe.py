@@ -402,11 +402,17 @@ def process_alive(pid):
     return True
 
 
+_open_copies = set()
+"""The temporary folders of the copies this process is using at the moment."""
+
+
 def remove_abandoned_copies():
-    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE).
+    """Deletes the copies whose process has ended without deleting them (e.g. killed by Ask SEE),
+    and the copies of this process that close() could not delete (e.g. a build server kept a
+    file open) and that are no longer in use.
 
     Only folders see-probe-* in the temporary folder that contain OWNER_FILE are considered,
-    so other folders, and copies of a running MCP server, are left alone.
+    so other folders, and the copies of other running MCP servers, are left alone.
     """
     temp_root = tempfile.gettempdir()
     try:
@@ -422,14 +428,21 @@ def remove_abandoned_copies():
                 owner = int(stream.read().strip())
         except (OSError, ValueError):
             continue  # not a copy, a copy of an older version, or one being made
-        if owner != os.getpid() and not process_alive(owner):
-            remove_tree(folder)
+        if owner == os.getpid() and folder not in _open_copies or owner != os.getpid() and not process_alive(owner):
+            try:
+                remove_tree(folder)
+            except OSError:
+                pass  # still locked; tried again with the next copy
 
 
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
     root is the copied project folder inside the copy; kind is "git worktree" or "directory copy".
+    A git worktree is used if the project lies in a repository with at least one commit and is
+    not ignored by git; otherwise (and for projects outside git) the folder is copied, and why
+    is given in notes. Folders and files that git ignores (e.g. restored packages, bin, obj)
+    are not in a worktree; the command must restore or build them.
     Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
@@ -437,20 +450,36 @@ class DisposableCopy:
         self.project_root = os.path.normpath(os.path.abspath(project_root))
         remove_abandoned_copies()
         self.temp = tempfile.mkdtemp(prefix="see-probe-")
+        _open_copies.add(self.temp)
         with open(os.path.join(self.temp, OWNER_FILE), "w", encoding="utf-8") as stream:
             stream.write(str(os.getpid()))
+        self.notes = []
         self.top = repository_top(self.project_root)
         try:
-            if self.top:
+            why_not = self._why_no_worktree() if self.top else None
+            if self.top and not why_not:
                 self.kind = "git worktree"
                 self._make_worktree()
             else:
+                if why_not:
+                    self.notes.append(f"The project was copied as a folder, not as a git worktree: {why_not}")
                 self.kind = "directory copy"
                 self.root = os.path.join(self.temp, "copy")
-                shutil.copytree(self.project_root, self.root, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+                shutil.copytree(self.project_root, self.root, symlinks=True,
+                                ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
         except BaseException:
             self.close()
             raise
+
+    def _why_no_worktree(self):
+        """Why a git worktree cannot hold the project, or None if it can."""
+        if git(self.top, "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode != 0:
+            return "the repository has no commit yet."
+        relative = os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top))
+        if relative != "." and git(self.top, "check-ignore", "--quiet", "--no-index", relative,
+                                   check=False).returncode == 0:
+            return "git ignores the project folder."
+        return None
 
     def _make_worktree(self):
         """Creates a detached worktree of HEAD and copies the uncommitted and untracked changes into it."""
@@ -472,10 +501,42 @@ class DisposableCopy:
         if changes.strip():
             git(self.worktree, "apply", "--whitespace=nowarn", input_bytes=changes)
         untracked = git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
-        for name in filter(None, untracked.decode("utf-8").split("\0")):
-            target = os.path.join(self.worktree, name)
+        for name in filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")):
+            self._copy_into_worktree(name)
+        # A worktree has empty folders for submodules; they get the user's checked-out state.
+        index = git(self.top, "ls-files", "--stage", "-z").stdout
+        for entry in filter(None, index.decode("utf-8", "surrogateescape").split("\0")):
+            mode, _, rest = entry.partition(" ")
+            if mode == "160000":
+                self._copy_into_worktree(rest.split("\t", 1)[1], submodule=True)
+
+    def _copy_into_worktree(self, name, submodule=False):
+        """Copies the file, link or folder name (relative to the repository) into the worktree.
+
+        A folder is an untracked nested repository (git lists it, not its files) or a submodule:
+        it is copied without its .git. A link is copied as a link, also if its target is missing.
+        """
+        source = os.path.join(self.top, name.rstrip("/"))
+        target = os.path.join(self.worktree, name.rstrip("/"))
+        if os.path.islink(source):
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy2(os.path.join(self.top, name), target)
+            try:
+                if os.path.lexists(target):
+                    os.remove(target)
+                os.symlink(os.readlink(source), target, target_is_directory=os.path.isdir(source))
+            except OSError as error:  # e.g. no right to create links on Windows
+                self.notes.append(f"The link '{name}' was not copied: {error}")
+        elif os.path.isdir(source):
+            if os.path.isdir(target) and not os.listdir(target):
+                os.rmdir(target)
+            elif os.path.exists(target):
+                return
+            shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+        elif os.path.exists(source):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(source, target)
+        elif submodule:
+            self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
 
     def _remove_stale_probe_worktrees(self):
         """Removes the entries of probe worktrees that earlier runs left in the repository when they crashed.
@@ -530,10 +591,11 @@ class DisposableCopy:
                 git(self.top, "worktree", "remove", "--force", self.worktree, check=False)
             except OSError:
                 pass
+        _open_copies.discard(self.temp)
         try:
             remove_tree(self.temp)
         except OSError:
-            pass  # e.g. a file still opened by a process that outlived the timeout
+            pass  # e.g. a file still opened by a build server; the next copy deletes it
         # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
         # removed here once the folder is gone; otherwise a later run removes it.
         admin = getattr(self, "admin", None)
@@ -656,15 +718,44 @@ class OutputCollector:
                     line += piece[:MAX_LINE_LENGTH - len(line)]
                     cut = len(line) >= MAX_LINE_LENGTH
                 if index < len(pieces) - 1:  # the piece ended with a line break
-                    self.add_line(line.decode("utf-8", errors="replace").rstrip("\r"))
+                    self.add_line(decode_output(bytes(line)).rstrip("\r"))
                     line.clear()
                     cut = False
         if line:
-            self.add_line(line.decode("utf-8", errors="replace").rstrip("\r"))
+            self.add_line(decode_output(bytes(line)).rstrip("\r"))
 
     def tail_text(self):
         """The kept lines without a marker."""
         return "\n".join(self.tail)
+
+
+def output_encoding():
+    """The encoding programs use for redirected output if not UTF-8: on Windows the console's
+    code page (the OEM code page without a console, e.g. cp850), elsewhere the locale's."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            page = ctypes.windll.kernel32.GetConsoleOutputCP() or ctypes.windll.kernel32.GetOEMCP()
+            return f"cp{page}"
+        except (OSError, AttributeError):
+            pass
+    import locale
+    return locale.getpreferredencoding(False) or "latin-1"
+
+
+def decode_output(raw):
+    """Decodes one output line: as UTF-8 if it is valid UTF-8, otherwise with output_encoding().
+
+    .NET and many other programs write redirected output in the console's code page on Windows,
+    so umlauts in values would be garbled if read as UTF-8.
+    """
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            return raw.decode(output_encoding(), errors="replace")
+        except LookupError:
+            return raw.decode("utf-8", errors="replace")
 
 
 def run_command(command, directory, timeout_s, collector, shell=True):
@@ -684,7 +775,8 @@ def run_command(command, directory, timeout_s, collector, shell=True):
         process = subprocess.Popen(
             command, shell=shell, cwd=directory,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1"),
+            # Python writes UTF-8 then, whatever the console's code page is.
+            env=dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", PYTHONIOENCODING="utf-8"),
             start_new_session=os.name != "nt",
         )
         _running.add(process)
@@ -902,14 +994,39 @@ def instrument_copy(copy, probes):
             raise ProbeError(f"File not found in the project: {entries[0][1]['file']}")
         with open(path, "rb") as stream:
             data = stream.read()
-        bom = data.startswith(b"\xef\xbb\xbf")
-        text = data.decode("utf-8-sig")
+        text, encoding = decode_source(data)
         try:
             text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"])
+            encoded = text.encode(encoding)
         except ProbeError as error:
             raise ProbeError(f"{entries[0][1]['file']}: {error}") from None
+        except UnicodeEncodeError:
+            raise ProbeError(f"{entries[0][1]['file']}: an expression contains characters that the file's "
+                             f"encoding {encoding} cannot hold.") from None
         with open(path, "wb") as stream:
-            stream.write((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+            stream.write(encoded)
+
+
+SOURCE_ENCODINGS = ("utf-8", "cp1252", "latin-1")
+"""Encodings tried for a source file without byte order mark, in this order; latin-1 accepts any bytes."""
+
+
+def decode_source(data):
+    """Decodes a source file; returns (text, the encoding to write it back with).
+
+    Files with a byte order mark keep it. Other files are read as UTF-8 or, failing that, as
+    Windows-1252 (older C# files with umlauts) or Latin-1, and written back the same way, so
+    that their other characters stay unchanged.
+    """
+    for bom, encoding in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if data.startswith(bom):
+            return data.decode(encoding), encoding
+    for encoding in SOURCE_ENCODINGS:
+        try:
+            return data.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    raise AssertionError("latin-1 decodes any bytes")
 
 
 def show_in_see(see, project_root, probes, hits, show_path):
@@ -1075,6 +1192,8 @@ def run_probes(arguments, see):
     }
     if last_hits:
         answer["last_hits"] = last_hits
+    if copy.notes:
+        answer["copy_notes"] = copy.notes
     if timeout_s < requested_timeout_s:
         answer["timeout_note"] = (f"timeout_s was lowered from {requested_timeout_s} to {MAX_TIMEOUT_S} s, the most "
                                   "that fits Ask SEE's time limit.")
@@ -1099,7 +1218,8 @@ TOOL = {
     "description": (
         "Answer runtime questions (which code runs, in which order, with which values) by adding temporary "
         "log statements and running the program. The probes are inserted into a disposable copy of the project "
-        "(git worktree, or a folder copy outside git), and the command runs in that copy. SEE first shows the "
+        "(git worktree, or a folder copy outside git), and the command runs in that copy; files git ignores "
+        "(e.g. restored packages, bin, obj) are not in a worktree, so the command must restore and build. SEE first shows the "
         "user the exact command and folder; the command runs only if the user presses Run (within "
         f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
         "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
