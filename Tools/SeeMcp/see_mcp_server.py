@@ -55,10 +55,6 @@ max_hits hits were seen, so a program that hangs in a probed loop answers quickl
 shows where it was. For a project you do not trust, or when
 the user asks for isolation, pass runner "docker" with an image that fits the project
 (e.g. mcr.microsoft.com/dotnet/sdk:8.0); the command then runs in /bin/sh without network.
-probe_run inserts log statements by default. If a debug session that supports logpoints runs in
-SEE and the probed files belong to the debugged program, it sets logpoints in that program instead
-(no command needed; a paused program is continued). Pass mode "logpoints" only when the user wants
-logpoints in the running session anyway.
 
 To debug a built .NET program, set breakpoints, then start it with debug_start (or the user presses
 Run in SEE's debugger); then use set_breakpoint, debug_continue,

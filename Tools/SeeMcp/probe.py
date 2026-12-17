@@ -59,8 +59,6 @@ STOP_CHECK_S = 0.05
 """How often run_command checks whether the command must be stopped, in seconds."""
 READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
-LOGPOINT_POLL_S = 0.25
-"""How often probe_run asks SEE for the output of logpoints, in seconds."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
 
@@ -966,122 +964,6 @@ def positive_int(arguments, name, default):
     return number
 
 
-def logpoint_message(probe_id, expressions):
-    """The DAP log message of a logpoint: the marker line of an inserted statement, with each
-    expression in braces, which the debug adapter replaces by its value."""
-    return f"{MARKER}\t{probe_id}" + "".join("\t{" + expression + "}" for expression in expressions)
-
-
-def see_json(see, tool, args):
-    """Sends a command to SEE; returns its answer as a dict, or None if SEE sent no JSON (e.g. not reachable)."""
-    _, text = see(tool, args)
-    try:
-        answer = json.loads(text)
-    except json.JSONDecodeError:
-        return None
-    return answer if isinstance(answer, dict) else None
-
-
-def run_logpoints(arguments, probes, see, timeout_s, max_hits, sleep=None, clock=None, only_session_program=False):
-    """Runs the probes as logpoints in SEE's running debug session instead of inserting statements.
-
-    The debug adapter logs each probe's expressions without stopping and without changing any
-    file; no command runs. If the debuggee is paused, it is continued. Waits until it ends, pauses
-    (e.g. at a breakpoint of the user) or timeout_s passes, then removes the logpoints.
-    With only_session_program, SEE refuses the logpoints unless every probed file belongs to the
-    debugged program (lies in its project folder), so that an unrelated program is not continued.
-    Returns (answer, None), or (None, reason) if logpoints cannot be used.
-    sleep and clock replace time.sleep and time.monotonic in tests.
-    """
-    sleep = sleep or time.sleep
-    clock = clock or time.monotonic
-    # The debug adapter evaluates {...} in a log message, so an expression must not contain braces.
-    braced = [e for p in probes for e in p["expressions"] if "{" in e or "}" in e]
-    if braced:
-        return None, f"The expression {braced[0]!r} contains a brace, which a logpoint message cannot hold."
-    root = arguments.get("root")
-    wanted = [{"file": os.path.join(root, p["file"]) if root else p["file"], "line": p["line"],
-               "message": logpoint_message(i, p["expressions"])} for i, p in enumerate(probes)]
-    request = {"probes": wanted}
-    if only_session_program:
-        request["only_session_program"] = True
-    answer = see_json(see, "logpoints_set", request)
-    if answer is None:
-        return None, "SEE is not reachable."
-    if not answer.get("ok"):
-        problems = [f"{p.get('file')}:{p.get('line')}: {p.get('message')}"
-                    for p in answer.get("probes", []) if not p.get("ok")]
-        return None, answer.get("message", "Logpoints are not available.") + (f" ({'; '.join(problems)})" if problems else "")
-
-    try:
-        notes = []
-        for probe, located in zip(probes, answer.get("probes", [])):
-            probe["file"] = located.get("path") or probe["file"]
-            if not located.get("ok"):
-                notes.append(f"{probe['file']}:{probe['line']}: {located.get('message')}")
-        if not answer.get("running") and not answer.get("request_pending"):
-            continued = see_json(see, "debug_continue", {})
-            if not (continued or {}).get("ok"):
-                notes.append(f"Could not continue the paused debuggee: {(continued or {}).get('message')}")
-
-        collector = OutputCollector(probes, max_hits)
-        dropped = 0
-        stopped_by = "timeout"
-        deadline = clock() + timeout_s
-        while True:
-            sleep(LOGPOINT_POLL_S)
-            poll = see_json(see, "logpoints_poll", {})
-            if poll is None:
-                stopped_by = "SEE not reachable"
-                break
-            for line in poll.get("lines", []):
-                collector.add_line(line)
-            dropped += poll.get("dropped", 0) or 0
-            if poll.get("ended"):
-                stopped_by = "the debug session ended"
-                break
-            if collector.limit_reached.is_set():
-                stopped_by = (f"the hit limit max_hits={max_hits} was reached (the debuggee keeps running "
-                              "without the logpoints)")
-                break
-            if not poll.get("running") and not poll.get("request_pending"):
-                stopped_by = f"the debuggee paused ({poll.get('stop_reason') or 'stopped'})"
-                break
-            if clock() >= deadline:
-                break
-    finally:
-        see_json(see, "logpoints_clear", {})
-
-    hits, total, last_hits = collector.hits, collector.total, collector.last_hits()
-    for probe, count in zip(probes, collector.counts):
-        probe["hits"] = count
-        del probe["language"]
-    path, see_message = show_in_see(see, "", probes, hits, arguments.get("show_path", True)) \
-        if hits else ([], "SEE not used: no hits.")
-    timed_out = stopped_by == "timeout"
-    message = (f"{total} hit(s) from logpoints in SEE's debug session"
-               + (f", showing the first {max_hits}" if total > max_hits else "")
-               + (f"; {dropped} more were dropped because SEE could not keep them" if dropped else "")
-               + f". Stopped waiting: {stopped_by if not timed_out else f'after {timeout_s} s'}.")
-    result = {
-        "ok": total > 0 or not timed_out,
-        "message": message,
-        "mode": "logpoints",
-        "timed_out": timed_out,
-        "stopped_by": stopped_by,
-        "hits_total": total,
-        "hits": hits,
-        "probes": probes,
-        "path": path,
-        "see": see_message,
-    }
-    if last_hits:
-        result["last_hits"] = last_hits
-    if notes:
-        result["notes"] = notes
-    return result, None
-
-
 CONFIRMATION_MESSAGES = {
     "cancelled": "The user cancelled the command in SEE, so it was not run. Do not run it again unless the user "
                  "asks; tell the user what you wanted to run and why.",
@@ -1123,31 +1005,13 @@ def confirm(see, command, copy, project_root, runner=None):
 def run_probes(arguments, see):
     """Runs the probe_run tool; see(tool, args) sends a command to SEE and returns (is_error, text).
 
-    mode auto (default) inserts log statements (which need command), unless SEE's debug session
-    supports logpoints and debugs the program the probed files belong to; then it uses logpoints.
-    mode logpoints uses logpoints in any debug session; mode source never does.
     A command runs only after the user has allowed it in SEE (see confirm). Returns the answer as
     a dict; ok is false if the probes could not run, the user did not allow the command, or the
     command failed without reaching any probe.
     """
     command = arguments.get("command")
-    has_command = isinstance(command, str) and bool(command.strip())
-    mode = arguments.get("mode") or "auto"
-    if mode not in ("auto", "source", "logpoints"):
-        raise ProbeError(f"Unknown mode '{mode}'; use auto, source or logpoints.")
     probes = normalize_probes(arguments.get("probes"))
-    fallback = None
-    if mode in ("auto", "logpoints"):
-        timeout_s = min(positive_int(arguments, "timeout_s", DEFAULT_TIMEOUT_S), MAX_TIMEOUT_S)
-        max_hits = min(positive_int(arguments, "max_hits", DEFAULT_MAX_HITS), MAX_HITS_LIMIT)
-        answer, fallback = run_logpoints(arguments, probes, see, timeout_s, max_hits,
-                                         only_session_program=mode == "auto")
-        if answer is not None:
-            return answer
-        if mode == "logpoints" or not has_command:
-            raise ProbeError(f"Logpoints cannot be used: {fallback} Give command to insert log statements "
-                             "into a copy of the project instead.")
-    if not has_command:
+    if not isinstance(command, str) or not command.strip():
         raise ProbeError("command (the shell command that builds and runs the program) is required.")
     # Without root, the project is the one loaded in SEE, not the folder the MCP server runs in.
     project_root = os.path.abspath(arguments.get("root") or project_root_from_see(probes, see))
@@ -1197,7 +1061,6 @@ def run_probes(arguments, see):
     answer = {
         "ok": not failed,
         "message": message,
-        "mode": "source",
         "root": project_root,
         "copy": copy.kind,
         "runner": runner.name,
@@ -1212,8 +1075,6 @@ def run_probes(arguments, see):
     }
     if last_hits:
         answer["last_hits"] = last_hits
-    if fallback:
-        answer["logpoints_not_used"] = fallback
     if timeout_s < requested_timeout_s:
         answer["timeout_note"] = (f"timeout_s was lowered from {requested_timeout_s} to {MAX_TIMEOUT_S} s, the most "
                                   "that fits Ask SEE's time limit.")
@@ -1248,25 +1109,15 @@ TOOL = {
         "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
-        "from an inserted line: move the probe). If SEE's debug session supports logpoints and the probed "
-        "files belong to the debugged program (mode auto), or with mode logpoints, the probes become "
-        "logpoints in that program instead: no file is changed, command is not run, a paused debuggee is "
-        "continued, and probe_run waits until it ends or pauses (at most timeout_s). Otherwise it inserts "
-        "log statements and runs command."
+        "from an inserted line: move the probe)."
     ),
     "inputSchema": {
         "type": "object",
         "properties": {
             "command": {"type": "string",
-                        "description": "Needed unless logpoints are used. Shell command that builds and runs "
-                                       "the program, executed in the copy "
+                        "description": "Shell command that builds and runs the program, executed in the copy "
                                        "of root (runner local: cmd.exe on Windows, so chain with &&; "
                                        "runner docker: /bin/sh in the container)."},
-            "mode": {"type": "string", "enum": ["auto", "logpoints", "source"],
-                     "description": "auto (default): inserted log statements (needs command), or logpoints "
-                                    "if SEE's debug session supports them and debugs the program the probed "
-                                    "files belong to. logpoints: logpoints in SEE's debug session whatever it "
-                                    "debugs. source: always inserted log statements."},
             "runner": {"type": "string", "enum": ["local", "docker"],
                        "description": "Where the command runs. local (default): on this computer. docker: in a "
                                       "throw-away container without network that sees only the copy; needs image "
@@ -1299,13 +1150,13 @@ TOOL = {
                                          f"{CONFIRM_TIMEOUT_S} s to confirm)."},
             "max_hits": {"type": "integer", "description": f"Hit limit (default {DEFAULT_MAX_HITS}, at most "
                                                                 f"{MAX_HITS_LIMIT}). Once it is reached, the program is "
-                                                                "stopped (with logpoints: probe_run stops waiting); the "
+                                                                "stopped; the "
                                                                 "first max_hits hits are returned, and last_hits shows "
                                                                 f"up to {LAST_HITS} later ones: where the program was "
                                                                 "then. Raise it if later code must be reached."},
             "show_path": {"type": "boolean", "description": "Show the execution path in SEE (default true)."},
         },
-        "required": ["probes"],
+        "required": ["command", "probes"],
     },
 }
 

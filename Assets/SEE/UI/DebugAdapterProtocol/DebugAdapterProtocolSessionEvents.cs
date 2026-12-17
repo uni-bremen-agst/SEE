@@ -23,8 +23,15 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="line">The code line.</param>
         private void OnBreakpointsChanged(string path, int line)
         {
-            // Also sends the agent's logpoints of the file (see DebugAdapterProtocolSessionAgent).
-            SendBreakpoints(path);
+            actions.Enqueue(() =>
+            {
+                adapterHost.SendRequest(new SetBreakpointsRequest
+                {
+                    Source = new Source { Path = path, Name = path },
+                    Breakpoints = DebugBreakpointManager.Breakpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> lines)
+                        ? lines.Values.ToList() : new List<SourceBreakpoint>(),
+                }, _ => { });
+            });
         }
 
         /// <summary>
@@ -149,12 +156,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="outputEvent">The event.</param>
         private void OnOutputEvent(OutputEvent outputEvent)
         {
-            // Lines of the agent's logpoints are collected for the agent instead of shown.
-            string output = CollectLogpointOutput(outputEvent.Output);
-            if (output == null)
-            {
-                return;
-            }
+            string output = outputEvent.Output;
             string channel = outputEvent.Category switch
             {
                 OutputEvent.CategoryValue.Console => "Adapter",
