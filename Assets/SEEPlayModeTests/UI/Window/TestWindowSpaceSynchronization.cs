@@ -1,10 +1,14 @@
+using System;
 using System.Collections;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.TestTools;
+using SEE.GraphElementRefs;
+using SEE.Graphs;
 using SEE.Net.Actions;
 using SEE.Utils;
 
@@ -22,6 +26,17 @@ namespace SEE.UI.Window
         /// Title of the code window that is shared.
         /// </summary>
         private const string codeWindowTitle = "Shared.cs";
+
+        /// <summary>
+        /// Maximum number of frames a code window may need to load its file.
+        /// </summary>
+        private const int maximumLoadingFrames = 600;
+
+        /// <summary>
+        /// Temporary directory containing the source code of both players.
+        /// It exists only if <see cref="CreateSourceFile"/> was called.
+        /// </summary>
+        private string sourceRoot;
 
         /// <summary>
         /// Game object providing the <see cref="NetworkManager"/> required for constructing network actions.
@@ -59,10 +74,12 @@ namespace SEE.UI.Window
 
             receiver = new GameObject("Receiver");
             receiver.SetActive(false);
+
+            sourceRoot = Path.Combine(Path.GetTempPath(), $"SEE-{Guid.NewGuid()}");
         }
 
         /// <summary>
-        /// Destroys all game objects created by <see cref="SetUp"/>.
+        /// Destroys all game objects created by <see cref="SetUp"/> and deletes <see cref="sourceRoot"/>.
         /// </summary>
         /// <returns>An enumerator that waits for the destruction.</returns>
         [UnityTearDown]
@@ -71,6 +88,10 @@ namespace SEE.UI.Window
             Destroyer.Destroy(sender);
             Destroyer.Destroy(receiver);
             Destroyer.Destroy(networkManagerObject);
+            if (Directory.Exists(sourceRoot))
+            {
+                Directory.Delete(sourceRoot, recursive: true);
+            }
             yield return null;
         }
 
@@ -121,6 +142,52 @@ namespace SEE.UI.Window
             Assert.That(receivedSpace.Windows[0].gameObject, Is.SameAs(receiver));
             Assert.That(receivedSpace.ActiveWindow, Is.SameAs(receivedSpace.Windows[0]));
             Assert.That(CodeValues(receivedSpace.Windows[0]).Text, Is.EqualTo(CodeValues(codeWindow).Text));
+        }
+
+        /// <summary>
+        /// The receiver shows its own copy of the file if its source code is in a different
+        /// directory than that of the sender. This holds even if the sender's file exists, too,
+        /// for instance, because both players use the same machine.
+        /// </summary>
+        /// <param name="senderFileExists">Whether the sender's file exists on the receiver's machine.</param>
+        /// <returns>An enumerator that waits until the file was loaded.</returns>
+        [UnityTest]
+        public IEnumerator TestReceiverShowsItsOwnFile([Values(false, true)] bool senderFileExists)
+        {
+            AddCodeWindow().FilePath = senderFileExists ? CreateSourceFile("sender") : SourceFile("sender");
+            string ownFile = CreateSourceFile("receiver");
+            AttachReceiverToNode();
+
+            yield return ReceiveAndAssertFile(ownFile);
+        }
+
+        /// <summary>
+        /// The receiver shows the file at the path that was sent if its own graph element
+        /// refers to a file that does not exist.
+        /// </summary>
+        /// <returns>An enumerator that waits until the file was loaded.</returns>
+        [UnityTest]
+        public IEnumerator TestReceiverFallsBackToSentPath()
+        {
+            string sentFile = CreateSourceFile("sender");
+            AddCodeWindow().FilePath = sentFile;
+            AttachReceiverToNode();
+
+            yield return ReceiveAndAssertFile(sentFile);
+        }
+
+        /// <summary>
+        /// The receiver shows the file at the path that was sent if the window is not
+        /// attached to a graph element, such as the windows opened by the debugger.
+        /// </summary>
+        /// <returns>An enumerator that waits until the file was loaded.</returns>
+        [UnityTest]
+        public IEnumerator TestReceiverWithoutNodeUsesSentPath()
+        {
+            string sentFile = CreateSourceFile("sender");
+            AddCodeWindow().FilePath = sentFile;
+
+            yield return ReceiveAndAssertFile(sentFile);
         }
 
         /// <summary>
@@ -179,6 +246,65 @@ namespace SEE.UI.Window
             codeWindow.Title = codeWindowTitle;
             sentSpace.AddWindow(codeWindow);
             return codeWindow;
+        }
+
+        /// <summary>
+        /// Returns the path of the shared source file for the given <paramref name="player"/>.
+        /// </summary>
+        /// <param name="player">Name of the directory with the player's source code.</param>
+        /// <returns>The absolute path; the file does not necessarily exist.</returns>
+        private string SourceFile(string player)
+        {
+            return Path.Combine(sourceRoot, player, "src", codeWindowTitle);
+        }
+
+        /// <summary>
+        /// Creates the shared source file for the given <paramref name="player"/>.
+        /// </summary>
+        /// <param name="player">Name of the directory with the player's source code.</param>
+        /// <returns>The absolute path of the new file.</returns>
+        private string CreateSourceFile(string player)
+        {
+            string path = SourceFile(player);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, "class C\n{\n}\n");
+            return path;
+        }
+
+        /// <summary>
+        /// Lets the receiver's game object represent the node declared in the receiver's copy of
+        /// the shared source file.
+        /// </summary>
+        private void AttachReceiverToNode()
+        {
+            Graph graph = new(Path.Combine(sourceRoot, "receiver"));
+            Node node = new()
+            {
+                ID = "C",
+                Type = "Class",
+                Directory = "src",
+                Filename = codeWindowTitle
+            };
+            graph.AddNode(node);
+            receiver.AddComponent<NodeRef>().Value = node;
+        }
+
+        /// <summary>
+        /// Sends the sender's window space to the receiver and asserts that the receiver's code
+        /// window loads the file at <paramref name="expectedPath"/>.
+        /// </summary>
+        /// <param name="expectedPath">The path of the file expected to be shown.</param>
+        /// <returns>An enumerator that waits until the file was loaded.</returns>
+        private IEnumerator ReceiveAndAssertFile(string expectedPath)
+        {
+            CodeWindow.CodeWindow codeWindow = (CodeWindow.CodeWindow)Receive(Serialize()).Windows.Single();
+
+            Assert.That(codeWindow.FilePath, Is.EqualTo(expectedPath));
+            for (int frame = 0; frame < maximumLoadingFrames && codeWindow.IsLoading; frame++)
+            {
+                yield return null;
+            }
+            Assert.That(codeWindow.IsLoading, Is.False, "The file was not loaded.");
         }
 
         /// <summary>
