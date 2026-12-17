@@ -40,7 +40,8 @@ def no_see(tool, args):
 def confirms_only(tool, args):
     """Stands in for SEE that lets the user allow commands, but has no city."""
     if tool == "confirm_run":
-        return False, json.dumps({"ok": True, "run": True, "answer": "run", "message": "allowed"})
+        return False, json.dumps({"ok": True, "run": True, "answer": "run", "message": "allowed",
+                                  "probes_shown": len(args["probes"])})
     return no_see(tool, args)
 
 
@@ -61,7 +62,7 @@ class FakeSee:
         self.calls.append((tool, args))
         if tool == "confirm_run":
             return False, json.dumps({"ok": True, "run": self.answer == "run", "answer": self.answer,
-                                      "message": f"answer: {self.answer}"})
+                                      "message": f"answer: {self.answer}", "probes_shown": len(args["probes"])})
         if tool == "node_at":
             located = [self.locate(loc) for loc in args["locations"]]
             return False, json.dumps({"ok": any(l["ok"] for l in located), "locations": located})
@@ -490,6 +491,101 @@ class RunTest(unittest.TestCase):
         self.assertTrue(os.path.basename(os.path.dirname(asked["working_directory"])).startswith("see-probe-"))
         self.assertEqual(asked["timeout_s"], probe.CONFIRM_TIMEOUT_S)
 
+    def test_user_is_shown_every_probe_expression(self):
+        see = FakeSee()
+        probe.run_probes(self.arguments(), see)
+        asked = next(args for tool, args in see.calls if tool == "confirm_run")
+        self.assertEqual(asked["probes"], [
+            {"file": "app.py", "line": 4, "language": "python", "expressions": ["i", "total"]},
+            {"file": "app.py", "line": 5, "language": "python", "expressions": ["total"]}])
+
+    def test_nothing_runs_if_see_did_not_show_the_expressions(self):
+        marker = os.path.join(self.folder, "ran.txt")
+        command = f'"{sys.executable}" -c "open(r\'{marker}\', \'w\').close()"'
+
+        def old_see(tool, args):  # a SEE that ignores "probes"
+            if tool == "confirm_run":
+                return False, json.dumps({"ok": True, "run": True, "answer": "run"})
+            return no_see(tool, args)
+        is_error, text = probe.run_tool(self.arguments(command=command), old_see)
+        self.assertTrue(is_error)
+        self.assertEqual(json.loads(text)["confirmation"], "unavailable")
+        self.assertFalse(os.path.exists(marker))
+
+    def test_no_dialog_after_stop(self):
+        see = FakeSee()
+        probe._stopped.set()
+        try:
+            answer = probe.run_probes(self.arguments(), see)
+        finally:
+            probe._stopped.clear()
+        self.assertEqual(answer["confirmation"], "stopped")
+        self.assertNotIn("confirm_run", [tool for tool, _ in see.calls])
+
+    @unittest.skipUnless(os.name == "nt", "an open file blocks its deletion only on Windows")
+    def test_copy_with_a_locked_file_is_deleted_when_unlocked(self):
+        copy = probe.DisposableCopy(self.folder)
+        locked = open(os.path.join(copy.root, "app.py"), "rb")
+        try:
+            copy.close()
+            self.assertTrue(os.path.exists(os.path.join(copy.temp, probe.OWNER_FILE)), "the owner file must stay")
+        finally:
+            locked.close()
+        probe.DisposableCopy(self.folder).close()  # the next copy deletes the earlier one
+        self.assertFalse(os.path.exists(copy.temp))
+
+    def run_with_git_setting(self, run_git):
+        """Changes app.py without committing it and checks that the probe runs the changed code."""
+        with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(PROGRAM.replace("total = 0", "total = 1000"))
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "git worktree")
+        self.assertEqual(answer["hits"][-1]["values"], {"total": "1183"})
+        return answer
+
+    def add_submodule(self, run_git):
+        """Adds a submodule 'sub' with lib.py (VALUE = 1) to self.folder and commits it."""
+        source = tempfile.mkdtemp(prefix="see-probe-test-sub-")
+        self.addCleanup(probe.remove_tree, source)
+        with open(os.path.join(source, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 1\n")
+        for args in (["init", "-q"], ["add", "lib.py"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "lib"]):
+            subprocess.run(["git", "-C", source, *args], check=True, capture_output=True)
+        run_git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "submodule")
+        return os.path.join(self.folder, "sub")
+
+    def test_diff_context_zero_does_not_break_the_copy(self):
+        run_git = self.make_repository()
+        run_git("config", "diff.context", "0")
+        self.run_with_git_setting(run_git)
+
+    def test_submodule_with_changes_is_copied_as_it_is(self):
+        run_git = self.make_repository()
+        sub = self.add_submodule(run_git)
+        with open(os.path.join(sub, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 2\n")  # uncommitted change inside the submodule
+        with open(os.path.join(self.folder, "main.py"), "w", encoding="utf-8") as stream:
+            stream.write("import sys\nsys.path.insert(0, 'sub')\nimport lib\nvalue = lib.VALUE\nprint(value)\n")
+        command = self.arguments()["command"].replace("app.py", "main.py")
+        answer = probe.run_probes(self.arguments(command=command,
+                                                 probes=[{"file": "main.py", "line": 5, "expressions": ["value"]}]),
+                                  confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual([h["values"] for h in answer["hits"]], [{"value": "2"}])
+
+    def test_moved_submodule_with_diff_submodule_log(self):
+        run_git = self.make_repository()
+        sub = self.add_submodule(run_git)
+        with open(os.path.join(sub, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 3\n")
+        subprocess.run(["git", "-C", sub, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "commit", "-q", "-am", "moved"], check=True, capture_output=True)  # the submodule moved
+        run_git("config", "diff.submodule", "log")
+        self.run_with_git_setting(run_git)
+
     def test_command_does_not_run_without_the_users_consent(self):
         marker = os.path.join(self.folder, "ran.txt")
         command = f'"{sys.executable}" -c "open(r\'{marker}\', \'w\').close()"'
@@ -539,7 +635,7 @@ class RunTest(unittest.TestCase):
         class FakeSeeServer(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 tool = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["tool"]
-                data = json.dumps({"ok": True, "run": True, "answer": "run"} if tool == "confirm_run"
+                data = json.dumps({"ok": True, "run": True, "answer": "run", "probes_shown": 1} if tool == "confirm_run"
                                   else {"ok": False, "message": "no city"}).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))

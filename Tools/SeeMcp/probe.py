@@ -6,8 +6,9 @@ probe_run inserts the probes into a disposable copy of the project, never into t
 1. Copy: a git worktree if the project is in a git repository (plus the uncommitted and
    untracked changes, so the run uses the code the user sees), otherwise a plain directory copy.
 2. Instrument: insert one log statement before each probed line, writing a marker line to stderr.
-3. Confirm: SEE shows the user the exact command and the folder (confirm_run); without SEE, a
-   Cancel or an answer in time, nothing runs.
+3. Confirm: SEE shows the user the exact command, the folder and every probe expression with its
+   file and line (confirm_run). Without SEE, after Cancel, or without an answer in time,
+   nothing runs.
 4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
    The command runs with the user's rights: only its working directory is the copy, so it could
    still change other files; that is why the user must allow it.
@@ -423,10 +424,50 @@ def remove_abandoned_copies():
         except (OSError, ValueError):
             continue  # not a copy, a copy of an older version, or one being made
         if owner == os.getpid() and folder not in _open_copies or owner != os.getpid() and not process_alive(owner):
+            remove_copy(folder)  # if a file is still locked, the copy keeps its owner file for the next try
+
+
+def remove_copy(folder):
+    """Deletes the copy folder, its OWNER_FILE last; returns whether the folder is gone.
+
+    If something cannot be deleted (e.g. a file a build server still holds open), the owner file
+    stays, so that remove_abandoned_copies still recognizes the copy and deletes it later.
+    """
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    for name in names:
+        if name != OWNER_FILE:
+            remove_entry(os.path.join(folder, name))
+    try:
+        if os.listdir(folder) != [OWNER_FILE]:
+            return False
+        os.remove(os.path.join(folder, OWNER_FILE))
+        os.rmdir(folder)
+        return True
+    except OSError:
+        return not os.path.exists(folder)
+
+
+def remove_entry(path):
+    """Deletes the file, link or folder path; never raises. A link is deleted, not its target."""
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
             try:
-                remove_tree(folder)
-            except OSError:
-                pass  # still locked; tried again with the next copy
+                os.remove(path)
+            except (IsADirectoryError, PermissionError):
+                if os.path.islink(path) or os.path.isdir(path):
+                    os.rmdir(path)  # a link to a folder on Windows
+                else:
+                    os.chmod(path, stat.S_IWRITE)  # read-only file on Windows
+                    os.remove(path)
+        else:
+            remove_tree(path)
+    except OSError:
+        pass
 
 
 class DisposableCopy:
@@ -488,10 +529,13 @@ class DisposableCopy:
                                  os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top)))
 
         # The options override the user's configuration (diff.external, textconv filters,
-        # color.ui=always, diff.noprefix, diff.mnemonicPrefix), which would make the patch
-        # unusable or describe something else than the changes of the files.
+        # color.ui=always, diff.noprefix, diff.mnemonicPrefix, diff.context, diff.relative,
+        # diff.submodule, diff.ignoreSubmodules), which would make the patch unusable or describe
+        # something else than the changes of the files. Submodules are left out of the patch:
+        # they are copied as they are (see _copy_into_worktree).
         changes = git(self.top, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
-                      "--src-prefix=a/", "--dst-prefix=b/").stdout
+                      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--no-relative",
+                      "--ignore-submodules=all", "--submodule=short").stdout
         if changes.strip():
             git(self.worktree, "apply", "--whitespace=nowarn", input_bytes=changes)
         untracked = git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
@@ -586,10 +630,9 @@ class DisposableCopy:
             except OSError:
                 pass
         _open_copies.discard(self.temp)
-        try:
-            remove_tree(self.temp)
-        except OSError:
-            pass  # e.g. a file still opened by a build server; the next copy deletes it
+        # If a file is still opened (e.g. by a build server), the copy keeps its owner file, and the
+        # next copy deletes it.
+        remove_copy(self.temp)
         # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
         # removed here once the folder is gone; otherwise a later run removes it.
         admin = getattr(self, "admin", None)
@@ -961,14 +1004,23 @@ CONFIRMATION_MESSAGES = {
 """What the agent is told when the user did not allow a command, by the answer of confirm_run."""
 
 
-def confirm(see, command, copy, project_root):
+def confirm(see, command, copy, project_root, probes):
     """Asks the user in SEE whether command may run in the copy; returns (allowed, answer, message).
 
-    Without SEE (not running, or too old for confirm_run), nothing may run: SEE is the only
-    place where the user can see and allow the exact command.
+    The dialog shows the command and every probe expression with its file and line, because the
+    expressions run as code of the program too. Without SEE (not running, or too old to show the
+    expressions), nothing may run: SEE is the only place where the user can see and allow it.
+    After stop_all, nothing is asked and nothing may run.
     """
+    if _stopped.is_set():
+        return False, "stopped", CONFIRMATION_MESSAGES["stopped"]
+    shown = [{"file": p["file"], "line": p["line"], "language": p["language"], "expressions": p["expressions"]}
+             for p in probes]
     is_error, text = see("confirm_run", {"command": command, "working_directory": copy.root, "copy_of": project_root,
-                                         "requested_by": "probe_run", "timeout_s": CONFIRM_TIMEOUT_S})
+                                         "requested_by": "probe_run", "timeout_s": CONFIRM_TIMEOUT_S,
+                                         "probes": shown})
+    if _stopped.is_set():  # stopped while the dialog was open
+        return False, "stopped", CONFIRMATION_MESSAGES["stopped"]
     try:
         answer = json.loads(text)
     except json.JSONDecodeError:
@@ -976,6 +1028,9 @@ def confirm(see, command, copy, project_root):
     if not isinstance(answer, dict):
         answer = {}
     if not is_error and answer.get("run") is True:
+        if answer.get("probes_shown") != len(shown):
+            return False, "unavailable", ("SEE did not show the probe expressions to the user, so the command was not "
+                                          "run. SEE must be updated to the version of this MCP server.")
         return True, "run", None
     name = answer.get("answer")
     if not is_error and name in CONFIRMATION_MESSAGES:
@@ -1007,7 +1062,7 @@ def run_probes(arguments, see):
     copy = DisposableCopy(project_root)
     try:
         instrument_copy(copy, probes)
-        allowed, confirmation, refusal = confirm(see, command, copy, project_root)
+        allowed, confirmation, refusal = confirm(see, command, copy, project_root, probes)
         if not allowed:
             return {"ok": False, "run": False, "confirmation": confirmation, "message": refusal,
                     "command": command, "root": project_root}
@@ -1074,7 +1129,7 @@ TOOL = {
         "log statements and running the program. The probes are inserted into a disposable copy of the project "
         "(git worktree, or a folder copy outside git), and the command runs in that copy; files git ignores "
         "(e.g. restored packages, bin, obj) are not in a worktree, so the command must restore and build. SEE first shows the "
-        "user the exact command and folder; the command runs only if the user presses Run (within "
+        "user the exact command, the folder and every expression with its file and line; the command runs only if the user presses Run (within "
         f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
         "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
         "do not retry the same command. Each probe logs its expressions "
