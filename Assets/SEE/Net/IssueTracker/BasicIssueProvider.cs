@@ -31,7 +31,7 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
 
     [OdinSerialize, ShowInInspector, ReadOnly]
     [ListDrawerSettings(DefaultExpandedState = true)]
-    internal JArray issuesJ=null;
+    internal JArray issuesJ = null;
     [OdinSerialize, ShowInInspector]
     internal IssueReceiverInterface.Settings settings;
 
@@ -44,8 +44,8 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
 
 
         Dictionary<string, object> dataIssueReceiver = (Dictionary<string, object>)attributes["dataIssueProvider"];
-    switch( (string)dataIssueReceiver["Type"] )
-            {
+        switch ((string)dataIssueReceiver["Type"])
+        {
             case nameof(IssueReceiverInterface.IssueProvider.GitLabIssueProvider):
                 return new GitLabIssueProvider(this.City);
 
@@ -56,18 +56,18 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
                 return new JiraIssueProvider(this.City);
 
             default:
-               return new GitHubIssueProvider(this.City);
+                return new GitHubIssueProvider(this.City);
         }
     }
 
-     Task<bool>  IssueReceiverInterface.createIssue(Dictionary<string, string> attributes)
+    Task<bool> IssueReceiverInterface.createIssue(Dictionary<string, string> attributes)
     {
-       return createIssue(attributes);
+        return createIssue(attributes);
     }
 
-  public virtual Dictionary<string, string> getCreateIssueAttributes() // IssueReceiverInterface.
+    public virtual Dictionary<string, string> getCreateIssueAttributes() // IssueReceiverInterface.
     {
-       throw new System.NotImplementedException();
+        throw new System.NotImplementedException();
     }
 
     Task<JArray> IssueReceiverInterface.getIssues(IssueReceiverInterface.Settings settings)
@@ -93,10 +93,8 @@ public abstract class BasicIssueProvider : IssueReceiverInterface
 
     void IssueReceiverInterface.Save(ConfigWriter writer, string label)
     {
-        SaveInternal( writer, label);
+        SaveInternal(writer, label);
     }
-
-
 
     void IssueReceiverInterface.SaveAttributes(ConfigWriter writer)
     {

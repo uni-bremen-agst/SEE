@@ -45,9 +45,9 @@ namespace SEE.UI.Window.PropertyWindow
         /// </summary>
         private void ApplyCustomRowLayout()
         {
-          List<Transform> rows = Window.GetComponentsInChildren<Transform>(true)
-      .Where(t => t.name == "AttributeLine" && t.parent.name.Equals("Foreground"))
-      .ToList();
+            List<Transform> rows = Window.GetComponentsInChildren<Transform>(true)
+        .Where(t => t.name == "AttributeLine" && t.parent.name.Equals("Foreground"))
+        .ToList();
 
             Debug.Log($"RowCount:{rows.Count()}");
             foreach (Transform row in rows)
@@ -175,7 +175,7 @@ namespace SEE.UI.Window.PropertyWindow
 
             return null; // falls nicht gefunden
         }
-        private async Task OnHeaderButtonClicked( string groupName)
+        private async Task OnHeaderButtonClicked(string groupName)
         {
             string bodyValue = GetAttributeValue(groupName, "body");
             Debug.Log($"BodyValue: {bodyValue}");
@@ -194,7 +194,8 @@ namespace SEE.UI.Window.PropertyWindow
                 Debug.LogWarning("No code city found. The Issues in the Tree view  will be empty.");
             }
             //Reset der SelectedObjects
-            foreach (InteractableObject interactableObject in InteractableObject.SelectedObjects) {
+            foreach (InteractableObject interactableObject in InteractableObject.SelectedObjects)
+            {
                 interactableObject.SetSelect(false, false);
             }
 
@@ -208,7 +209,7 @@ namespace SEE.UI.Window.PropertyWindow
                     if (city.LoadedGraph != null)
                     {
                         int index = 0;
-                        foreach (Node str in city.LoadedGraph.Nodes().Where(x =>  x.Type.Equals("Class")))
+                        foreach (Node str in city.LoadedGraph.Nodes().Where(x => x.Type.Equals("Class")))
                         {
                             codeBlocks.Add(str.SourceName);
                             index++;
@@ -230,7 +231,7 @@ namespace SEE.UI.Window.PropertyWindow
                             {
                                 interactable.gameObject.Operator().Highlight(duration: 10);
                                 interactable.SetSelect(true, false); // wird automatisch zu SelectedObjects hinzugefügt
-                                studyDataList.Add(new StudyDataManager.Highlighted() { date = DateTime.Now.ToString(), Blockname= a.Value, groupID = indexBlockHighligbt });
+                                studyDataList.Add(new StudyDataManager.Highlighted() { date = DateTime.Now.ToString(), Blockname = a.Value, groupID = indexBlockHighligbt });
                             }
                             indexLoop++;
                             if (indexLoop >= maxFuzzyResult)
@@ -298,16 +299,16 @@ namespace SEE.UI.Window.PropertyWindow
                 Debug.LogWarning("CodeCity nicht gefunden!");
                 return;
             }
-            IssueReceiverInterface issueProvider= city.issueProvider;  //cities.First().GetComponent<SEECity>().issueProvider.Provider; // (())=  new GitHubIssueReceiver();
+            IssueReceiverInterface issueProvider = city.issueProvider;  //cities.First().GetComponent<SEECity>().issueProvider.Provider; // (())=  new GitHubIssueReceiver();
 
             JArray jArray;
 
 
             switch (issueProvider)
             {
-                  case GitHubIssueProvider gitHub:
+                case GitHubIssueProvider gitHub:
 
-                    Debug.Log($"IssueLogURLIssueWindow: { gitHub.projekt}");
+                    Debug.Log($"IssueLogURLIssueWindow: {gitHub.projekt}");
 
                     jArray = await gitHub.getIssues(settings);
 
@@ -321,7 +322,7 @@ namespace SEE.UI.Window.PropertyWindow
                     break;
 
                 case JiraIssueProvider jira:
-                    jArray  = await jira.getIssues(settings);
+                    jArray = await jira.getIssues(settings);
                     break;
 
 
@@ -469,39 +470,39 @@ namespace SEE.UI.Window.PropertyWindow
             SplitInAttributeGroup(dicIssues);
             AddHeaderButtons();
 
-           // ApplyCustomRowLayout();
-                // CreateNestedGroups(subsub, "Issue1");
-                //  DisplayGroup("subAttri", subsub, 2, "Issue1");
+            // ApplyCustomRowLayout();
+            // CreateNestedGroups(subsub, "Issue1");
+            //  DisplayGroup("subAttri", subsub, 2, "Issue1");
 
-                //
-                // DisplayGroup("SubmenuSub", subsubGroup, 2, "Submenu");
+            //
+            // DisplayGroup("SubmenuSub", subsubGroup, 2, "Submenu");
 
-                //groupHolder.Add("Header", headerItems.Values.Select(x => x.gameObject).ToList());
-                //// groupHolder.Add("Header5", headerItems.Values.Select(x => x.gameObject).ToList());
-                //expandedItems.Add("Header");
+            //groupHolder.Add("Header", headerItems.Values.Select(x => x.gameObject).ToList());
+            //// groupHolder.Add("Header5", headerItems.Values.Select(x => x.gameObject).ToList());
+            //expandedItems.Add("Header");
 
-                /// There are two ways to group the attributes: by value type or by name type.
-                /// The first one creates groups like <see cref="PropertyTypes.ToggleAttributes"/>,
-                /// <see cref="PropertyTypes.StringAttributes"/>, etc. according to the kind of
-                /// graph element attribute kind.
-                /// The second one creates groups according to the qualified name of the graph element attribute,
-                /// for example "Source", "Metric", etc. The name is split at the first dot.
-                //if (contextMenu.GroupByName)
-                //{
-                //    GroupByName();
-                //}
-                //else
-                //{
-                //    GroupByType();
-                //}
+            /// There are two ways to group the attributes: by value type or by name type.
+            /// The first one creates groups like <see cref="PropertyTypes.ToggleAttributes"/>,
+            /// <see cref="PropertyTypes.StringAttributes"/>, etc. according to the kind of
+            /// graph element attribute kind.
+            /// The second one creates groups according to the qualified name of the graph element attribute,
+            /// for example "Source", "Metric", etc. The name is split at the first dot.
+            //if (contextMenu.GroupByName)
+            //{
+            //    GroupByName();
+            //}
+            //else
+            //{
+            //    GroupByType();
+            //}
 
-                //// Sorts the properties
-                //Sort();
+            //// Sorts the properties
+            //Sort();
 
-                //// Applies the search
-                //  ApplySearch();
+            //// Applies the search
+            //  ApplySearch();
 
-                return;
+            return;
 
             // Creates the items for the value type group, when attributes should be
             // grouped by their value type (i.e., boolean, string, int, float attributes).

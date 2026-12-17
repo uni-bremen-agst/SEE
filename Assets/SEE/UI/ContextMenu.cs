@@ -304,7 +304,7 @@ namespace SEE.UI
                     {
 
                         Node node = iO.gameObject.GetComponent<NodeRef>().Value;
-                        if(sEECity == null)
+                        if (sEECity == null)
                             sEECity = node.GameObject().GetComponentInParent<SEECity>();
                         //SEECity city = node.GameObject().F
                         //  Node node= iO.gameObject.GetComponent<Node>();
@@ -327,11 +327,11 @@ namespace SEE.UI
                 //    if (cityObject.TryGetComponent(out SEECity city))
                 //    {
 
-                        Dictionary<string, string> attributes = sEECity.issueProvider?.getCreateIssueAttributes();//((GitHubIssueReceiver)city.IssueProvider).getCreateIssueAttributes();
-                        attributes["Description"] = title.TrimEnd(' '); //
-                        attributes["Assignee"] = "UserSEEStudy";
-                        Debug.LogWarning("No code city found. Issue view will be empty.");
-                        if (sEECity.enabled && graphElement != null)
+                Dictionary<string, string> attributes = sEECity.issueProvider?.getCreateIssueAttributes();//((GitHubIssueReceiver)city.IssueProvider).getCreateIssueAttributes();
+                attributes["Description"] = title.TrimEnd(' '); //
+                attributes["Assignee"] = "UserSEEStudy";
+                Debug.LogWarning("No code city found. Issue view will be empty.");
+                if (sEECity.enabled && graphElement != null)
                     GameWindowManager.ActivateWindow(IssueTrackerAction.ShowCreateIssueWindow(graphElement, attributes, sEECity));
                 //        break;
                 //    }
@@ -665,9 +665,9 @@ namespace SEE.UI
             }
             void ShowCreateIssue()
             {
-                SEECity   sEECity = gameObject.MustGetComponent<GraphElementRef>().gameObject.GetComponentInParent<SEECity>();
+                SEECity sEECity = gameObject.MustGetComponent<GraphElementRef>().gameObject.GetComponentInParent<SEECity>();
 
-                if(sEECity== null)
+                if (sEECity == null)
                 {
                     Debug.Log("Keine SEECITY gefunden!!");
                 }

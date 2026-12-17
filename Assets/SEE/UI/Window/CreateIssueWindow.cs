@@ -20,11 +20,11 @@ namespace SEE.UI.Window
         /// </summary>
         private Dictionary<string, string> attributes = null;
 
-        private  Func<Dictionary<string, string>, Task<bool>> func;
+        private Func<Dictionary<string, string>, Task<bool>> func;
         private string nameFuncCall = "";
 
 
-        public void Init(Func<Dictionary<string, string>, Task<bool>> callFunction, Dictionary<string, string> attributes_,string nameFuncCallp)
+        public void Init(Func<Dictionary<string, string>, Task<bool>> callFunction, Dictionary<string, string> attributes_, string nameFuncCallp)
         {
             nameFuncCall = nameFuncCallp;
             attributes = attributes_;
@@ -43,7 +43,7 @@ namespace SEE.UI.Window
             contentArea = Window.transform.Find("Content").GetComponent<RectTransform>();
             if (Window.TryGetComponentOrLog(out RectTransform rect))
             {
-                rect.sizeDelta = new(Screen.width*0.7f, Screen.height*0.7f);
+                rect.sizeDelta = new(Screen.width * 0.7f, Screen.height * 0.7f);
             }
             BuildUI();
         }
@@ -101,7 +101,7 @@ namespace SEE.UI.Window
             GameObject row = PrefabInstantiator.InstantiatePrefab(ItemPrefab, contentArea, false);
 
             TextMeshProUGUI label = row.transform.GetComponentInChildren<TextMeshProUGUI>();
-            label.text =$"{key}:";
+            label.text = $"{key}:";
             TMP_InputField input = row.GetComponentInChildren<TMP_InputField>();
 
             input.text = value;

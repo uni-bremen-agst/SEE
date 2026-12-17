@@ -248,11 +248,11 @@ namespace SEE.Controls.Actions
             return issueWindow;
         }
 
-        public static CreateIssueWindow ShowCreateIssueWindow(GraphElementRef graphElementRef, Dictionary<String,String> attributes, SEECity city)
+        public static CreateIssueWindow ShowCreateIssueWindow(GraphElementRef graphElementRef, Dictionary<String, String> attributes, SEECity city)
         {
             Debug.Log($"issueProvider:{city.issueProvider}");
             CreateIssueWindow createIssueWindow = GetOrCreateIssueWindow(graphElementRef);
-            createIssueWindow.Init(city.issueProvider.createIssue, attributes,"Create Issue");
+            createIssueWindow.Init(city.issueProvider.createIssue, attributes, "Create Issue");
             return createIssueWindow;
         }
         /// <summary>

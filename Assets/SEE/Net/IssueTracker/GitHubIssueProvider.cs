@@ -44,7 +44,7 @@ public class GitHubIssueProvider : BasicIssueProvider
 
     #region Config I/O
 
-    public override void SaveInternal(ConfigWriter writer,String label)
+    public override void SaveInternal(ConfigWriter writer, String label)
     {
         SaveAttributes(writer);
         Debug.Log($"SaveConfig Owner: {label}");
@@ -118,7 +118,7 @@ public class GitHubIssueProvider : BasicIssueProvider
             byte[] content = Encoding.UTF8.GetBytes(json);
 
             request.uploadHandler = new UploadHandlerRaw(content);
-           request.downloadHandler = new DownloadHandlerBuffer();
+            request.downloadHandler = new DownloadHandlerBuffer();
             request.SetRequestHeader("Authorization", $"token {token}");
             request.SetRequestHeader("User-Agent", "UnityApp");
             request.SetRequestHeader("Content-Type", "application/json");
@@ -176,9 +176,9 @@ public class GitHubIssueProvider : BasicIssueProvider
         string pageingStr = "";
         while (maxPage >= currentPage)
         {
-                  pageingStr = $"&per_page=100&page={currentPage.ToString()}";
+            pageingStr = $"&per_page=100&page={currentPage.ToString()}";
             Debug.Log($"IssueLogURL: {preUrl + filterQueryStr}");
-             UnityWebRequest request = UnityWebRequest.Get($"{preUrl}{filterQueryStr}{pageingStr}"); //;rel=last
+            UnityWebRequest request = UnityWebRequest.Get($"{preUrl}{filterQueryStr}{pageingStr}"); //;rel=last
 
             request.SetRequestHeader("User-Agent", "UnityApp");
             if (token != null && token != "TestToken" && token != "")
@@ -188,10 +188,10 @@ public class GitHubIssueProvider : BasicIssueProvider
 
             request.SetRequestHeader("Accept", "application/vnd.github+json");
 
-            #pragma warning disable CS4014
+#pragma warning disable CS4014
             request.SendWebRequest();
-           #pragma warning restore CS4014
-              await UniTask.WaitUntil(() => request.isDone);
+#pragma warning restore CS4014
+            await UniTask.WaitUntil(() => request.isDone);
 
 
 
@@ -230,7 +230,7 @@ public class GitHubIssueProvider : BasicIssueProvider
 
                 JArray jArray = JArray.Parse(request.downloadHandler.text);
 
-                if(jArray!=null)
+                if (jArray != null)
                 {
                     foreach (JToken item in jArray)
                     {
@@ -284,18 +284,18 @@ public class GitHubIssueProvider : BasicIssueProvider
 
 
 
-                //String a = x["body"]?.ToString();
-                // Filter pullrequests raus
-                issuesJ = new JArray(issuesJ.Where(x =>
-            {
-              //  string body = x["body"]?.ToString() ?? "";
-                return x["pull_request"] == null;
-                //&&
-                //       body.Length <= 229 &&
-                //       body.Contains(".cs");
-            }));
+            //String a = x["body"]?.ToString();
+            // Filter pullrequests raus
+            issuesJ = new JArray(issuesJ.Where(x =>
+        {
+            //  string body = x["body"]?.ToString() ?? "";
+            return x["pull_request"] == null;
+            //&&
+            //       body.Length <= 229 &&
+            //       body.Contains(".cs");
+        }));
 
-          //  x["pull_request"] == null && x["body"]?.ToString().Length<= 229 &&  .Contains(".cs") ));
+            //  x["pull_request"] == null && x["body"]?.ToString().Length<= 229 &&  .Contains(".cs") ));
             Debug.Log("Anzahl Issues: " + issuesJ.Count);
 
             //foreach (var issue in issuesJ)
@@ -339,7 +339,7 @@ public class GitHubIssueProvider : BasicIssueProvider
 
     }
 
-    public async Task<int> transferIssues( string owner, string repo, string token)
+    public async Task<int> transferIssues(string owner, string repo, string token)
     {
         Debug.Log($"transferIssues");
         if (issuesJ == null)
@@ -357,7 +357,7 @@ public class GitHubIssueProvider : BasicIssueProvider
             string createdDateFormatted = createdAt.ToString("dd.MM.yyyy");
 
             //   Titel
-            string title = issue["title"]?.ToString()+ $" {createdDateFormatted}";
+            string title = issue["title"]?.ToString() + $" {createdDateFormatted}";
 
             // Body / Beschreibung
             string body = issue["body"]?.ToString() ?? "";
@@ -380,9 +380,9 @@ public class GitHubIssueProvider : BasicIssueProvider
             {
                 title = title,
                 body = body,
-              //  labels = labels,
-           //     assignees = assignees,
-            //    milestone = milestone
+                //  labels = labels,
+                //     assignees = assignees,
+                //    milestone = milestone
             };
 
             List<String> ignoredProperties = new List<String>
@@ -402,7 +402,7 @@ public class GitHubIssueProvider : BasicIssueProvider
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("token", token);
                 // client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
 
-               string json = JsonConvert.SerializeObject(newIssuePayload);
+                string json = JsonConvert.SerializeObject(newIssuePayload);
                 StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
                 try
                 {
@@ -421,7 +421,7 @@ public class GitHubIssueProvider : BasicIssueProvider
 
                     string payloadJson = JsonConvert.SerializeObject(labels); //  ["bug","high-priority"]
 
-                     content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+                    content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
 
                     // POST Request an GitHub
                     HttpResponseMessage responseLabel = await client.PostAsync(
@@ -457,13 +457,13 @@ public class GitHubIssueProvider : BasicIssueProvider
                         countCreatedIssues++;
                         string responseBody = await response.Content.ReadAsStringAsync();
                         Debug.Log("Issue created successfully:\n" + responseBody);
-                      // return true;
+                        // return true;
                     }
                     else
                     {
                         var error = await response.Content.ReadAsStringAsync();
                         Debug.Log($"Error:{response.StatusCode}\n{error}");
-                    //    return true;
+                        //    return true;
 
                     }
 
@@ -507,8 +507,7 @@ public class GitHubIssueProvider : BasicIssueProvider
         return countCreatedIssues;
     }
 
-
-    public async Task<JArray> getIssues( Settings settings)
+    public async Task<JArray> getIssues(Settings settings)
     {
         // bug need to be fixed need to set Setting here thats wrong
         //ResetIssues
@@ -518,7 +517,7 @@ public class GitHubIssueProvider : BasicIssueProvider
         //    preUrl = "https://api.github.com/repos/uni-bremen-agst/SEE/issues",
         //    searchUrl = "?filter=all"
         //};
-       // Debug.Log($"Getissues preurl  {this.settings.preUrl}");
+        // Debug.Log($"Getissues preurl  {this.settings.preUrl}");
         issuesJ = null;
 
         //Settings settings = new IssueReceiverInterface.Settings
@@ -539,6 +538,4 @@ public class GitHubIssueProvider : BasicIssueProvider
         return issuesJ;
 
     }
-
-
 }

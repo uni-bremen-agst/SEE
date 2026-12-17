@@ -17,7 +17,7 @@ public class JiraIssueProvider : BasicIssueProvider
 {
     [SerializeField]
     public override IssueReceiverInterface.IssueProvider Type => IssueReceiverInterface.IssueProvider.JiraIssueProvider;
-    public JiraIssueProvider(SEECity city) :  base(city)
+    public JiraIssueProvider(SEECity city) : base(city)
     {
         preUrl = $"https://yourgitlabdomain.com/api/v4/projects/{projekt}/issues";
     }
@@ -54,17 +54,17 @@ public class JiraIssueProvider : BasicIssueProvider
     {
         try
         {
-        writer.BeginGroup("dataIssueProvider");
-        writer.Save(Type.ToString(), "Type");
-        writer.Save(domain, "Domain");
-        writer.Save(email, "EMail");
-        writer.Save(projekt, "ProjectName");
-        writer.Save(token, "Token");
-        writer.Save(filterQueryStr, "FilterQueryStr");
-        writer.Save(defaultAssignee, "DefaultAssignee");
-        writer.EndGroup();
+            writer.BeginGroup("dataIssueProvider");
+            writer.Save(Type.ToString(), "Type");
+            writer.Save(domain, "Domain");
+            writer.Save(email, "EMail");
+            writer.Save(projekt, "ProjectName");
+            writer.Save(token, "Token");
+            writer.Save(filterQueryStr, "FilterQueryStr");
+            writer.Save(defaultAssignee, "DefaultAssignee");
+            writer.EndGroup();
         }
-        catch(Exception e)
+        catch (Exception e)
         {
             ShowNotification.Error($"Save Failed:{e.Message}", "Error", 5);
         }
@@ -123,7 +123,7 @@ public class JiraIssueProvider : BasicIssueProvider
                 }
             };
 
-        if (projekt == "" || projekt == null )
+        if (projekt == "" || projekt == null)
         {
             ShowNotification.Error($"Create Failed: Projekt Name is empty or null", "Error", 5);
             return false;
@@ -205,15 +205,15 @@ public class JiraIssueProvider : BasicIssueProvider
                 pagingString = $"&startAt={startAT.ToString()}";
             }
             //Jira Query Language(JQL)
-            UnityWebRequest request = UnityWebRequest.Get(preUrl  + pagingString);
+            UnityWebRequest request = UnityWebRequest.Get(preUrl + pagingString);
             string auth = System.Convert.ToBase64String(Encoding.ASCII.GetBytes(email + ":" + token));
             request.SetRequestHeader("Authorization", "Basic " + auth);
             request.SetRequestHeader("Content-Type", "application/json");
 
-            #pragma warning disable CS4014
-                        request.SendWebRequest();
-            #pragma warning restore CS4014
-                        await UniTask.WaitUntil(() => request.isDone);
+#pragma warning disable CS4014
+            request.SendWebRequest();
+#pragma warning restore CS4014
+            await UniTask.WaitUntil(() => request.isDone);
 
             if (request.result != UnityWebRequest.Result.Success)
             {
@@ -241,8 +241,8 @@ public class JiraIssueProvider : BasicIssueProvider
             }
 
 
-        //DeserializeObject of the Json response
-        Dictionary<string, System.Object> dic = JsonConvert.DeserializeObject<Dictionary<string, System.Object>>(request.downloadHandler.text);
+            //DeserializeObject of the Json response
+            Dictionary<string, System.Object> dic = JsonConvert.DeserializeObject<Dictionary<string, System.Object>>(request.downloadHandler.text);
 
             JArray issueIDArray = (JArray)dic["issues"];
             bool isLast = (bool)dic["isLast"];
@@ -264,9 +264,9 @@ public class JiraIssueProvider : BasicIssueProvider
                         issueRequest.SetRequestHeader("Accept", "application/json");
 
 #pragma warning disable CS4014
-                            issueRequest.SendWebRequest();
+                        issueRequest.SendWebRequest();
 #pragma warning restore CS4014
-                            await UniTask.WaitUntil(() => issueRequest.isDone);
+                        await UniTask.WaitUntil(() => issueRequest.isDone);
 
                         if (issueRequest.result == UnityWebRequest.Result.Success)
                         {
@@ -308,9 +308,8 @@ public class JiraIssueProvider : BasicIssueProvider
             }
             startAT++;
         }
-
-
     }
+
     /// <summary>
     /// resets issueJ and calls restAPI to get
     /// </summary>
@@ -320,5 +319,4 @@ public class JiraIssueProvider : BasicIssueProvider
         await restAPI(settings);
         return issuesJ;
     }
-
 }

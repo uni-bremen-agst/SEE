@@ -107,10 +107,12 @@ namespace SEE.Controls.ReversibleActions
               new("Delete", "Delete a node or an edge",
                   Color.yellow.Darker(), Icons.Trash,
                   DeleteAction.CreateReversibleAction);
+
             ShowIssues =
               new("Show Issues", "Display the issues of a project.",
                     Color.black, Icons.Text,
                     IssueTrackerAction.CreateReversibleAction);
+
             ShowCode =
               new("Show Code", "Display the source code of a node.",
                   Color.black, Icons.Code,
@@ -327,7 +329,6 @@ namespace SEE.Controls.ReversibleActions
         public static readonly ActionStateType ShowIssues;
         public static readonly ActionStateType ShowCode;
         public static readonly ActionStateType AcceptDivergence;
-
         public static readonly ActionStateTypeGroup MetricBoard;
         public static readonly ActionStateType AddBoard;
         public static readonly ActionStateType AddWidget;

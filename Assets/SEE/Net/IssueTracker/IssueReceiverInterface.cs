@@ -9,19 +9,19 @@ using System.Threading.Tasks;
 
 //{
 
-    public interface IssueReceiverInterface
+public interface IssueReceiverInterface
 {
-       [Serializable]
-        enum IssueProvider
-        {
-            None,
-            GitHubIssueProvider,
-            GitLabIssueProvider,
-            JiraIssueProvider
+    [Serializable]
+    enum IssueProvider
+    {
+        None,
+        GitHubIssueProvider,
+        GitLabIssueProvider,
+        JiraIssueProvider
     }
-        // Interface Class
+    // Interface Class
 
-        [Serializable]
+    [Serializable]
     public class Settings
     {
         public String eMail { get; set; }
@@ -76,14 +76,8 @@ using System.Threading.Tasks;
     // Diese Funktion muss Implementiert werden!
     public Task<JArray> getIssues(Settings settings);
 
-    public  Task<bool> createIssue(Dictionary<string, string> attributes);
+    public Task<bool> createIssue(Dictionary<string, string> attributes);
 
     public Task<bool> updateIssue();
-
-
-
-
-
-
 }
 //}

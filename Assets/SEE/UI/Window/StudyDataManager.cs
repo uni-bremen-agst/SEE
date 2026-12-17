@@ -88,4 +88,3 @@ public static class StudyDataManager
     //    return JsonConvert.DeserializeObject<List<StudyData>>(json);
     //}
 }
-

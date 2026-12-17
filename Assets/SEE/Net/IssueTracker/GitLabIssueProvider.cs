@@ -93,8 +93,8 @@ public class GitLabIssueProvider : BasicIssueProvider
         }
         Dictionary<string, object> dataIssueProvider;
 
-        if(!attributes.TryGetValue("dataIssueProvider", out System.Object obj))
-            {
+        if (!attributes.TryGetValue("dataIssueProvider", out System.Object obj))
+        {
             // only contine if the Key "dataIssueProvider" contains in attributes
             return;
         }
@@ -108,7 +108,7 @@ public class GitLabIssueProvider : BasicIssueProvider
         defaultAssignee = (string)dataIssueProvider["DefaultAssigneeID"];
     }
 
-#endregion
+    #endregion
     public override async Task<bool> createIssue(Dictionary<string, string> attributes)//string token, string owner
     {
         string url = $"https://gitlab.com/api/v4/projects/{projekt}/issues";
@@ -130,8 +130,8 @@ public class GitLabIssueProvider : BasicIssueProvider
         };
 
         string json = JsonConvert.SerializeObject(issueData);
-       byte[] content = Encoding.UTF8.GetBytes(json);
-       // StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
+        byte[] content = Encoding.UTF8.GetBytes(json);
+        // StringContent content = new StringContent(json, Encoding.UTF8, "application/json");
         UnityWebRequest request = new UnityWebRequest(url, "POST");
 
 
@@ -141,7 +141,7 @@ public class GitLabIssueProvider : BasicIssueProvider
         request.SetRequestHeader("PRIVATE-TOKEN", token);
 
         //Wait for answer from webrequest
-        await  request.SendWebRequest();
+        await request.SendWebRequest();
 
         if (request.result == UnityWebRequest.Result.Success)
         {
@@ -174,11 +174,11 @@ public class GitLabIssueProvider : BasicIssueProvider
 
         this.settings = new IssueReceiverInterface.Settings
         {
-          //  preUrl = $"https://api.github.com/repos/{owner}/{repo}/issues",
-          //  searchUrl = "?state=open"
+            //  preUrl = $"https://api.github.com/repos/{owner}/{repo}/issues",
+            //  searchUrl = "?state=open"
         };
         //filterQueryStr = "";// "?state=open";
-       // projekt = "codeseebenutzer-group%2FCodeSEEBenutzer-project";
+        // projekt = "codeseebenutzer-group%2FCodeSEEBenutzer-project";
 
         if (!filterQueryStr.Equals(""))
         {
@@ -215,16 +215,16 @@ public class GitLabIssueProvider : BasicIssueProvider
             //#pragma warning disable CS4014
             //            request.SendWebRequest();
             //#pragma warning restore CS4014
-             await request.SendWebRequest();
+            await request.SendWebRequest();
 
             //#pragma warning disable CS4014
-                     //  request.SendWebRequest();
+            //  request.SendWebRequest();
             //#pragma warning restore CS4014
             //            await UniTask.WaitUntil(() => request.isDone);
-          //  UnityWebRequestAsyncOperation operation = request.SendWebRequest();
-          //  await operation;
-          ////  while (!operation.isDone)
-          //      await Task.Yield();
+            //  UnityWebRequestAsyncOperation operation = request.SendWebRequest();
+            //  await operation;
+            ////  while (!operation.isDone)
+            //      await Task.Yield();
 
             if (request.result == UnityWebRequest.Result.Success)
             {
