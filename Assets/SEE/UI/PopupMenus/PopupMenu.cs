@@ -1,24 +1,30 @@
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using Michsky.MUIP;
-using SEE.Extensions;
-using SEE.Utils;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-using SEE.XR;
+using SEE.Extensions;
 using SEE.UserSettings;
+using SEE.Utils;
+using SEE.XR;
 
+/// <summary>
+/// Context-sensitive popup menus for SEE.
+/// </summary>
 namespace SEE.UI.PopupMenus
 {
     /// <summary>
     /// A popup menu that can be used to display a list of actions to the user.
     /// </summary>
-    public class PopupMenu : PlatformDependentComponent
+    public class PopupMenu : PlatformDependentComponent, IMenuVisibility
     {
+        /// <summary>Whether this popup currently takes priority over opening the pause menu.</summary>
+        bool IMenuVisibility.IsVisible => shouldShowMenu;
+
         /// <summary>
         /// Path to the prefab that should be used as the popup menu.
         /// </summary>
@@ -105,6 +111,7 @@ namespace SEE.UI.PopupMenus
             return entries.Sum(x => ((RectTransform) x.transform).rect.height);
         }
 
+        /// <summary>Initializes the menu controls and queued entries, leaving the popup hidden.</summary>
         protected override void StartDesktop()
         {
             // Instantiate the menu.
@@ -153,11 +160,13 @@ namespace SEE.UI.PopupMenus
             menu.gameObject.SetActive(false);
         }
 
+        /// <summary>Initializes the popup using the controls provided by the VR scene.</summary>
         protected override void StartVR()
         {
             StartDesktop();
         }
 
+        /// <summary>Hides the VR popup when the tooltip and selection toggles request dismissal.</summary>
         protected override void UpdateVR()
         {
             if (XRSEEActions.TooltipToggle && XRSEEActions.OnSelectToggle)
@@ -356,6 +365,7 @@ namespace SEE.UI.PopupMenus
         /// Activates the menu and fades it in.
         /// This asynchronous method will return once the menu is fully shown.
         /// </summary>
+        /// <returns>A task completing after layout adjustment and the show animation.</returns>
         public async UniTask ShowMenuAsync()
         {
             shouldShowMenu = true;
@@ -377,6 +387,7 @@ namespace SEE.UI.PopupMenus
         /// Hides the menu and fades it out.
         /// This asynchronous method will return once the menu is fully hidden and deactivated.
         /// </summary>
+        /// <returns>A task completing after the hide animation and conditional popup deactivation.</returns>
         public async UniTask HideMenuAsync()
         {
             shouldShowMenu = false;

@@ -1,8 +1,4 @@
-﻿using Michsky.MUIP;
-using SEE.Game.Drawable.Configurations;
-using SEE.UI.Drawable;
-using SEE.UI.Notification;
-using SEE.Utils;
+using Michsky.MUIP;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -10,7 +6,14 @@ using UnityEngine.Events;
 using static SEE.Game.Drawable.ActionHelpers.LineCapPointsCalculator;
 using static SEE.Game.Drawable.ActionHelpers.ShapePointsCalculator;
 using static SEE.Game.Drawable.ActionHelpers.UMLShapePointsCalculator;
+using SEE.Game.Drawable.Configurations;
+using SEE.UI.Drawable;
+using SEE.UI.Notification;
+using SEE.Utils;
 
+/// <summary>
+/// Menus and controls for drawing shapes on drawable surfaces.
+/// </summary>
 namespace SEE.UI.Menu.Drawable.Shapes
 {
     /// <summary>
@@ -94,6 +97,9 @@ namespace SEE.UI.Menu.Drawable.Shapes
 
             GameObject menuObject =
                 PrefabInstantiator.InstantiatePrefab(drawableShapePrefab, UICanvas.Canvas.transform, false);
+
+            PauseMenuGuard.Register(menuObject);
+            PauseMenuGuard.Register(switchObject);
 
             controls = new ShapeMenuControls(switchObject, menuObject);
 

@@ -1,17 +1,23 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
 using SEE.UserSettings;
 
+/// <summary>
+/// Dialogs for editing grouped properties in SEE.
+/// </summary>
 namespace SEE.UI.PropertyDialog
 {
     /// <summary>
     /// A UI dialog consisting of several groups, each with configurable properties.
     /// </summary>
-    public partial class PropertyDialog: PlatformDependentComponent
+    public partial class PropertyDialog : PlatformDependentComponent, IMenuVisibility
     {
+        /// <summary>Whether this property dialog currently takes priority over opening the pause menu.</summary>
+        bool IMenuVisibility.IsVisible => DialogShouldBeShown;
+
         /// <summary>
         /// The title of the dialog.
         /// </summary>

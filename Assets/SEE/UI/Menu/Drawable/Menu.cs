@@ -1,6 +1,9 @@
-﻿using SEE.Utils;
 using UnityEngine;
+using SEE.Utils;
 
+/// <summary>
+/// Menus for drawing and editing drawable surfaces.
+/// </summary>
 namespace SEE.UI.Menu.Drawable
 {
     /// <summary>
@@ -14,7 +17,7 @@ namespace SEE.UI.Menu.Drawable
         protected GameObject gameObject;
 
         /// <summary>
-        /// Instantiates the menu by loading the prefab from the given <paramref name="prefabPath"/>
+        /// Instantiates the menu by loading the prefab from the given <paramref name="prefabPath"/>.
         /// </summary>
         /// <param name="prefabPath">Path to the prefab to instantiate.</param>
         protected void Instantiate(string prefabPath)
@@ -30,8 +33,10 @@ namespace SEE.UI.Menu.Drawable
         /// <returns>Instantiated prefab.</returns>
         public static GameObject InstantiatePrefab(string prefabPath)
         {
-            return PrefabInstantiator.InstantiatePrefab(prefabPath,
-                                                        UICanvas.Canvas.transform, false);
+            GameObject menu = PrefabInstantiator.InstantiatePrefab(prefabPath,
+                                                                 UICanvas.Canvas.transform, false);
+            PauseMenuGuard.Register(menu);
+            return menu;
         }
 
         /// <summary>

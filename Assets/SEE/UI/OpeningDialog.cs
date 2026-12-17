@@ -17,18 +17,18 @@ using SEE.Utils;
 namespace SEE.UI
 {
     /// <summary>
-    /// Connects the start menu to SEE's existing network and user-settings services.
+    /// Connects the shared startup and pause menus to SEE's network and user-settings services.
     /// </summary>
     /// <remarks>
-    /// Attached to the existing SEEStart scene. The menu is constructed at startup and remains
-    /// a desktop interface even when the selected player will use VR after connecting.
+    /// Attached to the persistent NetworkManager object in SEEStart. Creates the startup view and
+    /// the in-game pause view as desktop interfaces, including when preparing a subsequent VR session.
     /// It runs after <see cref="UserSetting"/> so the draft includes environment and command-line overrides.
     /// </remarks>
     [DefaultExecutionOrder(1)]
-    internal class OpeningDialog : MonoBehaviour
+    internal partial class OpeningDialog : MonoBehaviour
     {
         /// <summary>
-        /// The view created for this startup dialog.
+        /// The startup or in-game view currently owned by this controller, or null between views.
         /// </summary>
         private OpeningMenuView menu;
 
@@ -54,6 +54,7 @@ namespace SEE.UI
         /// </summary>
         private void Awake()
         {
+            Instance = this;
             if (UserSetting.Instance == null)
             {
                 Debug.LogWarning($"{nameof(OpeningDialog)} requires a {nameof(UserSetting)} component.\n");
@@ -93,6 +94,18 @@ namespace SEE.UI
 
             try
             {
+                if (menu.Mode == OpeningMenuMode.InGame)
+                {
+                    if (!menu.TryReadConnection(out OpeningMenuConnection draft))
+                    {
+                        return;
+                    }
+                    starting = true;
+                    cancelSessionChange = false;
+                    menu.ShowLoading(host);
+                    networkPreparation = StartCoroutine(PrepareSessionChange(host, draft));
+                    return;
+                }
                 if (!menu.TryApplyConnection())
                 {
                     return;
@@ -139,6 +152,20 @@ namespace SEE.UI
         {
             if (!starting)
             {
+                return;
+            }
+
+            if (menu != null && menu.Mode == OpeningMenuMode.InGame)
+            {
+                cancelSessionChange = true;
+                if (sessionConnectionStarted)
+                {
+                    UserSetting.Instance.Network.CancelStartup();
+                    if (starting)
+                    {
+                        NetworkCallBack(false, "Connection cancelled. The previous session has ended.");
+                    }
+                }
                 return;
             }
 
@@ -205,13 +232,6 @@ namespace SEE.UI
             }
         }
 
-        /// <summary>
-        /// Releases XR if the dialog is destroyed during startup.
-        /// </summary>
-        private void OnDestroy()
-        {
-            ReleasePendingXR();
-        }
 #endif
 
         /// <summary>
@@ -263,6 +283,11 @@ namespace SEE.UI
         /// <param name="message">The network's result message.</param>
         private void NetworkCallBack(bool success, string message)
         {
+            if (menu != null && menu.Mode == OpeningMenuMode.InGame && success)
+            {
+                StartCoroutine(FinishSessionChange());
+                return;
+            }
             starting = false;
 #if ENABLE_VR
             if (success)
@@ -287,6 +312,8 @@ namespace SEE.UI
             }
             else
             {
+                sessionConnectionStarted = false;
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded -= OnSessionSceneLoaded;
                 UserSetting.Instance.InputType = PlayerInputType.DesktopPlayer;
                 menu.ShowConnection();
                 menu.ShowError(message);

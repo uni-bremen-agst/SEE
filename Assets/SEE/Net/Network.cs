@@ -265,7 +265,7 @@ namespace SEE.Net
             && (NetworkManager.Singleton.IsHost || NetworkManager.Singleton.IsServer);
 
         /// <summary>
-        /// Stores every executed Action to be synced with new connecting clients
+        /// Stores every executed Action to be synced with new connecting clients.
         /// </summary>
         public static List<string> NetworkActionList = new();
 
@@ -459,6 +459,7 @@ namespace SEE.Net
         /// <summary>
         /// Yields the <see cref="ActionNetwork"/> component attached to the Server game object.
         /// </summary>
+        /// <returns>The server's action-network component, or null if the server or component is absent.</returns>
         private static ActionNetwork InitActionNetworkInst()
         {
             const string serverName = "Server";
@@ -921,12 +922,14 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Waits until a running or already stopping network session has shut down.
-        ///
-        /// This method is awaited during startup in <see cref="StartHost(CallBack)"/>,
-        /// <see cref="StartServer(CallBack)"/>, and <see cref="StartClient(CallBack)"/>.
+        /// Ends the current network session before its scenes and connection settings are replaced.
         /// </summary>
         /// <returns>A task completing after shutdown and logging cleanup.</returns>
+        internal UniTask StopSessionAsync() => ShutdownNetworkAsync();
+
+        /// <summary>Shuts down the network, waits for pending shutdown to finish and removes network logs.</summary>
+        /// <remarks>Also awaited by host, server and client startup before starting a replacement connection.</remarks>
+        /// <returns>A task completing after the network manager has stopped and logging cleanup is finished.</returns>
         private async UniTask ShutdownNetworkAsync()
         {
             // In case we are connected, we will first disconnect.

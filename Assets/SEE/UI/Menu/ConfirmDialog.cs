@@ -1,15 +1,18 @@
-using System;
-using System.Threading;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using Michsky.MUIP;
-using SEE.Extensions;
-using SEE.Utils;
+using System;
+using System.Threading;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using SEE.Extensions;
+using SEE.Utils;
 
+/// <summary>
+/// Platform-dependent menus and dialogs for SEE.
+/// </summary>
 namespace SEE.UI.Menu
 {
     /// <summary>
@@ -43,6 +46,7 @@ namespace SEE.UI.Menu
     /// <param name="YesIcon">The icon of the confirm button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
     /// <param name="NoIcon">The icon of the cancel button, given as a FontAwesome character (see <see cref="Icons"/>).</param>
     /// <param name="YesColor">The color of the confirm button. Note that the text will be white, so choose a dark color.</param>
+    /// <param name="NoColor">The optional color of the cancel button; null uses its default color.</param>
     /// <param name="ShowCloseButton">Whether the dialog's close button should be shown.</param>
     public record ConfirmConfiguration(
         string Description,
@@ -84,8 +88,11 @@ namespace SEE.UI.Menu
     /// <summary>
     /// A simple configurable confirmation dialog with a "confirm" and a "cancel" button.
     /// </summary>
-    public class ConfirmDialog : PlatformDependentComponent
+    public class ConfirmDialog : PlatformDependentComponent, IMenuVisibility
     {
+        /// <summary>Whether the confirmation dialog currently takes priority over opening the pause menu.</summary>
+        bool IMenuVisibility.IsVisible => Dialog != null && Dialog.activeInHierarchy;
+
         /// <summary>
         /// The duration of the fade animation in seconds.
         /// </summary>

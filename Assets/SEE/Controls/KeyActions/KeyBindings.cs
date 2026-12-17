@@ -100,7 +100,23 @@ namespace SEE.Controls.KeyActions
         /// <remarks>Note the difference to <see cref="IsPressed(KeyAction)"/> described there.</remarks>
         internal static bool IsDown(KeyAction keyAction)
         {
-            return TryGetInputAction(keyAction, out InputAction action) && action.WasPressedThisFrame();
+            bool pressed = !SEEInput.GameplayInputBlocked && TryGetInputAction(keyAction, out InputAction action)
+                && action.WasPressedThisFrame();
+            if (pressed && keyAction == KeyAction.Cancel)
+            {
+                EscapeConsumedFrame = Time.frameCount;
+            }
+            return pressed;
+        }
+
+        /// <summary>The frame in which an existing action used the cancel input.</summary>
+        internal static int EscapeConsumedFrame { get; private set; } = -1;
+
+        /// <summary>Allows the menu's own shortcut while gameplay input is blocked.</summary>
+        /// <returns>True if the settings-menu shortcut was pressed during this frame.</returns>
+        internal static bool IsPauseMenuShortcutDown()
+        {
+            return TryGetInputAction(KeyAction.ToggleSettings, out InputAction action) && action.WasPressedThisFrame();
         }
 
         /// <summary>
@@ -116,7 +132,7 @@ namespace SEE.Controls.KeyActions
         /// every frame while the user holds the key.</remarks>
         internal static bool IsPressed(KeyAction keyAction)
         {
-            return TryGetInputAction(keyAction, out InputAction action) && action.IsPressed();
+            return !SEEInput.GameplayInputBlocked && TryGetInputAction(keyAction, out InputAction action) && action.IsPressed();
         }
 
         /// <summary>
@@ -129,11 +145,17 @@ namespace SEE.Controls.KeyActions
         /// shortcut, so it is ignored while keyboard shortcuts are disabled, e.g., while the user
         /// types into an input field or rebinds a key. <see cref="IsKeyPressed"/> and
         /// <see cref="IsKeyUp"/> are not affected: a held modifier only modifies mouse
-        /// interactions, and a release must still be seen to end what the press started.</remarks>
+        /// interactions, and a release must still be seen to end what the press started.
+        /// These held and released queries still honor <see cref="SEEInput.GameplayInputBlocked"/>.</remarks>
         internal static bool IsKeyDown(Key key)
         {
-            return SEEInput.KeyboardShortcutsEnabled
+            bool pressed = SEEInput.KeyboardShortcutsEnabled
                 && TryGetDirectKeyAction(key, out InputAction action) && action.WasPressedThisFrame();
+            if (pressed && key == Key.Escape)
+            {
+                EscapeConsumedFrame = Time.frameCount;
+            }
+            return pressed;
         }
 
         /// <summary>
@@ -143,7 +165,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True while the corresponding direct action is pressed.</returns>
         internal static bool IsKeyPressed(Key key)
         {
-            return TryGetDirectKeyAction(key, out InputAction action) && action.IsPressed();
+            return !SEEInput.GameplayInputBlocked && TryGetDirectKeyAction(key, out InputAction action) && action.IsPressed();
         }
 
         /// <summary>
@@ -153,7 +175,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if the corresponding direct action was released this frame.</returns>
         internal static bool IsKeyUp(Key key)
         {
-            return TryGetDirectKeyAction(key, out InputAction action) && action.WasReleasedThisFrame();
+            return !SEEInput.GameplayInputBlocked && TryGetDirectKeyAction(key, out InputAction action) && action.WasReleasedThisFrame();
         }
 
         /// <summary>Checks whether the player-menu action for a digit was pressed this frame.</summary>
@@ -170,7 +192,7 @@ namespace SEE.Controls.KeyActions
                 return false;
             }
             InputAction action = GetInputActionMap().FindAction("PlayerMenuDigit" + digit, throwIfNotFound: false);
-            return action != null && action.WasPressedThisFrame();
+            return !SEEInput.GameplayInputBlocked && action != null && action.WasPressedThisFrame();
         }
 
         /// <summary>
@@ -180,7 +202,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if that button was pressed this frame.</returns>
         internal static bool IsMouseButtonDown(int button)
         {
-            return TryGetMouseButton(button, out ButtonControl control) && control.wasPressedThisFrame;
+            return !SEEInput.GameplayInputBlocked && TryGetMouseButton(button, out ButtonControl control) && control.wasPressedThisFrame;
         }
 
         /// <summary>
@@ -190,7 +212,7 @@ namespace SEE.Controls.KeyActions
         /// <returns>True while that button is pressed.</returns>
         internal static bool IsMouseButtonPressed(int button)
         {
-            return TryGetMouseButton(button, out ButtonControl control) && control.isPressed;
+            return !SEEInput.GameplayInputBlocked && TryGetMouseButton(button, out ButtonControl control) && control.isPressed;
         }
 
         /// <summary>
@@ -200,13 +222,13 @@ namespace SEE.Controls.KeyActions
         /// <returns>True if that button was released this frame.</returns>
         internal static bool IsMouseButtonUp(int button)
         {
-            return TryGetMouseButton(button, out ButtonControl control) && control.wasReleasedThisFrame;
+            return !SEEInput.GameplayInputBlocked && TryGetMouseButton(button, out ButtonControl control) && control.wasReleasedThisFrame;
         }
 
         /// <summary>
         /// Reads the current vertical mouse wheel delta, or zero when no mouse is connected.
         /// </summary>
-        internal static float MouseScrollDeltaY => Mouse.current?.scroll.ReadValue().y ?? 0f;
+        internal static float MouseScrollDeltaY => SEEInput.GameplayInputBlocked ? 0f : Mouse.current?.scroll.ReadValue().y ?? 0f;
 
         /// <summary>Finds the Input System control for a Unity mouse button index.</summary>
         /// <param name="button">Unity mouse button index.</param>

@@ -21,8 +21,8 @@ using SEE.Utils;
 namespace SEE.UI
 {
     /// <summary>
-    /// Canvas-based implementation of the SEE main menu design. The hierarchy is
-    /// created locally for this screen so shared in-game UI prefabs keep their style.
+    /// Shared canvas-based implementation of SEE's startup and in-game pause menus.
+    /// Creates a local hierarchy for each view so existing in-game UI prefabs keep their style.
     /// </summary>
     internal partial class OpeningMenuView : MonoBehaviour, IPointerDownHandler
     {
@@ -294,8 +294,18 @@ namespace SEE.UI
         /// </summary>
         internal PlayerInputType SelectedInputType
         {
-            get => userSettings.InputTypeToPersist ?? userSettings.InputType;
-            private set => userSettings.InputTypeToPersist = value;
+            get => IsInGame ? pendingInputType : userSettings.InputTypeToPersist ?? userSettings.InputType;
+            private set
+            {
+                if (IsInGame)
+                {
+                    pendingInputType = value;
+                }
+                else
+                {
+                    userSettings.InputTypeToPersist = value;
+                }
+            }
         }
 
         /// <summary>
@@ -317,10 +327,14 @@ namespace SEE.UI
         /// <param name="onStart">The non-null callback receiving true for a host or false for a client.</param>
         /// <param name="audioManager">The optional manager for immediate audio playback updates; may be null.</param>
         /// <param name="onCancel">The optional callback cancelling the pending connection attempt.</param>
+        /// <param name="mode">Whether to build the startup view or the in-game pause view.</param>
+        /// <param name="onResume">The optional callback restoring gameplay from the in-game view; may be null.</param>
+        /// <param name="onAdditionalSettings">The optional callback opening additional runtime settings; may be null.</param>
         /// <exception cref="ArgumentNullException">A required configuration, draft or callback is null.</exception>
         /// <exception cref="InvalidOperationException">The view is already initialized.</exception>
         /// <exception cref="Exception">A required SEE prefab cannot be instantiated.</exception>
-        internal void Initialize(UserSetting configuration, PlayerInputType inputType, OpeningMenuConnection connectionSettings, Action<bool> onStart, AudioManagerImpl audioManager = null, Action onCancel = null)
+        internal void Initialize(UserSetting configuration, PlayerInputType inputType, OpeningMenuConnection connectionSettings, Action<bool> onStart, AudioManagerImpl audioManager = null, Action onCancel = null,
+                                 OpeningMenuMode mode = OpeningMenuMode.StartMenu, Action onResume = null, Action onAdditionalSettings = null)
         {
             if (canvas != null)
             {
@@ -342,6 +356,9 @@ namespace SEE.UI
                 throw new ArgumentNullException(nameof(configuration));
             }
 
+            Mode = mode;
+            resumeRequested = onResume;
+            additionalSettingsRequested = onAdditionalSettings;
             userSettings = configuration;
             this.audioManager = audioManager;
             SelectedInputType = inputType;
@@ -350,7 +367,7 @@ namespace SEE.UI
             font = Resources.Load<TMP_FontAsset>("Fonts & Materials/LiberationSans SDF") ?? TMP_Settings.defaultFontAsset;
             Material menuFontMaterial = Resources.Load<Material>("UI/OpeningMenu/MenuText");
             textMaterial = new(menuFontMaterial != null ? menuFontMaterial : font.material);
-            GameObject root = new("SEE Main Menu", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            GameObject root = new(IsInGame ? "SEE Pause Menu" : "SEE Main Menu", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             root.transform.SetParent(transform, false);
             canvas = root.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -366,7 +383,10 @@ namespace SEE.UI
                 menuEventSystem.transform.SetParent(transform, false);
             }
 
-            backdrop = BuildBackdrop(root.transform);
+            if (!IsInGame)
+            {
+                backdrop = BuildBackdrop(root.transform);
+            }
             RectTransform shade = Stretch("BackdropShade", root.transform);
             Image(shade, new Color(0, 0, 0, 0.3f));
             home = Stretch("Home", root.transform);
@@ -375,16 +395,24 @@ namespace SEE.UI
             loading = Screen("Loading", root.transform);
             character = Screen("Character", root.transform);
             BuildHome();
-            BuildCharacter();
+            if (!IsInGame)
+            {
+                BuildCharacter();
+            }
             BuildConnection(connectionSettings);
             KeyBindings.LoadKeyBindings();
             BuildSettings();
             BuildLoading();
+            BuildSessionConfirmation(root.transform);
             RefreshConnection(connectionSettings);
             CaptureShortcuts();
+            if (IsInGame)
+            {
+                SEEInput.GameplayInputBlocked = true;
+            }
             IsReady = true;
             ShowHome();
-            backdrop.AllowPlayback();
+            backdrop?.AllowPlayback();
         }
 
         /// <summary>
@@ -415,10 +443,20 @@ namespace SEE.UI
                 Label(sidebar, words[i], 150, 54 + i * 78, 440, 58, 32);
             }
 
-            Button(sidebar, "HostButton", "Host", 92, 360, 470, 82, () => ShowConnection(true));
-            Button(sidebar, "JoinButton", "Join", 92, 460, 470, 82, () => ShowConnection(false));
-            Button(sidebar, "CharacterButton", "Character", 92, 624, 470, 82, ShowCharacter);
-            Button(sidebar, "SettingsButton", "Settings", 92, 724, 470, 82, () => ShowSettings(0));
+            if (IsInGame)
+            {
+                resumeButton = Button(sidebar, "ResumeButton", "Resume", 92, 340, 470, 82, RequestResume);
+                Button(sidebar, "HostButton", "Host", 92, 460, 470, 82, () => ShowConnection(true));
+                Button(sidebar, "JoinButton", "Join", 92, 560, 470, 82, () => ShowConnection(false));
+                Button(sidebar, "SettingsButton", "Settings", 92, 724, 470, 82, () => ShowSettings(0));
+            }
+            else
+            {
+                Button(sidebar, "HostButton", "Host", 92, 360, 470, 82, () => ShowConnection(true));
+                Button(sidebar, "JoinButton", "Join", 92, 460, 470, 82, () => ShowConnection(false));
+                Button(sidebar, "CharacterButton", "Character", 92, 624, 470, 82, ShowCharacter);
+                Button(sidebar, "SettingsButton", "Settings", 92, 724, 470, 82, () => ShowSettings(0));
+            }
             Button(sidebar, "ExitButton", "Exit", 92, 900, 470, 82, Exit);
         }
 
@@ -480,7 +518,10 @@ namespace SEE.UI
             Dropdown(panel, "VoiceChat", 1255, 255, 270, voiceChatSystems.Select(value => value.ToString()).ToArray(),
                      Mathf.Max(0, Array.IndexOf(voiceChatSystems, selectedVoiceChat)), index => selectedVoiceChat = voiceChatSystems[index]);
             Button(connection, "<BackButton", "‹  Back", 0, 810, 185, 72, ShowHome, false);
-            Button(connection, "SaveconfigurationButton", "Save configuration", 1160, 810, 440, 72, SaveConnection);
+            if (!IsInGame)
+            {
+                Button(connection, "SaveconfigurationButton", "Save configuration", 1160, 810, 440, 72, SaveConnection);
+            }
             startButton = Button(connection, "StarthostingButton", "Start hosting", 540, 810, 520, 72, () => startNetwork(host), true);
             error = Label(connection, "", 225, 898, 1150, 54, 25);
             error.color = new Color(1, 0.62f, 0.55f);
@@ -496,6 +537,8 @@ namespace SEE.UI
             {
                 return;
             }
+
+            EnsureMenuEventSystem();
 
             if (connection.gameObject.activeSelf)
             {
@@ -519,11 +562,20 @@ namespace SEE.UI
             }
             pendingRebindSelection = null;
 
-            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            if ((Keyboard.current?.escapeKey.wasPressedThisFrame == true
+                 || (IsInGame && KeyBindings.IsPauseMenuShortcutDown())) && openedFrame != Time.frameCount)
             {
                 if (loading.gameObject.activeSelf)
                 {
                     cancelNetwork?.Invoke();
+                }
+                else if (sessionConfirmation != null && sessionConfirmation.gameObject.activeSelf)
+                {
+                    ShowConnection();
+                }
+                else if (IsInGame && home.gameObject.activeSelf)
+                {
+                    RequestResume();
                 }
                 else if (character.gameObject.activeSelf)
                 {
@@ -634,7 +686,23 @@ namespace SEE.UI
         /// <returns>Whether validation succeeded and the complete draft was applied.</returns>
         internal bool TryApplyConnection()
         {
-            OpeningMenuConnection connectionSettings = new()
+            if (!TryReadConnection(out OpeningMenuConnection connectionSettings))
+            {
+                return false;
+            }
+
+            connectionSettings.ApplyTo(userSettings, host);
+            userSettings.VoiceChat = selectedVoiceChat;
+            RefreshMicrophoneAvailability();
+            return true;
+        }
+
+        /// <summary>Reads and validates a connection draft without changing a running session.</summary>
+        /// <param name="connectionSettings">The draft read from the initialized connection controls, including on failure.</param>
+        /// <returns>True if the draft is valid; false if a validation error was displayed.</returns>
+        internal bool TryReadConnection(out OpeningMenuConnection connectionSettings)
+        {
+            connectionSettings = new()
             {
                 ServerAddress = serverIP.text,
                 Port = port.text,
@@ -649,9 +717,6 @@ namespace SEE.UI
                 return false;
             }
 
-            connectionSettings.ApplyTo(userSettings, host);
-            userSettings.VoiceChat = selectedVoiceChat;
-            RefreshMicrophoneAvailability();
             return true;
         }
 
@@ -710,7 +775,11 @@ namespace SEE.UI
         /// <summary>
         /// Shows the main screen and cancels any pending key capture.
         /// </summary>
-        private void ShowHome() => Show(home);
+        private void ShowHome()
+        {
+            RefreshResumeButton();
+            Show(home);
+        }
 
         /// <summary>
         /// Shows the connection form and clears its previous error message.
@@ -767,6 +836,10 @@ namespace SEE.UI
             settings.gameObject.SetActive(screen == settings);
             loading.gameObject.SetActive(screen == loading);
             character.gameObject.SetActive(screen == character);
+            if (sessionConfirmation != null)
+            {
+                sessionConfirmation.gameObject.SetActive(screen == sessionConfirmation);
+            }
             ButtonManager defaultButton = initialSelection != null ? initialSelection : screen.GetComponentInChildren<ButtonManager>();
             defaultMenuSelection = defaultButton != null ? defaultButton.gameObject : null;
             EventSystem.current?.SetSelectedGameObject(defaultMenuSelection);
@@ -835,6 +908,10 @@ namespace SEE.UI
         /// <param name="visible">Whether to display the menu.</param>
         internal void SetVisible(bool visible)
         {
+            if (IsInGame && !visible)
+            {
+                SEEInput.GameplayInputBlocked = false;
+            }
             if (!visible)
             {
                 CancelRebind();
@@ -845,7 +922,7 @@ namespace SEE.UI
                 {
                     events.SetSelectedGameObject(null);
                 }
-                characterPreview.ReleaseCachedAvatars();
+                characterPreview?.ReleaseCachedAvatars();
             }
             canvas.gameObject.SetActive(visible);
             if (menuEventSystem != null)
@@ -855,6 +932,11 @@ namespace SEE.UI
             if (visible)
             {
                 CaptureShortcuts();
+                if (IsInGame)
+                {
+                    SEEInput.GameplayInputBlocked = true;
+                }
+                EnsureMenuEventSystem();
                 EventSystem.current?.SetSelectedGameObject(defaultMenuSelection);
                 if (character.gameObject.activeSelf)
                 {
@@ -863,7 +945,7 @@ namespace SEE.UI
             }
             else
             {
-                if (!PreserveUnsupportedVrPreference)
+                if (!IsInGame && !PreserveUnsupportedVrPreference)
                 {
                     userSettings.InputTypeToPersist = null;
                 }
@@ -907,7 +989,11 @@ namespace SEE.UI
         private void OnDestroy()
         {
             CancelRebind();
-            if (userSettings != null && !PreserveUnsupportedVrPreference)
+            if (IsInGame)
+            {
+                SEEInput.GameplayInputBlocked = false;
+            }
+            if (!IsInGame && userSettings != null && !PreserveUnsupportedVrPreference)
             {
                 // Release the temporary desktop environment together with its persistence override.
                 userSettings.InputType = SelectedInputType;

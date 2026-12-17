@@ -252,6 +252,10 @@ namespace SEE.UI
         /// </summary>
         private void ScheduleAvatarPreparation()
         {
+            if (IsInGame)
+            {
+                return;
+            }
             string requested = null;
             int count = PlayerSpawner.Prefabs.Count;
             if (IsReady && canvas.gameObject.activeInHierarchy && count > 0
@@ -404,6 +408,10 @@ namespace SEE.UI
         /// </summary>
         private void StopCharacterLoad()
         {
+            if (IsInGame)
+            {
+                return;
+            }
             InvalidateAvatarSelection();
             selectedAvatar = PlayerSpawner.Prefabs.Count == 0 ? 0
                 : (int)(userSettings.Player.AvatarIndex % (uint)PlayerSpawner.Prefabs.Count);

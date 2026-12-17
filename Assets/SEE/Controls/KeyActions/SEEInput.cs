@@ -1,8 +1,7 @@
+using InputKey = UnityEngine.InputSystem.Key;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using InputKey = UnityEngine.InputSystem.Key;
-
 using SEE.Controls.Players;
 using SEE.Controls.ReversibleActions;
 using SEE.Tools.OpenTelemetry;
@@ -10,6 +9,9 @@ using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
 
+/// <summary>
+/// Keyboard actions and logical input queries for SEE.
+/// </summary>
 namespace SEE.Controls.KeyActions
 {
     /// <summary>
@@ -29,16 +31,37 @@ namespace SEE.Controls.KeyActions
         /// </summary>
         public static float MouseScrollDelta => KeyBindings.MouseScrollDeltaY;
 
+        /// <summary>Blocks gameplay while a local menu owns the keyboard and pointer.</summary>
+        /// <remarks>Input remains blocked for the rest of the frame in which the menu releases it.</remarks>
+        internal static bool GameplayInputBlocked
+        {
+            get => gameplayInputBlocked || gameplayUnblockedFrame == Time.frameCount;
+            set
+            {
+                if (gameplayInputBlocked && !value)
+                {
+                    gameplayUnblockedFrame = Time.frameCount;
+                }
+                gameplayInputBlocked = value;
+            }
+        }
+
+        /// <summary>Whether a menu currently owns gameplay input.</summary>
+        private static bool gameplayInputBlocked;
+
+        /// <summary>The frame when gameplay input was released, or -1 before its first release.</summary>
+        private static int gameplayUnblockedFrame = -1;
+
         /// <summary>
         /// If true, all logical inputs that require keyboard interactions are enabled.
         /// If false, we will not listen to keyboard inputs for any of the logical
         /// input queries. This flag is provided to disable the keyboard shortcuts
-        /// when there are dialogs asking the user for keybord inputs. If the shortcuts
+        /// when there are dialogs asking the user for keyboard inputs. If the shortcuts
         /// were enabled, they would interfere with the user's input for the dialog.
         /// For instance, pressing W would enter the text "W" and move the player
         /// forward.
         /// </summary>
-        public static bool KeyboardShortcutsEnabled { set; get; } = true;
+        public static bool KeyboardShortcutsEnabled { get; set; } = true;
 
 #if UNITY_EDITOR
         /// <summary>
@@ -51,6 +74,8 @@ namespace SEE.Controls.KeyActions
         private static void ResetKeyboardShortcutsEnabled()
         {
             KeyboardShortcutsEnabled = true;
+            GameplayInputBlocked = false;
+            gameplayUnblockedFrame = -1;
         }
 #endif
 
@@ -94,7 +119,6 @@ namespace SEE.Controls.KeyActions
             return result;
         }
 
-
         /// <summary>
         /// Turns on/off the player-action menu.
         /// </summary>
@@ -111,7 +135,6 @@ namespace SEE.Controls.KeyActions
 
             return result;
         }
-
 
         /// <summary>
         /// Turns on/off the settings menu.
@@ -130,7 +153,6 @@ namespace SEE.Controls.KeyActions
             return result;
         }
 
-
         /// <summary>
         /// Turns on/off the browser.
         /// </summary>
@@ -147,7 +169,6 @@ namespace SEE.Controls.KeyActions
 
             return result;
         }
-
 
         /// <summary>
         /// Turns on/off the mirror.
@@ -625,7 +646,6 @@ namespace SEE.Controls.KeyActions
 
             return result;
         }
-
 
         /// <summary>
         /// The user wants to drag the city in its entirety or parts of it.

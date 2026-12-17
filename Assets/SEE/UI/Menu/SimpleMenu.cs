@@ -1,18 +1,25 @@
 using System.Collections.Generic;
 using System.Linq;
-using SEE.Controls.SpeechInput;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.Windows.Speech;
+using SEE.Controls.SpeechInput;
 
+/// <summary>
+/// Platform-dependent menus and dialogs for SEE.
+/// </summary>
 namespace SEE.UI.Menu
 {
     /// <summary>
     /// A platform dependent menu.
     /// Contains a title, description, icon and listens to specific keywords.
     /// </summary>
-    public partial class SimpleMenu<T> : PlatformDependentComponent where T : MenuEntry
+    /// <typeparam name="T">The type of menu entry displayed by this menu.</typeparam>
+    public partial class SimpleMenu<T> : PlatformDependentComponent, IMenuVisibility where T : MenuEntry
     {
+        /// <summary>Whether this menu currently takes priority over opening the pause menu.</summary>
+        bool IMenuVisibility.IsVisible => ShowMenu;
+
         /// <summary>
         /// The title of this menu.
         /// </summary>

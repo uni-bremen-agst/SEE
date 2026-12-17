@@ -7,6 +7,7 @@ using System.Linq;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using SEE.Audio;
 using SEE.Controls.KeyActions;
@@ -29,9 +30,51 @@ namespace SEE.UI
     /// <summary>
     /// Handles the user interactions with the settings menu.
     /// </summary>
-    /// <remarks>This component is attached to a player via DesktopPlayer.prefab./></remarks>
-    public class SettingsMenu : PlatformDependentComponent
+    /// <remarks>This component is attached to a player via DesktopPlayer.prefab.</remarks>
+    public class SettingsMenu : PlatformDependentComponent, IMenuVisibility
     {
+        /// <summary>Whether the existing settings panels are open on behalf of the shared pause menu.</summary>
+        private bool additionalSettingsOpen;
+
+        /// <summary>The optional callback returning to the pause settings when these panels close.</summary>
+        private Action additionalSettingsClosed;
+
+        /// <summary>The panel names in the existing settings prefab that belong to this menu.</summary>
+        private static readonly string[] legacyPanelNames = { "SettingsPanel", "KeybindingsPanel", "AudioSettingsPanel", "VideoPanel", "ExitPanel" };
+
+        /// <summary>Whether these settings currently take priority over opening the pause menu.</summary>
+        bool IMenuVisibility.IsVisible => additionalSettingsOpen;
+
+        /// <summary>Keeps existing runtime-only options accessible from the shared pause settings.</summary>
+        /// <param name="onClosed">The callback invoked after these settings close, or null if none is needed.</param>
+        /// <remarks>The desktop settings prefab must have been initialized before opening its panels.</remarks>
+        internal void OpenFromPauseMenu(Action onClosed)
+        {
+            additionalSettingsOpen = true;
+            additionalSettingsClosed = onClosed;
+            HideLegacyPanels();
+            settingsMenuGameObject.transform.Find("SettingsPanel").gameObject.SetActive(true);
+        }
+
+        /// <summary>Hides all panels belonging to the existing settings prefab.</summary>
+        private void HideLegacyPanels()
+        {
+            foreach (string panel in legacyPanelNames)
+            {
+                settingsMenuGameObject.transform.Find(panel).gameObject.SetActive(false);
+            }
+        }
+
+        /// <summary>Hides the runtime settings and invokes their return callback once.</summary>
+        private void CloseAdditionalSettings()
+        {
+            HideLegacyPanels();
+            additionalSettingsOpen = false;
+            Action onClosed = additionalSettingsClosed;
+            additionalSettingsClosed = null;
+            onClosed?.Invoke();
+        }
+
         /// <summary>
         /// Prefab for the <see cref="SettingsMenu"/>.
         /// </summary>
@@ -179,6 +222,17 @@ namespace SEE.UI
         /// </summary>
         protected override void UpdateDesktop()
         {
+            if (additionalSettingsOpen && !legacyPanelNames.Any(panel => settingsMenuGameObject.transform.Find(panel).gameObject.activeSelf))
+            {
+                CloseAdditionalSettings();
+                return;
+            }
+            if (additionalSettingsOpen && bindingToRebind == null
+                && (Keyboard.current?.escapeKey.wasPressedThisFrame == true || KeyBindings.IsPauseMenuShortcutDown()))
+            {
+                CloseAdditionalSettings();
+                return;
+            }
             // If the buttonToRebind is not null, the user clicked a button to start the rebinding.
             if (bindingToRebind != null)
             {
@@ -186,6 +240,10 @@ namespace SEE.UI
             }
             if (SEEInput.ToggleSettings())
             {
+                if (!additionalSettingsOpen && OpeningDialog.RequestPauseMenu())
+                {
+                    return;
+                }
                 GameObject settingsPanel = settingsMenuGameObject.transform.Find("SettingsPanel").gameObject;
                 GameObject keybindingsPanel = settingsMenuGameObject.transform.Find("KeybindingsPanel").gameObject;
                 GameObject audioSettingsPanel = settingsMenuGameObject.transform.Find("AudioSettingsPanel").gameObject;
@@ -223,6 +281,7 @@ namespace SEE.UI
         /// </summary>
         /// <param name="descriptor">The key binding to reassign.</param>
         /// <param name="bindingPath">The Input System control path to assign, or an empty string to unbind.</param>
+        /// <returns>A fire-and-forget task waiting for confirmation and applying the requested binding.</returns>
         private async UniTaskVoid ReassignKeyAsync(KeyActionDescriptor descriptor, string bindingPath)
         {
             bindingToRebind = null;
@@ -269,6 +328,7 @@ namespace SEE.UI
         /// <summary>
         /// Sets the <see cref="bindingToRebind"/>.
         /// </summary>
+        /// <param name="binding">The non-null binding descriptor for the action to rebind.</param>
         private void StartRebindFor(KeyActionDescriptor binding)
         {
             KeyBindings.CancelInteractiveRebind();
@@ -296,6 +356,7 @@ namespace SEE.UI
         /// shortcuts were enabled immediately, that key would also trigger the action it is
         /// currently bound to. If another rebind has started in the meantime, the shortcuts
         /// remain disabled.</remarks>
+        /// <returns>A fire-and-forget task waiting for the frame after the rebind operation.</returns>
         private async UniTaskVoid EnableKeyboardShortcutsNextFrameAsync()
         {
             await UniTask.NextFrame();
@@ -686,7 +747,7 @@ namespace SEE.UI
         private void InitializeKeyBindings()
         {
             // Displays all bindings grouped by their category.
-            foreach (var group in KeyBindings.AllBindings())
+            foreach (IGrouping<KeyActionCategory, KeyValuePair<KeyAction, KeyActionDescriptor>> group in KeyBindings.AllBindings())
             {
                 // Creates a list of keybinding descriptions for the given category.
                 GameObject scrollView = PrefabInstantiator
