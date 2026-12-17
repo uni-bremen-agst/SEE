@@ -67,6 +67,12 @@ namespace SEE.Tools.AI
             /// <summary>The graph the groups were built from.</summary>
             internal Graph Graph;
 
+            /// <summary>The <see cref="Attributable.Version"/> of <see cref="Graph"/> then.</summary>
+            internal Guid Version;
+
+            /// <summary>The number of nodes of <see cref="Graph"/> then.</summary>
+            internal int NodeCount;
+
             /// <summary>The source code directory the paths were qualified with, or null.</summary>
             internal string SourceDirectory;
 
@@ -261,7 +267,9 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// The nodes of <paramref name="city"/>'s loaded graph grouped by file; built on first use
-        /// and whenever the city has loaded another graph or changed its source code directory.
+        /// and whenever the city has loaded another graph, the graph has changed (its version, which
+        /// moving nodes changes, or its number of nodes, which adding or deleting nodes changes),
+        /// or the city has changed its source code directory.
         /// </summary>
         /// <param name="city">The city.</param>
         /// <returns>The files; empty if the city has no loaded graph.</returns>
@@ -274,7 +282,8 @@ namespace SEE.Tools.AI
                 return new();
             }
             string directory = SourceDirectoryOf(city);
-            if (cache.TryGetValue(city, out CityFiles cached) && cached.Graph == graph && cached.SourceDirectory == directory)
+            if (cache.TryGetValue(city, out CityFiles cached) && cached.Graph == graph && cached.SourceDirectory == directory
+                && cached.Version == graph.Version && cached.NodeCount == graph.NodeCount)
             {
                 return cached.Files;
             }
@@ -293,7 +302,11 @@ namespace SEE.Tools.AI
                 }
                 sourceFile.Nodes.Add(node);
             }
-            cache[city] = new() { Graph = graph, SourceDirectory = directory, Files = files.Values.ToList() };
+            cache[city] = new()
+            {
+                Graph = graph, Version = graph.Version, NodeCount = graph.NodeCount,
+                SourceDirectory = directory, Files = files.Values.ToList()
+            };
             return cache[city].Files;
         }
 

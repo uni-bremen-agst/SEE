@@ -6,6 +6,7 @@ Run from the repository root: python -m unittest discover -s Tools/SeeMcp
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import textwrap
 import threading
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import probe  # noqa: E402  (needs the path above)
@@ -598,6 +600,64 @@ class RunTest(unittest.TestCase):
         self.assertFalse(os.path.exists(abandoned))
         self.assertTrue(os.path.exists(running))
         self.assertTrue(os.path.exists(foreign))
+
+    def test_untracked_nested_repository_and_dangling_link_are_copied(self):
+        self.make_repository()
+        nested = os.path.join(self.folder, "vendor")
+        os.makedirs(nested)
+        with open(os.path.join(nested, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 7\n")
+        subprocess.run(["git", "-C", nested, "init", "-q"], check=True, capture_output=True)
+        try:
+            os.symlink(os.path.join(self.folder, "missing.txt"), os.path.join(self.folder, "dangling"))
+        except OSError:
+            pass  # no right to create links (Windows without developer mode); the rest still counts
+        command = self.command + " && " + f'"{sys.executable}" -c "import sys; sys.path.insert(0, \'vendor\'); import lib; print(lib.VALUE)"'
+        answer = probe.run_probes(self.arguments(command=command), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "git worktree")
+        self.assertEqual(answer["exit_code"], 0, answer.get("output_tail"))
+
+    def test_repository_without_commit_is_copied_as_a_folder(self):
+        subprocess.run(["git", "-C", self.folder, "init", "-q"], check=True, capture_output=True)
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "directory copy")
+        self.assertIn("no commit", answer["copy_notes"][0])
+
+    def test_project_in_an_ignored_folder_is_copied_as_a_folder(self):
+        run_git = self.make_repository()
+        project = os.path.join(self.folder, "scratch")
+        os.makedirs(project)
+        shutil.copy2(os.path.join(self.folder, "app.py"), project)
+        with open(os.path.join(self.folder, ".gitignore"), "w", encoding="utf-8") as stream:
+            stream.write("scratch/\n")
+        run_git("add", ".gitignore")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "ignore")
+        answer = probe.run_probes(self.arguments(root=project), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "directory copy")
+        self.assertIn("ignores", answer["copy_notes"][0])
+
+    def test_source_in_windows_1252_keeps_its_encoding(self):
+        text = PROGRAM.replace('print("Average:"', 'print("Durchschnitt (\u00e4\u00f6\u00fc):"')
+        original = ("# -*- coding: cp1252 -*-\n" + text).encode("cp1252")
+        with open(os.path.join(self.folder, "app.py"), "wb") as stream:
+            stream.write(original)
+        answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 5, "expressions": ["i"]}]),
+                                  confirms_only)
+        self.assertTrue(answer["ok"], answer)  # the copy was written in cp1252, so Python could run it
+        self.assertEqual(answer["hits_total"], 2)
+        with open(os.path.join(self.folder, "app.py"), "rb") as stream:
+            self.assertEqual(stream.read(), original)
+
+    def test_decode_source_and_output(self):
+        self.assertEqual(probe.decode_source("\u00e4".encode("cp1252")), ("\u00e4", "cp1252"))
+        self.assertEqual(probe.decode_source(b"\xef\xbb\xbfx"), ("x", "utf-8-sig"))
+        self.assertEqual(probe.decode_source("\u00e4".encode("utf-8")), ("\u00e4", "utf-8"))
+        self.assertEqual(probe.decode_output("\u00e4".encode("utf-8")), "\u00e4")
+        with unittest.mock.patch.object(probe, "output_encoding", return_value="cp850"):
+            self.assertEqual(probe.decode_output("\u00e4".encode("cp850")), "\u00e4")
 
     def test_file_outside_project(self):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
