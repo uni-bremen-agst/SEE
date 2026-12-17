@@ -23,7 +23,7 @@ namespace SEE.Game.Avatars
             Scene owningScene = gameObject.scene;
             if (dispatcher == null || dispatcher.transform.parent != null || !owningScene.isLoaded)
             {
-                Debug.LogError("Cannot bind the FACSvatar dispatcher to the owning scene.", this);
+                Debug.LogError("Cannot bind the FACSvatar dispatcher to the owning scene.\n", this);
                 return;
             }
 
