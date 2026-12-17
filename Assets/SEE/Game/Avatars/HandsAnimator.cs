@@ -555,7 +555,7 @@ namespace SEE.Game.Avatars
                         ik.solver.leftHandEffector.position = Vector3.Lerp(
                                         ik.solver.leftHandEffector.position,
                                         newHandPosition,
-                                        Time.deltaTime * 30f);
+                                        1 - Mathf.Exp(-60 * Time.deltaTime));
                     }
                     // If a gesture was recognized - move the hand slower.
                     else
@@ -563,7 +563,7 @@ namespace SEE.Game.Avatars
                         ik.solver.leftHandEffector.position = Vector3.Lerp(
                                             ik.solver.leftHandEffector.position,
                                             newHandPosition,
-                                            Time.deltaTime * 15f);
+                                            1 - Mathf.Exp(-30 * Time.deltaTime));
                     }
 
                     // Interval where palm should be facing the camera.
