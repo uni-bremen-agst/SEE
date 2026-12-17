@@ -181,6 +181,7 @@ namespace SEE.UI.DebugAdapterProtocol
                 }
                 else
                 {
+                    fetchError = null;
                     actions.Enqueue(UpdateThreads);
                     actions.Enqueue(UpdateStackFrames);
                     actions.Enqueue(UpdateCodePosition);
@@ -196,10 +197,34 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         private List<Thread> threads = new();
 
+        /// <summary>The value of <see cref="stoppedThreadId"/> if the last stop named no thread.</summary>
+        private const int noThread = int.MinValue;
+
         /// <summary>
-        /// Returns the first active thread.
+        /// The thread the debug adapter reported in the last stopped event (see
+        /// <see cref="StoppedEvent.ThreadId"/>), or <see cref="noThread"/>.
         /// </summary>
-        private Thread MainThread => threads.FirstOrDefault();
+        private volatile int stoppedThreadId = noThread;
+
+        /// <summary>
+        /// The thread SEE shows and controls: the thread of the last stop if it still exists,
+        /// otherwise the first active thread. Continue, step and pause requests and the stack
+        /// frames use it.
+        /// </summary>
+        private Thread MainThread
+        {
+            get
+            {
+                int id = stoppedThreadId;
+                return (id != noThread ? threads.FirstOrDefault(t => t.Id == id) : null) ?? threads.FirstOrDefault();
+            }
+        }
+
+        /// <summary>
+        /// Why fetching the threads, stack frames or variables of the last stop failed, or null.
+        /// While it is set, the state of the stop is not marked as fetched (see <c>stateFetched</c>).
+        /// </summary>
+        private volatile string fetchError;
 
         /// <summary>
         /// The currently active stack frames.
@@ -441,8 +466,27 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 return;
             }
+            try
+            {
+                threads = adapterHost.SendRequestSync(new ThreadsRequest()).Threads;
+            }
+            catch (Exception e)
+            {
+                RecordFetchError("threads", e);
+            }
+        }
 
-            threads = adapterHost.SendRequestSync(new ThreadsRequest()).Threads;
+        /// <summary>
+        /// Records that part of the state of the last stop could not be fetched, so that it is not
+        /// shown as current (see <see cref="fetchError"/>).
+        /// </summary>
+        /// <param name="what">What could not be fetched.</param>
+        /// <param name="error">The reason.</param>
+        private void RecordFetchError(string what, Exception error)
+        {
+            fetchError ??= $"The {what} of the stop could not be fetched: {error.Message}";
+            ConsoleWindow.AddMessage(fetchError + "\n", "Adapter", "Warning");
+            Debug.LogWarning(fetchError);
         }
 
         /// <summary>
@@ -456,7 +500,22 @@ namespace SEE.UI.DebugAdapterProtocol
                 return;
             }
 
-            stackFrames = adapterHost.SendRequestSync(new StackTraceRequest { ThreadId = MainThread.Id }).StackFrames;
+            if (MainThread == null)
+            {
+                stackFrames = new();
+                RecordFetchError("stack frames", new InvalidOperationException("the debug adapter reports no thread"));
+                return;
+            }
+            try
+            {
+                stackFrames = adapterHost.SendRequestSync(new StackTraceRequest { ThreadId = MainThread.Id }).StackFrames;
+            }
+            catch (Exception e)
+            {
+                // The frames of the previous stop must not be shown as those of this one.
+                stackFrames = new();
+                RecordFetchError("stack frames", e);
+            }
         }
 
 
@@ -472,16 +531,24 @@ namespace SEE.UI.DebugAdapterProtocol
             }
             variables = new();
 
-            foreach (Thread thread in threads)
+            // stackFrames belong to MainThread only; other threads have frames of their own.
+            Thread thread = MainThread;
+            if (thread != null)
             {
                 Dictionary<StackFrame, Dictionary<Scope, List<Variable>>> threadVariables = new();
                 variables.Add(thread, threadVariables);
-
-                foreach (StackFrame stackFrame in stackFrames)
+                try
                 {
-                    List<Scope> stackScopes = adapterHost.SendRequestSync(new ScopesRequest { FrameId = stackFrame.Id }).Scopes;
-                    Dictionary<Scope, List<Variable>> stackVariables = stackScopes.ToDictionary(scope => scope, scope => RetrieveNestedVariables(scope.VariablesReference));
-                    threadVariables.Add(stackFrame, stackVariables);
+                    foreach (StackFrame stackFrame in stackFrames)
+                    {
+                        List<Scope> stackScopes = adapterHost.SendRequestSync(new ScopesRequest { FrameId = stackFrame.Id }).Scopes;
+                        Dictionary<Scope, List<Variable>> stackVariables = stackScopes.ToDictionary(scope => scope, scope => RetrieveNestedVariables(scope.VariablesReference));
+                        threadVariables.Add(stackFrame, stackVariables);
+                    }
+                }
+                catch (Exception e)
+                {
+                    RecordFetchError("variables", e);
                 }
             }
             variablesWindow ??= WindowSpaceManager.WindowSpaceOfLocalPlayer.Windows.OfType<VariablesWindow>().FirstOrDefault();

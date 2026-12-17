@@ -2,6 +2,8 @@ using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SEE.UI.Window.ConsoleWindow;
+using Debug = UnityEngine.Debug;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
 
 namespace SEE.UI.DebugAdapterProtocol
@@ -26,6 +28,41 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <summary>The reason of the last stop (e.g. "Breakpoint", "Step"), or null.</summary>
         private volatile string lastStopReason;
 
+        /// <summary>See <see cref="Launched"/>.</summary>
+        private volatile bool launched;
+
+        /// <summary>See <see cref="LaunchError"/>.</summary>
+        private volatile string launchError;
+
+        /// <summary>
+        /// Whether the debug adapter has launched the program (answered the launch request or
+        /// reported a stop). Before that, no stop and no running state are known.
+        /// </summary>
+        internal bool Launched => launched;
+
+        /// <summary>Why the debug adapter refused to launch the program, or null.</summary>
+        internal string LaunchError => launchError;
+
+        /// <summary>
+        /// Records the answer to the launch (or restart) request.
+        /// </summary>
+        /// <param name="error">The reason it failed, or null if the program was launched.</param>
+        private void OnLaunchAnswered(string error)
+        {
+            if (error == null)
+            {
+                launchError = null;
+                launched = true;
+                IsRunning = true;
+            }
+            else
+            {
+                launchError = error;
+                ConsoleWindow.AddMessage($"The program could not be launched: {error}\n", "Adapter", "Error");
+                Debug.LogWarning($"The program could not be launched: {error}");
+            }
+        }
+
         /// <summary>Whether the debug adapter is initialized and its host is running.</summary>
         internal bool IsReady => capabilities != null && adapterHost is { IsRunning: true };
 
@@ -42,14 +79,23 @@ namespace SEE.UI.DebugAdapterProtocol
         internal string LastStopReason => lastStopReason;
 
         /// <summary>
-        /// The stack frames of the main thread at the last stop, innermost first.
+        /// Why the state of the last stop could not be fetched, or null. While it is set,
+        /// <see cref="StateFetched"/> is false.
+        /// </summary>
+        internal string FetchError => fetchError;
+
+        /// <summary>The id of the thread SEE shows and controls (see <c>MainThread</c>), or null.</summary>
+        internal int? ThreadId => MainThread?.Id;
+
+        /// <summary>
+        /// The stack frames of the thread of the last stop (see <see cref="ThreadId"/>), innermost first.
         /// Only meaningful if <see cref="StateFetched"/>.
         /// </summary>
         internal IReadOnlyList<StackFrame> StackFrames => stackFrames;
 
         /// <summary>
-        /// The variables of the stack frame with the given index (0 = innermost) of the main
-        /// thread, by scope, as fetched at the last stop. Nested variables are not included.
+        /// The variables of the stack frame with the given index (0 = innermost) of the thread
+        /// of the last stop, by scope, as fetched at the last stop. Nested variables are not included.
         /// </summary>
         /// <param name="frameIndex">Index into <see cref="StackFrames"/>.</param>
         /// <returns>The variables by scope; empty if the frame or its variables are unknown.</returns>
@@ -119,8 +165,12 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 if (IsRunning || MainThread == null)
                 {
-                    // Nothing to continue; the request is dropped like that of a button.
+                    // Nothing to continue: the request is not sent, and debug_status says so.
+                    lastExecutionError = IsRunning
+                        ? "The request was not sent: the debuggee was already running."
+                        : "The request was not sent: the debug adapter reports no thread.";
                     executionPending = false;
+                    ConsoleWindow.AddMessage(lastExecutionError + "\n", "Adapter", "Warning");
                     return;
                 }
                 try
@@ -171,8 +221,9 @@ namespace SEE.UI.DebugAdapterProtocol
             stateFetched = false;
             if (!running)
             {
-                // Runs after the actions that fetch threads, stack frames and variables.
-                actions.Enqueue(() => stateFetched = !IsRunning);
+                // Runs after the actions that fetch threads, stack frames and variables. If one of
+                // them failed, the state is not current, and debug_status says why.
+                actions.Enqueue(() => stateFetched = !IsRunning && fetchError == null);
             }
         }
 
@@ -182,7 +233,10 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="stoppedEvent">The stopped event.</param>
         private void RecordStop(StoppedEvent stoppedEvent)
         {
+            launched = true;
             lastStopReason = stoppedEvent.Reason.ToString();
+            // The thread that stopped, which need not be the first one (#1083).
+            stoppedThreadId = stoppedEvent.ThreadId ?? noThread;
             if (executionPending)
             {
                 // The stop is reported before the answer to the request. Without a continued

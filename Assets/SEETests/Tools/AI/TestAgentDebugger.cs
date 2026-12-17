@@ -1,6 +1,7 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Newtonsoft.Json.Linq;
 using SEE.UI.DebugAdapterProtocol;
@@ -62,6 +63,46 @@ namespace SEE.Tools.AI
             Assert.IsTrue(DebugBreakpointManager.Breakpoints[breakpointPath].ContainsKey(3));
             Assert.IsTrue((bool)debugger.SetBreakpoint(file, 3, add: false)["ok"]);
             Assert.IsFalse(DebugBreakpointManager.Breakpoints[breakpointPath].ContainsKey(3));
+        }
+
+        /// <summary>
+        /// Paths of the same file that differ in case (on Windows) or separators share one entry,
+        /// so the breakpoints sent to the debug adapter for that file include all of them, and
+        /// the events name the path of that entry.
+        /// </summary>
+        [Test]
+        public void SpellingsOfOneFileShareTheirBreakpoints()
+        {
+            bool windows = Path.DirectorySeparatorChar == '\\';
+            string other = windows ? breakpointPath.ToUpperInvariant().Replace('\\', '/') : breakpointPath;
+            string notified = null;
+            void Remember(string path, int line) => notified = path;
+            DebugBreakpointManager.OnBreakpointAdded += Remember;
+            try
+            {
+                Assert.IsTrue(DebugBreakpointManager.AddBreakpoint(breakpointPath, 1));
+                Assert.IsTrue(DebugBreakpointManager.AddBreakpoint(other, 3));
+                Assert.AreEqual(breakpointPath, notified);
+                Assert.IsFalse(DebugBreakpointManager.AddBreakpoint(other, 1), "line 1 is set already");
+                CollectionAssert.AreEquivalent(new[] { 1, 3 }, DebugBreakpointManager.Breakpoints[breakpointPath].Keys);
+                Assert.AreEqual(1, DebugBreakpointManager.Breakpoints.Keys.Count(k => DebugBreakpointManager.SamePath(k, breakpointPath)));
+                Assert.IsTrue(DebugBreakpointManager.RemoveBreakpoint(other, 1));
+                CollectionAssert.AreEquivalent(new[] { 3 }, DebugBreakpointManager.Breakpoints[breakpointPath].Keys);
+            }
+            finally
+            {
+                DebugBreakpointManager.OnBreakpointAdded -= Remember;
+            }
+        }
+
+        /// <summary>Different files keep different entries; on Linux and macOS case matters.</summary>
+        [Test]
+        public void DifferentFilesAreNotMerged()
+        {
+            Assert.IsFalse(DebugBreakpointManager.SamePath(@"C:\a\x.cs", @"C:\a\y.cs"));
+            Assert.IsTrue(DebugBreakpointManager.SamePath(@"C:\a\x.cs", "C:/a/x.cs"));
+            Assert.AreEqual(Path.DirectorySeparatorChar == '\\',
+                            DebugBreakpointManager.SamePath(@"C:\a\x.cs", @"c:\A\X.CS"));
         }
 
         /// <summary>A missing file is reported instead of storing a breakpoint for it.</summary>
