@@ -51,9 +51,9 @@ OUTPUT_TAIL_LINES = 40
 MAX_LINE_LENGTH = 64 * 1024
 """Longer output lines are cut (in bytes while reading)."""
 MAX_HITS_LIMIT = 10_000
+"""Upper bound for max_hits, so the kept hits stay small."""
 LAST_HITS = 10
 """At most this many of the hits after the first max_hits are kept and shown as last_hits."""
-"""Upper bound for max_hits, so the kept hits stay small."""
 READ_SIZE = 64 * 1024
 STOP_CHECK_S = 0.05
 """How often run_command checks whether the command must be stopped, in seconds."""
@@ -1241,7 +1241,10 @@ TOOL = {
             "runner": {"type": "string", "enum": ["local", "docker"],
                        "description": "Where the command runs. local (default): on this computer. docker: in a "
                                       "throw-away container without network that sees only the copy; needs image "
-                                      "and a running Docker. Prefer docker for untrusted projects."},
+                                      "and a running Docker. Prefer docker for untrusted projects. Without "
+                                      "network, nothing can be downloaded: a build that must restore packages "
+                                      "(dotnet restore, pip install) fails there; use local then (SEE asks the "
+                                      "user before it runs)."},
             "image": {"type": "string",
                       "description": "Docker image for runner docker, already pulled, e.g. "
                                      "'mcr.microsoft.com/dotnet/sdk:8.0' or 'python:3.12-slim'."},

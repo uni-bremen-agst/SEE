@@ -28,11 +28,14 @@ namespace SEE.UI.DebugAdapterProtocol
         private static readonly DebugAdapterPackage tarPackage =
             new(OSPlatform.Windows, Architecture.X64, "test.tar.gz", "unused", "tool.exe");
 
-        /// <summary>Creates the temporary folder.</summary>
+        /// <summary>
+        /// Creates the temporary folder. Its name is short, so that the paths of
+        /// <see cref="TarLongNamesAreSupported"/> stay below Windows' limit of 260 characters.
+        /// </summary>
         [SetUp]
         public void SetUp()
         {
-            folder = Path.Combine(Path.GetTempPath(), "SEE-DebugAdapterPackage-" + Guid.NewGuid().ToString("N"));
+            folder = Path.Combine(Path.GetTempPath(), "SEE-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(folder);
             target = Path.Combine(folder, "Adapters", "netcoredbg");
         }
@@ -94,14 +97,19 @@ namespace SEE.UI.DebugAdapterProtocol
             Assert.AreEqual("dll", File.ReadAllText(Path.Combine(target, "lib", "a.dll")));
         }
 
-        /// <summary>A long name (GNU 'L' entry) is used for the next entry.</summary>
+        /// <summary>
+        /// A long name (GNU 'L' entry) is used for the next entry. The name has more than the 100
+        /// characters a plain tar header holds, but keeps the extracted path (temporary folder,
+        /// staging folder, name) below 260 characters, which Windows does not exceed by default.
+        /// </summary>
         [Test]
         public void TarLongNamesAreSupported()
         {
-            string longName = "netcoredbg/" + new string('d', 120) + "/b.dll";
+            string longName = "netcoredbg/" + new string('d', 90) + "/b.dll";
             tarPackage.Extract(TarGz(("././@LongLink", 'L', longName + "\0"), ("ignored", '0', "content"),
                                      ("netcoredbg/tool.exe", '0', "exe")), target);
-            Assert.AreEqual("content", File.ReadAllText(Path.Combine(target, new string('d', 120), "b.dll")));
+            Assert.IsTrue(longName.Length > 100, "the name must need a long-name entry");
+            Assert.AreEqual("content", File.ReadAllText(Path.Combine(target, new string('d', 90), "b.dll")));
         }
 
         /// <summary>Entries outside the folder, absolute entries and links are rejected; nothing is installed.</summary>
