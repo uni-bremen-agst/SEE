@@ -49,6 +49,12 @@ namespace SEE.UI.PropertyDialog
         private GameObject dialog;
 
         /// <summary>
+        /// The confirmation callback registered with the underlying property dialog.
+        /// Required to deregister it when the dialog is closed.
+        /// </summary>
+        private UnityAction confirmCallback;
+
+        /// <summary>
         /// The dialog property for the name of the node to be entered in the dialog.
         /// </summary>
         private StringProperty nodeName;
@@ -70,6 +76,7 @@ namespace SEE.UI.PropertyDialog
         public void Open(bool useLastUsed = false)
         {
             dialog = new GameObject("Node attributes");
+            GameObject openedDialog = dialog;
 
             // Name of the node
             nodeName = dialog.AddComponent<StringProperty>();
@@ -117,7 +124,8 @@ namespace SEE.UI.PropertyDialog
             propertyDialog.AddGroup(group);
 
             // Register listeners
-            propertyDialog.OnConfirm.AddListener(OKButtonPressed);
+            confirmCallback = OKButtonPressed;
+            propertyDialog.OnConfirm.AddListener(confirmCallback);
             propertyDialog.OnCancel.AddListener(CancelButtonPressed);
 
             SEEInput.KeyboardShortcutsEnabled = false;
@@ -127,22 +135,27 @@ namespace SEE.UI.PropertyDialog
             /// <summary>
             /// Sets the attributes of <see cref="node"/> to the trimmed values entered in the dialog,
             /// notifies all listeners on <see cref="OnConfirm"/>, and closes the dialog.
+            /// Ignores confirmation if this dialog is no longer open.
             /// </summary>
             void OKButtonPressed()
             {
+                if (dialog == null || dialog != openedDialog)
+                {
+                    return;
+                }
+
                 GameNodeEditor.ChangeName(node, nodeName.Value);
                 if (nodeType != null)
                 {
                     GameNodeEditor.ChangeType(node, nodeType.Value);
                 }
 
-                /// Updates the <see cref="lastUsed"/> attribute.
+                // Updates the last used node type.
                 if (useLastUsed)
                 {
                     lastUsed = nodeType.Value;
                 }
                 OnConfirm.Invoke();
-                SEEInput.KeyboardShortcutsEnabled = true;
                 Close();
             }
         }
@@ -160,22 +173,43 @@ namespace SEE.UI.PropertyDialog
         }
 
         /// <summary>
-        /// Notifies all listeners on <see cref="OnCancel"/> and closes the dialog.
+        /// Notifies all listeners on <see cref="OnCancel"/> and closes the dialog if it is still open.
         /// </summary>
         private void CancelButtonPressed()
         {
+            if (dialog == null)
+            {
+                return;
+            }
+
             OnCancel.Invoke();
-            SEEInput.KeyboardShortcutsEnabled = true;
             Close();
         }
 
         /// <summary>
-        /// Destroys <see cref="dialog"/>. <see cref="dialog"/> will be null afterwards.
+        /// Closes the dialog without confirming or canceling the operation.
+        /// Immediately deregisters its input callbacks and restores keyboard shortcuts.
+        /// Repeated calls have no effect. The dialog reference is null before destruction is scheduled.
         /// </summary>
-        private void Close()
+        internal void Close()
         {
-            Destroyer.Destroy(dialog);
+            if (dialog == null)
+            {
+                return;
+            }
+
+            GameObject dialogToClose = dialog;
             dialog = null;
+
+            if (dialogToClose.TryGetComponent(out PropertyDialog propertyDialog))
+            {
+                propertyDialog.OnConfirm.RemoveListener(confirmCallback);
+                propertyDialog.OnCancel.RemoveListener(CancelButtonPressed);
+            }
+
+            confirmCallback = null;
+            SEEInput.KeyboardShortcutsEnabled = true;
+            Destroyer.Destroy(dialogToClose);
         }
     }
 }

@@ -17,11 +17,11 @@ namespace SEE.Tools.AI
 {
     /// <summary>
     /// The "Ask SEE" box: press the key of <see cref="KeyAction.AskSee"/> (default J) in SEE,
-    /// type a question about the
-    /// code and press Enter. The question goes to Claude Code, which runs in the background
-    /// (headless, <c>claude -p</c>) in the repository folder with the <c>see</c> MCP server
-    /// from <c>.mcp.json</c>. Claude searches the code and calls the SEE tools, so the
-    /// buildings light up while it works; its answer then appears in the box.
+    /// type a question about the code and press Enter. The question goes to Claude Code, which
+    /// runs in the background (headless, <c>claude -p</c>) in the repository folder with the
+    /// <c>see</c> MCP server (configured by <see cref="WriteMcpConfig"/>). Claude searches the
+    /// code and calls the SEE tools, so the game nodes light up while it works; its answer then
+    /// appears in the box.
     ///
     /// Claude may only read code (Read, Grep, Glob) and use the SEE tools listed in
     /// <see cref="allowedSeeTools"/>; it cannot edit files or run shell commands itself.
@@ -69,7 +69,7 @@ namespace SEE.Tools.AI
             + "looking at the city, not at your tool calls. Find the answer in the source code with "
             + "Read, Grep and Glob, then show it in the city with the see tools: find_symbol, then "
             + "focus (or show_path, show_neighbors or highlight when that fits better). The city may "
-            + "be built from an older version of the code; if no building matches, say so and focus "
+            + "be built from an older version of the code; if no game node matches, say so and focus "
             + "the closest match. For a path, give show_path the start and the end and report the "
             + "path it returns; never invent a dependency or a step. For questions about what happens "
             + "at runtime (which code runs, in which order, with which values), use probe_run as the "
@@ -100,6 +100,32 @@ namespace SEE.Tools.AI
 
         /// <summary>Name of the question text field, for keyboard focus.</summary>
         private const string fieldName = "AskSeeQuestion";
+
+        /// <summary>
+        /// How long to wait, after Claude Code has exited, for the end of its standard output,
+        /// in seconds. The end may never be reported if a process started by Claude Code still
+        /// holds the output open; then the remaining lines are taken as complete after this time.
+        /// </summary>
+        private const float outputGraceSeconds = 3;
+
+        /// <summary>
+        /// How long Claude Code may keep running after it has sent its answer, in seconds.
+        /// It has nothing left to do then, except shutting down (e.g. its MCP server); it is
+        /// stopped afterwards, because no new question can be sent while it runs.
+        /// </summary>
+        private const float shutdownGraceSeconds = 5;
+
+        /// <summary>
+        /// How long stopping Claude Code may wait for <c>taskkill</c> and for Claude Code to
+        /// end, in milliseconds each. The frame is blocked meanwhile.
+        /// </summary>
+        private const int killTimeoutMilliseconds = 2000;
+
+        /// <summary>
+        /// Where <c>pkill</c> is on macOS and most Linux systems. Unity may run with a minimal
+        /// PATH, so it is not looked up there first.
+        /// </summary>
+        private const string unixPkill = "/usr/bin/pkill";
 
         /// <summary>Whether the box is shown.</summary>
         private bool open;
@@ -150,14 +176,33 @@ namespace SEE.Tools.AI
         /// <summary>Whether the running process has sent its final result.</summary>
         private bool gotResult;
 
+        /// <summary>When the running process sent its final result (realtime seconds).</summary>
+        private float resultAt;
+
         /// <summary>When the running question was sent (realtime seconds).</summary>
         private float startedAt;
 
-        /// <summary>Lines from Claude Code's standard output, filled by a background thread.</summary>
-        private readonly ConcurrentQueue<string> outputLines = new();
+        /// <summary>
+        /// Whether the standard output of the running process has ended, i.e., all its lines
+        /// are in <see cref="outputLines"/>. Set by a background thread.
+        /// </summary>
+        private volatile bool outputEnded;
 
-        /// <summary>Lines from Claude Code's standard error, filled by a background thread.</summary>
-        private readonly ConcurrentQueue<string> errorLines = new();
+        /// <summary>When the running process was first seen to have exited (realtime seconds), or null.</summary>
+        private float? exitedAt;
+
+        /// <summary>
+        /// Lines from Claude Code's standard output, each with the process that wrote it,
+        /// filled by a background thread. Lines of a process that is no longer
+        /// <see cref="process"/> (e.g. because it was stopped) are dropped.
+        /// </summary>
+        private readonly ConcurrentQueue<(Process source, string line)> outputLines = new();
+
+        /// <summary>
+        /// Lines from Claude Code's standard error, each with the process that wrote it,
+        /// filled by a background thread. Handled like <see cref="outputLines"/>.
+        /// </summary>
+        private readonly ConcurrentQueue<(Process source, string line)> errorLines = new();
 
         /// <summary>The last few lines of standard error, shown if Claude Code fails.</summary>
         private readonly List<string> recentErrors = new();
@@ -200,7 +245,7 @@ namespace SEE.Tools.AI
         /// <summary>Style of an error message in the conversation.</summary>
         private GUIStyle errorAnswerStyle;
 
-        /// <summary>Style of the grey hint inside the empty question field.</summary>
+        /// <summary>Style of the gray hint inside the empty question field.</summary>
         private GUIStyle hintStyle;
 
         /// <summary>Style of the line saying that SEE's keys are paused while typing.</summary>
@@ -212,7 +257,7 @@ namespace SEE.Tools.AI
         /// <summary>Style of the small Copy buttons below the answers.</summary>
         private GUIStyle smallButtonStyle;
 
-        /// <summary>Solid-colour textures for the styles; Unity's default skin is see-through.</summary>
+        /// <summary>Solid-color textures for the styles; Unity's default skin is see-through.</summary>
         private readonly List<Texture2D> textures = new();
 
         /// <summary>Whether a question is running.</summary>
@@ -250,7 +295,7 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Whether the box is open and the mouse is over it. SEE then treats the mouse as being
-        /// over its UI, so a click on the box does not also select a building behind it, and the
+        /// over its UI, so a click on the box does not also select a game node behind it, and the
         /// mouse wheel scrolls the answers instead of zooming the city.
         /// </summary>
         /// <returns>True if the mouse is over the open box.</returns>
@@ -322,13 +367,22 @@ namespace SEE.Tools.AI
                 SEEInput.KeyboardShortcutsEnabled = false;
             }
 
-            while (outputLines.TryDequeue(out string line))
+            // Lines a stopped process wrote before it ended must not change the conversation,
+            // e.g. replace "Stopped." with a late answer.
+            while (outputLines.TryDequeue(out (Process source, string line) output))
             {
-                HandleOutputLine(line);
+                if (output.source == process)
+                {
+                    HandleOutputLine(output.line);
+                }
             }
-            while (errorLines.TryDequeue(out string line))
+            while (errorLines.TryDequeue(out (Process source, string line) error))
             {
-                recentErrors.Add(line);
+                if (error.source != process)
+                {
+                    continue;
+                }
+                recentErrors.Add(error.line);
                 if (recentErrors.Count > 8)
                 {
                     recentErrors.RemoveAt(0);
@@ -337,8 +391,18 @@ namespace SEE.Tools.AI
 
             if (Running)
             {
-                float elapsed = Time.realtimeSinceStartup - startedAt;
-                if (process.HasExited && outputLines.IsEmpty)
+                float now = Time.realtimeSinceStartup;
+                float elapsed = now - startedAt;
+                if (process.HasExited)
+                {
+                    exitedAt ??= now;
+                }
+                // The process may exit before the background thread has delivered its last
+                // output lines, which include the result. Only once the output has ended are
+                // all lines handled.
+                bool outputComplete = exitedAt.HasValue && outputLines.IsEmpty
+                                      && (outputEnded || now - exitedAt.Value > outputGraceSeconds);
+                if (outputComplete)
                 {
                     if (!gotResult)
                     {
@@ -351,12 +415,21 @@ namespace SEE.Tools.AI
                         DisposeProcess();
                     }
                 }
+                else if (gotResult)
+                {
+                    // Claude Code may still run after it has sent its answer (e.g. while its MCP
+                    // server shuts down); the answer is kept.
+                    if (now - resultAt > shutdownGraceSeconds)
+                    {
+                        StopProcess();
+                    }
+                }
                 else if (elapsed > TimeoutSeconds)
                 {
                     StopProcess();
                     Finish($"Stopped after {TimeoutSeconds} s without an answer.", error: true);
                 }
-                else if (!gotResult)
+                else
                 {
                     status = $"Claude is working… {elapsed:F0} s";
                 }
@@ -391,9 +464,12 @@ namespace SEE.Tools.AI
             string executable = FindClaude();
             if (executable == null)
             {
-                Finish("Claude Code was not found. Install its command-line tool "
-                       + "(https://docs.claude.com/en/docs/claude-code/setup), or set ClaudeExecutable on the "
-                       + $"{nameof(AskSeeWindow)} object to its full path.", error: true);
+                Finish("Claude Code was not found on this computer. Install it as described on "
+                       + "https://docs.claude.com/en/docs/claude-code/setup, then open a terminal, run 'claude', "
+                       + "type /login and sign in once. Then ask again; SEE does not need to be restarted. "
+                       + "(Installed in an unusual folder? In the Unity Editor, select the game object "
+                       + $"'{nameof(AskSeeWindow)}' under DontDestroyOnLoad in the Hierarchy while playing and "
+                       + "enter the full path of the program in 'Claude Executable'.)", error: true);
                 return;
             }
 
@@ -454,12 +530,26 @@ namespace SEE.Tools.AI
 
             try
             {
-                process = new() { StartInfo = startInfo };
-                process.OutputDataReceived += (_, e) => { if (e.Data != null) { outputLines.Enqueue(e.Data); } };
-                process.ErrorDataReceived += (_, e) => { if (e.Data != null) { errorLines.Enqueue(e.Data); } };
-                process.Start();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
+                Process started = new() { StartInfo = startInfo };
+                process = started;
+                outputEnded = false;
+                exitedAt = null;
+                started.OutputDataReceived += (_, e) =>
+                {
+                    if (e.Data != null)
+                    {
+                        outputLines.Enqueue((started, e.Data));
+                    }
+                    else if (process == started)
+                    {
+                        // Null marks the end of the output; a stopped earlier process must not report it.
+                        outputEnded = true;
+                    }
+                };
+                started.ErrorDataReceived += (_, e) => { if (e.Data != null) { errorLines.Enqueue((started, e.Data)); } };
+                started.Start();
+                started.BeginOutputReadLine();
+                started.BeginErrorReadLine();
 
                 // The question goes through standard input, so no quoting problems.
                 byte[] bytes = new UTF8Encoding(false).GetBytes(text);
@@ -522,6 +612,7 @@ namespace SEE.Tools.AI
 
                 case "result":
                     gotResult = true;
+                    resultAt = Time.realtimeSinceStartup;
                     sessionId = (string)message["session_id"] ?? sessionId;
                     string result = (string)message["result"] ?? "";
                     bool isError = (bool?)message["is_error"] ?? false;
@@ -574,15 +665,12 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Kills the running Claude Code process, if any, with the processes it started, and
-        /// closes open dialogs asking to run a program.
+        /// Kills the running Claude Code process, if any, with the processes it started (see
+        /// <see cref="KillProcessTree"/>), and closes open dialogs asking to run a program.
         /// </summary>
         /// <remarks>
         /// When Claude Code is killed, the see MCP server notices that its input ends, stops a
-        /// running probe and deletes the probe's copy. But on Windows, Claude Code may run inside
-        /// cmd.exe (see <see cref="ExecutableLocator.CommandLineFor"/>), and killing only that would
-        /// leave Claude, the MCP server and the probe running; then the whole process tree is
-        /// killed, and the next probe deletes the copy left behind.
+        /// running probe and deletes the probe's copy; a copy left behind is deleted by the next probe.
         /// </remarks>
         private void StopProcess()
         {
@@ -591,14 +679,7 @@ namespace SEE.Tools.AI
             {
                 if (process is { HasExited: false })
                 {
-                    if (Path.GetFileName(process.StartInfo.FileName).Equals("cmd.exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        KillTreeOnWindows(process.Id);
-                    }
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                    }
+                    KillProcessTree(process);
                 }
             }
             catch (Exception)
@@ -608,25 +689,60 @@ namespace SEE.Tools.AI
             DisposeProcess();
         }
 
-        /// <summary>Kills the process <paramref name="id"/> and all processes it started (Windows only).</summary>
-        /// <param name="id">The process id.</param>
-        private static void KillTreeOnWindows(int id)
+        /// <summary>
+        /// Kills <paramref name="target"/> and the processes it started. If <paramref name="target"/>
+        /// is only a wrapper, e.g. <c>cmd.exe</c> running the <c>claude.cmd</c> npm installs on
+        /// Windows (see <see cref="ExecutableLocator.CommandLineFor"/>) or a shell script given
+        /// as <see cref="ClaudeExecutable"/>, killing only the wrapper would leave Claude Code
+        /// running, so it would keep changing the city. The .NET profile Unity uses offers no
+        /// way to kill a process tree, so on Windows <c>taskkill /T</c> kills the whole tree;
+        /// elsewhere, <c>pkill -P</c> kills the direct children before <paramref name="target"/>
+        /// itself. Processes these children started (e.g. the MCP server) end on their own, as
+        /// their input is closed then. If that fails, only <paramref name="target"/> is killed.
+        /// </summary>
+        /// <param name="target">The process to kill.</param>
+        private static void KillProcessTree(Process target)
         {
+            bool windows = Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer;
             try
             {
-                string taskkillPath = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
-                using Process taskkill = Process.Start(new ProcessStartInfo(taskkillPath, $"/PID {id} /T /F")
+                if (windows)
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                });
-                taskkill?.WaitForExit(5000);
+                    string taskkill = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskkill.exe");
+                    if (RunKiller(taskkill, $"/T /F /PID {target.Id}") && target.WaitForExit(killTimeoutMilliseconds))
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    // The children must be killed first: once target is gone, they no longer
+                    // have it as parent, so pkill -P would not find them. pkill exits with 1
+                    // if there are no children, which is fine.
+                    RunKiller(File.Exists(unixPkill) ? unixPkill : "pkill", $"-KILL -P {target.Id}");
+                }
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[{nameof(AskSeeWindow)}] Could not stop the processes of Claude Code: {e.Message}\n");
+                Debug.LogWarning($"[{nameof(AskSeeWindow)}] Could not stop the processes started by Claude Code: {e.Message}\n");
+            }
+            target.Kill();
+
+            /// <summary>
+            /// Runs <paramref name="fileName"/> without a window and waits for it to end.
+            /// </summary>
+            /// <param name="fileName">The program that kills processes.</param>
+            /// <param name="arguments">Its arguments.</param>
+            /// <returns>Whether it ended within <see cref="killTimeoutMilliseconds"/>.</returns>
+            static bool RunKiller(string fileName, string arguments)
+            {
+                ProcessStartInfo startInfo = new(fileName, arguments)
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using Process killer = Process.Start(startInfo);
+                return killer != null && killer.WaitForExit(killTimeoutMilliseconds);
             }
         }
 
@@ -808,7 +924,7 @@ namespace SEE.Tools.AI
             bool typing = GUI.GetNameOfFocusedControl() == fieldName;
             if (question.Length == 0 && current.type == EventType.Repaint)
             {
-                // Grey hint inside the empty field, like a search box.
+                // Gray hint inside the empty field, like a search box.
                 Rect hintRect = new(fieldRect.x + fieldStyle.padding.left + 2, fieldRect.y + fieldStyle.padding.top,
                                     fieldRect.width - fieldStyle.padding.horizontal, fieldRect.height - fieldStyle.padding.vertical);
                 GUI.Label(hintRect, typing ? "Type your question here and press Enter" : "Click here to type a question",
@@ -879,7 +995,7 @@ namespace SEE.Tools.AI
             if (!CommandServerRunning)
             {
                 GUILayout.Label($"! SEE's command server is not listening (port {AgentCommandServer.DefaultPort}), "
-                                + "so Claude can answer but cannot highlight buildings. It retries every 2 s; "
+                                + "so Claude can answer but cannot highlight game nodes. It retries every 2 s; "
                                 + "see the Console for the reason.", warningStyle);
             }
 
@@ -1080,12 +1196,12 @@ namespace SEE.Tools.AI
             SetBackground(errorAnswerStyle, new(0.25f, 0.14f, 0.12f), new(1f, 0.75f, 0.6f));
 
             /// <summary>
-            /// Gives all states of <paramref name="style"/> the same background and text colour,
+            /// Gives all states of <paramref name="style"/> the same background and text color,
             /// so it looks the same whether or not it has keyboard focus or is "on".
             /// </summary>
             /// <param name="style">The style to change.</param>
-            /// <param name="background">Background colour.</param>
-            /// <param name="textColor">Text colour.</param>
+            /// <param name="background">Background color.</param>
+            /// <param name="textColor">Text color.</param>
             void SetBackground(GUIStyle style, Color background, Color textColor)
             {
                 Texture2D texture = Solid(background);
@@ -1101,7 +1217,7 @@ namespace SEE.Tools.AI
             /// Creates a texture of one pixel in <paramref name="color"/> and remembers it in
             /// <see cref="textures"/>, so that it is destroyed with the box.
             /// </summary>
-            /// <param name="color">Colour of the texture.</param>
+            /// <param name="color">Color of the texture.</param>
             /// <returns>The new texture.</returns>
             Texture2D Solid(Color color)
             {
