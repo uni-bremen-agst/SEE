@@ -1,10 +1,12 @@
 using System;
+using System.IO;
 using System.Linq;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using MoreLinq;
 using SEE.Tools.LSP;
 using SEE.Extensions;
+using SEE.GraphElementRefs;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -260,7 +262,7 @@ namespace SEE.UI.Window.CodeWindow
             if (!string.IsNullOrEmpty(codeValues.Path))
             {
                 receivedVisibleLine = codeValues.VisibleLine;
-                EnterFromFileAsync(codeValues.Path).ContinueWith(ScrollToReceivedLine).Forget();
+                EnterFromFileAsync(LocalPath(codeValues.Path)).ContinueWith(ScrollToReceivedLine).Forget();
             }
             else if (!string.IsNullOrEmpty(codeValues.Text))
             {
@@ -281,6 +283,28 @@ namespace SEE.UI.Window.CodeWindow
                     ScrolledVisibleLine = receivedVisibleLine;
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns the path of the local player's copy of the file another player shows in a code window.
+        /// The source code of the two players may be located in different directories.
+        ///
+        /// A code window opened from a code city shows the source file of the graph element it is attached to.
+        /// Hence, the path is determined by the local player's graph element. The received path is used only
+        /// if there is no such graph element (e.g., for windows opened by the debugger) or if only the
+        /// file at the received path exists.
+        /// </summary>
+        /// <param name="receivedPath">The absolute path of the file on the machine of the other player.</param>
+        /// <returns>The path of the file to be shown; the file does not necessarily exist.</returns>
+        private string LocalPath(string receivedPath)
+        {
+            if (!TryGetComponent(out GraphElementRef graphElementRef)
+                || graphElementRef.Elem is not { Filename: not null, Directory: not null } graphElement)
+            {
+                return receivedPath;
+            }
+            string localPath = graphElement.AbsolutePlatformPath();
+            return !File.Exists(localPath) && File.Exists(receivedPath) ? receivedPath : localPath;
         }
 
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
@@ -331,6 +355,7 @@ namespace SEE.UI.Window.CodeWindow
             /// Path to the file displayed in the code window. May be null, in which case <see cref="Text"/> is not
             /// null.
             /// </summary>
+            /// <remarks>This is an absolute path on the machine of the player who sent this value object.</remarks>
             [field: SerializeField]
             public string Path { get; private set; }
 
