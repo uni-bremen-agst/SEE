@@ -434,6 +434,42 @@ class RunTest(unittest.TestCase):
         self.assertEqual(answer["copy"], "git clone")
         self.assertEqual(os.listdir(ran), [], "a program of the project's git configuration ran")
 
+    def test_index_entries_outside_the_repository_are_not_copied(self):
+        # The index of a project from someone else may name paths outside the repository or in .git;
+        # git lists them as they are. They must neither be read nor written outside the copy.
+        import hashlib
+        import struct
+        self.make_repository()
+        with open(os.path.join(self.folder, "payload.txt"), "w", encoding="utf-8") as stream:
+            stream.write("evil\n")
+        os.makedirs(os.path.join(self.folder, ".git", "x"), exist_ok=True)
+        names = [b"../payload.txt", b"../../see-probe-escape.txt", b".git/config", b".GIT/x/y", b"app.py"]
+        blob = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "app.py"], check=True,
+                              capture_output=True).stdout.strip().decode()
+        entries = b""
+        for name in sorted(names):
+            entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes.fromhex(blob)
+            entry += struct.pack(">H", len(name)) + name
+            entries += entry + b"\0" * (8 - len(entry) % 8)
+        data = b"DIRC" + struct.pack(">II", 2, len(names)) + entries
+        with open(os.path.join(self.folder, ".git", "index"), "wb") as stream:
+            stream.write(data + hashlib.sha1(data).digest())
+        listed = subprocess.run(["git", "-C", self.folder, "ls-files"], capture_output=True, text=True).stdout
+        self.assertIn("../payload.txt", listed)  # git really lists such names
+
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            repository = os.path.join(copy.temp, "repo")
+            self.assertTrue(os.path.exists(os.path.join(repository, "app.py")))
+            self.assertFalse(os.path.exists(os.path.join(copy.temp, "payload.txt")))  # repo/../payload.txt
+            self.assertFalse(os.path.exists(os.path.join(os.path.dirname(copy.temp), "see-probe-escape.txt")))
+            with open(os.path.join(repository, ".git", "config"), encoding="utf-8") as stream:
+                self.assertNotIn("evil", stream.read())
+            self.assertEqual(len([n for n in copy.notes if "no path inside the repository" in n]), 4, copy.notes)
+        finally:
+            copy.close()
+
     def test_git_commands_in_the_copy_do_not_change_the_users_repository(self):
         run_git = self.make_repository()
         tags, branches, config = run_git("tag"), run_git("branch", "--list"), run_git("config", "--local", "--list")
