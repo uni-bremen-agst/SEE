@@ -191,7 +191,10 @@ namespace SEE.Tools.AI
                 string text = RunConfirmation.Describe("probe_run", "dotnet" + invisible + "run", copy, null,
                     new List<RunConfirmation.InsertedCode> { new("a" + invisible + ".cs", 1, new[] { "x" + invisible }) },
                     60, true);
-                Assert.That(text.Replace("<\u200B/", ""), Does.Not.Contain(invisible), code);
+                // Ordinal: Unity's NUnit compares culture-sensitively, where an ignorable character
+                // such as U+200C is found in every string.
+                Assert.That(text.Replace("<\u200B/", "").IndexOf(invisible, System.StringComparison.Ordinal),
+                            Is.EqualTo(-1), code);
             }
             Assert.That(RunConfirmation.ShowInvisible("a" + new string('\u00A0', 40) + "b"), Is.EqualTo("a[40 x U+00A0]b"));
             Assert.That(RunConfirmation.ShowInvisible("\uD800x"), Is.EqualTo("[U+D800]x"));  // a lone surrogate
