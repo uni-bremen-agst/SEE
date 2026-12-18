@@ -162,6 +162,13 @@ namespace SEE.Game.Avatars
         private readonly object _lock = new();
 
         /// <summary>
+        /// Synchronization object used to ensure thread-safe access to <see cref="currentTextureFrame">
+        /// and <see cref="nextTextureFrame">. All reads and modifications of these results must be protected
+        /// using this lock to avoid race conditions.
+        /// </summary>
+        private readonly object _frameStateLock = new();
+
+        /// <summary>
         /// A list of timestamps from MediaPipe callbacks used by One Euro Filter
         /// to compute sampling period of the signal.
         /// </summary>
@@ -219,6 +226,16 @@ namespace SEE.Game.Avatars
         /// Indicates whether new webcamera texture was read into <see cref="currentTextureFrame"/>.
         /// </summary>
         private bool isNewWebcamTextureAvailable = false;
+
+        /// <summary>
+        /// Indicates whether the Pose Landmarker is currently processing the <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isPoseLandmarkerBusy = false;
+
+        /// <summary>
+        /// Indicates whether the Gesture Recognizer is currently processing the <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isGestureRecognizerBusy = false;
 
         /// <summary>
         /// Tracks the number of frames in which no pose landmarks are detected by MediaPipe.
@@ -321,12 +338,28 @@ namespace SEE.Game.Avatars
                     // If the avatar's hands are already in the starting position and ready for animation.
                     if (HandsAnimator.BringHandsToStartPositions())
                     {
-                        if (!isWebcamTextureReadbackPending && webCamTexture.didUpdateThisFrame)
+                        if (!isWebcamTextureReadbackPending
+                            && !isNewWebcamTextureAvailable
+                            && webCamTexture.didUpdateThisFrame)
                         {
                             StartCoroutine(ReadWebcamTexture());
                         }
 
-                        if (isNewWebcamTextureAvailable)
+                        bool shouldSubmitImageToMediapipe = false;
+
+                        lock (_frameStateLock)
+                        {
+                            if (isNewWebcamTextureAvailable && !isPoseLandmarkerBusy && !isGestureRecognizerBusy)
+                            {
+                                (nextTextureFrame, currentTextureFrame) = (currentTextureFrame, nextTextureFrame);
+                                isPoseLandmarkerBusy = true;
+                                shouldSubmitImageToMediapipe = true;
+                                lock (_frameStateLock)
+                                isNewWebcamTextureAvailable = false;
+                            }
+                        }
+
+                        if (shouldSubmitImageToMediapipe)
                         {
                             Mediapipe.Image poseLandmarkerImage = currentTextureFrame.BuildCPUImage();
                             poseLandmarker.DetectAsync(poseLandmarkerImage, stopwatch.ElapsedMilliseconds);
@@ -412,9 +445,8 @@ namespace SEE.Game.Avatars
                             // Changing positions of the hands.
                             HandsAnimator.SolveHandsPositions(snapshotResultPoseLandmarker, samplingTimesPoseLandmarkerSnapshot);
 
-                            if (isNewWebcamTextureAvailable)
+                            if (shouldSubmitImageToMediapipe)
                             {
-                                isNewWebcamTextureAvailable = false;
 
                                 Mediapipe.Image imageForGestureRecognizer = currentTextureFrame.BuildCPUImage();
                                 gestureRecognizer.RecognizeAsync(imageForGestureRecognizer, stopwatch.ElapsedMilliseconds);
@@ -520,9 +552,11 @@ namespace SEE.Game.Avatars
                 yield break;
             }
 
-            (nextTextureFrame, currentTextureFrame) = (currentTextureFrame, nextTextureFrame);
-            isWebcamTextureReadbackPending = false;
-            isNewWebcamTextureAvailable = true;
+            lock (_frameStateLock)
+            {
+                isWebcamTextureReadbackPending = false;
+                isNewWebcamTextureAvailable = true;
+            }
         }
 
         /// <summary>
@@ -572,6 +606,11 @@ namespace SEE.Game.Avatars
                                 samplingTimesPoseLandmarker.RemoveAt(0);
                             }
                         }
+
+                        lock (_frameStateLock)
+                        {
+                            isPoseLandmarkerBusy = false;
+                        }
                     });
 
                 poseLandmarker = PoseLandmarker.CreateFromOptions(poseLandmarkerOptions);
@@ -598,6 +637,11 @@ namespace SEE.Game.Avatars
                           {
                               samplingTimesGestureRecognizer.RemoveAt(0);
                           }
+                      }
+
+                      lock (_frameStateLock)
+                      {
+                          isGestureRecognizerBusy = false;
                       }
                   },
                   numHands: 2);
