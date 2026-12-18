@@ -643,7 +643,8 @@ class DisposableCopy:
     If the project lies in a git repository with at least one commit and git does not ignore
     it, the copy is a separate repository: a shared clone of HEAD (it reads the user's objects,
     but writes its own), without remote and without checkout, filled with the user's files as
-    they are (tracked, changed and untracked; not the ignored ones). It is not linked to the
+    they are (tracked, changed and untracked; not the ignored ones; files outside a sparse
+    checkout as in git's index). It is not linked to the
     user's .git, so tags, branches, configuration or stashes that the command writes stay in the
     copy. Otherwise (and for projects outside git) the folder is copied, and why is given in notes.
     Files that git ignores (e.g. restored packages, bin, obj) are not copied; the command must
@@ -722,10 +723,15 @@ class DisposableCopy:
 
         # The files as the user has them: tracked ones (deleted ones are missing and skipped),
         # submodules as they are checked out, and untracked ones that git does not ignore.
+        # Files outside a sparse checkout (skip-worktree) are not missing: they come from the index.
         index = self._git(self.top, "ls-files", "--stage", "-z").stdout
+        tagged = self._git(self.top, "ls-files", "-t", "-z").stdout.decode("utf-8", "surrogateescape").split("\0")
+        not_checked_out = {entry[2:] for entry in tagged if entry.startswith("S ")}
         submodules = set()
         names = set()
         blobs = {}  # the blob in the index of each tracked file without merge conflict
+        sparse = {}  # the blob of each file outside the sparse checkout that the user's folder lacks
+        executable = set()
         for entry in filter(None, index.decode("utf-8", "surrogateescape").split("\0")):
             mode, _, rest = entry.partition(" ")
             info, name = rest.split("\t", 1)
@@ -734,12 +740,18 @@ class DisposableCopy:
                 continue
             names.add(name)
             blob, stage = info.split(" ")
-            if stage == "0" and plain_name(name) and os.path.lexists(os.path.join(self.top, name)):
+            if stage != "0" or not plain_name(name):
+                continue
+            if os.path.lexists(os.path.join(self.top, name)):
                 blobs[name] = blob
+            elif name in not_checked_out and mode in ("100644", "100755"):
+                sparse[name] = blob
+                if mode == "100755":
+                    executable.add(name)
         untracked = self._git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
         names.update(filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")))
         lfs = self._lfs_files(sorted(blobs))
-        for name in sorted(names - submodules - lfs):
+        for name in sorted(names - submodules - lfs - set(sparse)):
             self._copy_into_clone(name)
         for name in sorted(submodules):
             self._copy_into_clone(name, submodule=True)
@@ -747,6 +759,10 @@ class DisposableCopy:
         if written:
             self.notes.append(f"{written} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
                               "index), not with their content.")
+        written = self._write_blobs(sparse, executable) if sparse else 0
+        if written:
+            self.notes.append(f"{written} file(s) outside the sparse checkout (not in the project folder) were copied "
+                              "from git's index, as committed or staged, without line-ending conversion or filters.")
 
     def _lfs_files(self, names):
         """The names (tracked files) that Git LFS handles (attribute filter=lfs).
@@ -760,11 +776,12 @@ class DisposableCopy:
         fields = answer.decode("utf-8", "surrogateescape").split("\0")
         return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] == "lfs"}
 
-    def _write_blobs(self, blobs):
+    def _write_blobs(self, blobs, executable=()):
         """Writes each blob (name: object id) of the user's repository into the clone as file name.
 
         git cat-file --batch writes the objects as they are stored; it runs no filter. A blob that
-        is missing is replaced by the user's file. Returns the number of blobs written.
+        is missing is replaced by the user's file. The files named in executable get execute
+        permission. Returns the number of blobs written.
         """
         order = sorted(blobs)
         written = 0
@@ -784,6 +801,8 @@ class DisposableCopy:
             target = self._target(name)
             if target is not None and self._create_file(name, target, content=content):
                 written += 1
+                if name in executable:
+                    os.chmod(target, os.stat(target).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return written
 
     def _target(self, name):

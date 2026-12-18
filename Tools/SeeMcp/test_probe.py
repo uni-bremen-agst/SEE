@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -451,6 +452,31 @@ class RunTest(unittest.TestCase):
             with open(os.path.join(copy.temp, "repo", "app.py"), encoding="utf-8", newline="") as stream:
                 self.assertEqual(stream.read(), PROGRAM)
             self.assertTrue(any("Git LFS" in note for note in copy.notes), copy.notes)
+        finally:
+            copy.close()
+
+    def test_files_outside_a_sparse_checkout_come_from_the_index(self):
+        # git sparse-checkout removes the other files from the folder; the copy lacked them without a word.
+        run_git = self.make_repository()
+        os.makedirs(os.path.join(self.folder, "other"))
+        with open(os.path.join(self.folder, "other", "lib.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("VALUE = 7\n")
+        with open(os.path.join(self.folder, "other", "run.sh"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("echo hi\n")
+        os.chmod(os.path.join(self.folder, "other", "run.sh"), 0o755)  # else git keeps it as a changed file
+        run_git("add", "other")
+        run_git("update-index", "--chmod=+x", "other/run.sh")  # on Windows, where git ignores the mode
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "other")
+        run_git("sparse-checkout", "set", "--no-cone", "/app.py")
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "other", "lib.py")))  # older git keeps the folder
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            with open(os.path.join(copy.root, "other", "lib.py"), encoding="utf-8", newline="") as stream:
+                self.assertEqual(stream.read(), "VALUE = 7\n")
+            if os.name != "nt":
+                self.assertTrue(os.stat(os.path.join(copy.root, "other", "run.sh")).st_mode & stat.S_IXUSR)
+            self.assertTrue(any("2 file(s) outside the sparse checkout" in note for note in copy.notes), copy.notes)
         finally:
             copy.close()
 
