@@ -163,22 +163,6 @@ namespace SEE.UI.Window.DrawableManagerWindow
             // Nothing needs to be done.
         }
 
-        protected override void InitializeFromValueObject(WindowValues valueObject)
-        {
-            // TODO: Should tree windows be sent over the network?
-            throw new NotImplementedException();
-        }
-
-        public override void UpdateFromNetworkValueObject(WindowValues valueObject)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override WindowValues ToValueObject()
-        {
-            throw new NotImplementedException();
-        }
-
         public void OnCompleted()
         {
             Destroyer.Destroy(this);

@@ -72,13 +72,15 @@ namespace SEE.Controls.ReversibleActions
         /// attached to it, that CodeWindow will be returned. Otherwise a new CodeWindow
         /// will be attached to the gameObject associated with graphElementRef and returned.
         /// The title for the newly created CodeWindow will be GetName(graphElement).
+        /// CodeWindows re-created from those of other players are ignored.
         /// </summary>
         /// <param name="graphElementRef">The graph element to get the CodeWindow for.</param>
         /// <param name="filename">The filename to use for the CodeWindow title.</param>
         private static CodeWindow GetOrCreateCodeWindow(GraphElementRef graphElementRef, string filename)
         {
             // Create new window for active selection, or use existing one
-            if (!graphElementRef.TryGetComponent(out CodeWindow codeWindow))
+            CodeWindow codeWindow = graphElementRef.GetComponents<CodeWindow>().FirstOrDefault(window => !window.IsRemote);
+            if (codeWindow == null)
             {
                 codeWindow = graphElementRef.gameObject.AddComponent<CodeWindow>();
 

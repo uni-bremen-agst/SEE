@@ -109,17 +109,8 @@ namespace SEE.Controls.Players
         /// <param name="valueObject">
         /// The serialized window-space values received from the network.
         /// </param>
-        /// <exception cref="InvalidOperationException">
-        /// Thrown if an active window is indicated but its serialized
-        /// values are missing or the corresponding window cannot be found.
-        /// </exception>
         public void UpdateSpaceFromValueObject(string playerName, WindowSpace.WindowSpaceValues valueObject)
         {
-            if (valueObject.HasActiveWindow && valueObject.ActiveWindow == null)
-            {
-                throw new InvalidOperationException("The received window space has no active window values.");
-            }
-
             if (!windowSpaces.ContainsKey(playerName))
             {
                 windowSpaces[playerName] = WindowSpace.FromValueObject(valueObject, gameObject);
@@ -141,7 +132,7 @@ namespace SEE.Controls.Players
                     if (windowSpaces[playerName].Windows.All(x => windowValue.Title != x.Title))
                     {
                         // Window is new and has to be re-created
-                        BaseWindow window = BaseWindow.FromValueObject<BaseWindow>(windowValue);
+                        BaseWindow window = BaseWindow.FromValueObject(windowValue, gameObject);
                         windowSpaces[playerName].AddWindow(window);
                         // Only enable window if space is enabled as well
                         window.enabled = windowSpaces[playerName].enabled;
@@ -160,15 +151,7 @@ namespace SEE.Controls.Players
                 closedWindows.ForEach(x => windowSpaces[playerName].CloseWindow(x));
 
                 // Set the active window, including an explicitly empty state.
-                if (!valueObject.HasActiveWindow)
-                {
-                    windowSpaces[playerName].ActiveWindow = null;
-                }
-                else if (windowSpaces[playerName].ActiveWindow == null
-                         || windowSpaces[playerName].ActiveWindow.Title != valueObject.ActiveWindow.Title)
-                {
-                    windowSpaces[playerName].ActiveWindow = windowSpaces[playerName].Windows.First(x => x.Title == valueObject.ActiveWindow.Title);
-                }
+                windowSpaces[playerName].ActiveWindow = windowSpaces[playerName].FindActiveWindow(valueObject);
             }
         }
 
