@@ -603,6 +603,39 @@ def plain_name(name):
     return True
 
 
+def is_junction(path):
+    """Whether path is a Windows junction (a mount point; os.path.islink is false for it)."""
+    check = getattr(os.path, "isjunction", None)  # Python 3.12
+    if check is not None:
+        return check(path)
+    try:
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
+def copy_folder(source, target, notes, shown=None):
+    """Copies the folder source to target like shutil.copytree with symlinks=True, without
+    SKIPPED_DIRECTORIES and without junctions.
+
+    A junction is not followed: shutil.copytree would copy what it leads to (maybe a big
+    folder elsewhere, or a folder containing the copy, which never ends); it is left out with
+    a note. shown: how source is named in the notes (default: source).
+    """
+    shown = shown or source
+
+    def ignore(folder, names):
+        skipped = set(shutil.ignore_patterns(*SKIPPED_DIRECTORIES)(folder, names))
+        for name in names:
+            if name not in skipped and is_junction(os.path.join(folder, name)):
+                skipped.add(name)
+                relative = os.path.relpath(os.path.join(folder, name), source)
+                notes.append(f"The junction '{os.path.join(shown, relative)}' was not copied: it leads to another "
+                             "folder, which is not copied.")
+        return skipped
+    shutil.copytree(source, target, symlinks=True, ignore=ignore)
+
+
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
@@ -650,8 +683,7 @@ class DisposableCopy:
                     self.notes.append(f"The project was copied as a folder, not as a git clone: {why_not}")
                 self.kind = "directory copy"
                 self.root = os.path.join(self.temp, "copy")
-                shutil.copytree(self.project_root, self.root, symlinks=True,
-                                ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+                copy_folder(self.project_root, self.root, self.notes, shown=".")
         except BaseException:
             self.close()
             raise
@@ -808,8 +840,8 @@ class DisposableCopy:
         """Copies the file, link or folder name (relative to the repository) into the clone.
 
         A folder is an untracked nested repository (git lists it, not its files) or a submodule:
-        it is copied without its .git. A link is copied as a link, also if its target is missing.
-        Nothing is copied where _target refuses.
+        it is copied without its .git and without junctions (see copy_folder). A link is copied as
+        a link, also if its target is missing. Nothing is copied where _target refuses.
         """
         target = self._target(name)
         if target is None:
@@ -821,10 +853,12 @@ class DisposableCopy:
                 os.symlink(os.readlink(source), target, target_is_directory=os.path.isdir(source))
             except OSError as error:  # e.g. no right to create links on Windows
                 self.notes.append(f"The link '{name}' was not copied: {error}")
+        elif is_junction(source):
+            self.notes.append(f"The junction '{name}' was not copied: it leads to another folder, which is not copied.")
         elif os.path.isdir(source):
             if submodule and not os.listdir(source):
                 self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
-            shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+            copy_folder(source, target, self.notes, shown=name.rstrip("/"))
         elif os.path.exists(source):
             self._create_file(name, target, source=source)
         elif submodule:

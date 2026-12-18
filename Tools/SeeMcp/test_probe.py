@@ -610,6 +610,27 @@ class RunTest(unittest.TestCase):
         finally:
             copy.close()
 
+    @unittest.skipUnless(os.name == "nt", "junctions exist only on Windows")
+    def test_junctions_are_not_followed_when_folders_are_copied(self):
+        # shutil.copytree follows junctions (os.path.islink is false for them): it copied whatever they lead
+        # to, maybe a big folder elsewhere, or the project itself, which never ends.
+        import _winapi
+        elsewhere = tempfile.mkdtemp(prefix="see-probe-elsewhere-")
+        self.addCleanup(probe.remove_tree, elsewhere)
+        with open(os.path.join(elsewhere, "huge.dat"), "w", encoding="utf-8") as stream:
+            stream.write("big")
+        _winapi.CreateJunction(elsewhere, os.path.join(self.folder, "linked"))
+        _winapi.CreateJunction(self.folder, os.path.join(self.folder, "loop"))
+        copy = probe.DisposableCopy(self.folder)  # no git: a directory copy
+        try:
+            self.assertEqual(copy.kind, "directory copy")
+            self.assertTrue(os.path.exists(os.path.join(copy.root, "app.py")))
+            self.assertFalse(os.path.lexists(os.path.join(copy.root, "linked")))
+            self.assertFalse(os.path.lexists(os.path.join(copy.root, "loop")))
+            self.assertEqual(len([n for n in copy.notes if n.startswith("The junction")]), 2, copy.notes)
+        finally:
+            copy.close()
+
     def test_git_commands_in_the_copy_do_not_change_the_users_repository(self):
         run_git = self.make_repository()
         tags, branches, config = run_git("tag"), run_git("branch", "--list"), run_git("config", "--local", "--list")
