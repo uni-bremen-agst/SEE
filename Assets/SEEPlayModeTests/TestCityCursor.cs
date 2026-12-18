@@ -1,17 +1,17 @@
 ﻿
+using NUnit.Framework;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-using NUnit.Framework;
-using SEE.Controls;
+using UnityEngine;
+using UnityEngine.TestTools;
 using SEE.Controls.Interactables;
 using SEE.Game;
 using SEE.Game.City;
 using SEE.GraphElementRefs;
 using SEE.Graphs;
 using SEE.UI;
-using UnityEngine;
-using UnityEngine.TestTools;
+using SEE.Utils;
 
 namespace SEE.Gizmos
 {
@@ -322,6 +322,172 @@ namespace SEE.Gizmos
 
             Assert.That(secondCursor.Cursor.GetFocusses(), Is.Empty);
             AssertNoTracking(secondCursor);
+        }
+
+        /// <summary>
+        /// Verifies that a registered graph node can be resolved through the interaction lookup used by net actions.
+        /// </summary>
+        /// <returns>An enumerator waiting for city initialization.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator RegisteredNodeCanBeResolvedAsInteractable()
+        {
+            EnsureCamera();
+            SEECity city = CreateCity("Interaction Lookup City");
+            yield return null;
+
+            Graph graph = new("InteractionLookupGraph");
+            AssignGraph(city, graph);
+            Node node = new() { ID = "InteractionLookupNode" };
+            graph.AddNode(node);
+            InteractableGraphElement interactable = CreateNode(city, node);
+            GameObject nodeObject = interactable.gameObject;
+
+            GraphElementIDMap.Add(nodeObject);
+            try
+            {
+                Assert.That(GraphElementIDMap.Find(node.ID), Is.SameAs(nodeObject));
+                Assert.That(InteractableObject.Get(node.ID), Is.SameAs(interactable));
+            }
+            finally
+            {
+                GraphElementIDMap.Remove(nodeObject);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that replacing a graph node before deferred destruction completes preserves interaction lookup.
+        /// </summary>
+        /// <returns>An enumerator waiting for initialization and node destruction.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator ReplacedNodePreservesInteractionRegistration()
+        {
+            EnsureCamera();
+            SEECity city = CreateCity("Interaction Replacement City");
+            yield return null;
+
+            Graph graph = new("InteractionReplacementGraph");
+            AssignGraph(city, graph);
+            Node node = new() { ID = "InteractionReplacementNode" };
+            graph.AddNode(node);
+
+            InteractableGraphElement original = CreateNode(city, node);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was not created.");
+            }
+
+            GraphElementIDMap.Add(original.gameObject);
+            try
+            {
+                Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
+
+                Destroyer.Destroy(original.gameObject);
+                Assert.That(original != null, Is.True, "Destruction must still be deferred.");
+                Assert.That(GraphElementIDMap.Find(node.ID), Is.Null);
+
+                GameObject replacementObject = new(node.ID) { tag = Tags.Node };
+                createdObjects.Add(replacementObject);
+                replacementObject.transform.SetParent(city.transform, false);
+                replacementObject.AddComponent<NodeRef>().Value = node;
+                GraphElementIDMap.Add(replacementObject);
+                InteractableGraphElement replacement = replacementObject.AddComponent<InteractableGraphElement>();
+
+                yield return null;
+
+                Assert.That(original == null, Is.True);
+                Assert.That(GraphElementIDMap.Find(node.ID), Is.SameAs(replacementObject));
+                Assert.That(InteractableObject.Get(node.ID), Is.SameAs(replacement),
+                            "The replacement node lost its interaction registration.");
+
+                Destroyer.Destroy(replacementObject);
+                yield return null;
+
+                Assert.That(replacement == null, Is.True);
+                Assert.That(InteractableObject.Get(node.ID), Is.Null);
+            }
+            finally
+            {
+                GameObject registered = GraphElementIDMap.Find(node.ID);
+                if (registered != null)
+                {
+                    GraphElementIDMap.Remove(registered);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a live interactable cannot be replaced by another component with the same ID.
+        /// Destroying the rejected duplicate must not remove the original registration.
+        /// </summary>
+        /// <returns>An enumerator waiting for city initialization and node destruction.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator LiveDuplicatePreservesOriginalInteractionRegistration()
+        {
+            EnsureCamera();
+            SEECity city = CreateCity("Interaction Duplicate City");
+            yield return null;
+
+            Graph graph = new("InteractionDuplicateGraph");
+            AssignGraph(city, graph);
+            Node node = new() { ID = "InteractionDuplicateNode" };
+            graph.AddNode(node);
+
+            InteractableGraphElement original = CreateNode(city, node);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was not created.");
+            }
+
+            Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
+
+            LogAssert.Expect(LogType.Warning, $"An interactable with ID '{node.ID}' is already registered.\n");
+            InteractableGraphElement duplicate = CreateNode(city, node);
+            if (duplicate == null)
+            {
+                throw new AssertionException("The duplicate node was not created.");
+            }
+
+            Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
+
+            Object.Destroy(duplicate.gameObject);
+            yield return null;
+
+            Assert.That(duplicate == null, Is.True);
+            if (original == null)
+            {
+                throw new AssertionException("The original node was destroyed with the duplicate.");
+            }
+            Assert.That(InteractableObject.Get(node.ID), Is.SameAs(original));
+
+            Object.Destroy(original.gameObject);
+            yield return null;
+
+            Assert.That(original == null, Is.True);
+            Assert.That(InteractableObject.Get(node.ID), Is.Null);
+        }
+
+        /// <summary>
+        /// Verifies that an author is registered independently of the graph element map and removed on destruction.
+        /// </summary>
+        /// <returns>An enumerator waiting for destruction of the author component.</returns>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator AuthorInteractionLookupIsClearedOnDestroy()
+        {
+            const string id = "InteractionLookupAuthor";
+            GameObject authorObject = new(id);
+            createdObjects.Add(authorObject);
+            InteractableAuthor author = authorObject.AddComponent<InteractableAuthor>();
+            Assert.That(InteractableObject.Get(id), Is.SameAs(author));
+
+            Object.Destroy(authorObject);
+            yield return null;
+
+            Assert.That(author == null, Is.True);
+            Assert.That(InteractableObject.Get(id), Is.Null);
         }
 
         /// <summary>

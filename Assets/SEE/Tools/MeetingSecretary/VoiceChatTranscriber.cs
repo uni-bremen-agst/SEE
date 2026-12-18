@@ -566,7 +566,7 @@ namespace SEE.Tools.MeetingSecretary
             {
                 return false;
             }
-            ActionNetwork actionNetwork = Net.Network.ActionNetworkInst.Value;
+            ActionNetwork actionNetwork = Net.Network.ActionNetworkInst;
             return actionNetwork != null && actionNetwork.IsSpawned;
         }
 
