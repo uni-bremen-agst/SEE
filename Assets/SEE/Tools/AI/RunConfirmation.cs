@@ -2,6 +2,7 @@
 using Cysharp.Threading.Tasks;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -27,6 +28,8 @@ namespace SEE.Tools.AI
     /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
     /// is not run. Only one dialog is shown at a time: a second request waits until the first
     /// dialog is closed, so a click meant for one dialog cannot land on another.
+    /// A summary above the command names its length, the inserted code and its red parts, so
+    /// that what matters is seen even if the rest must be scrolled to.
     /// </summary>
     internal static class RunConfirmation
     {
@@ -241,9 +244,10 @@ namespace SEE.Tools.AI
                 .Append(hasCode ? "this command and the code it inserts" : "this command").Append(".\n")
                 .Append($"<color={warningColor}><b>They run with your user rights: they can read, change or delete "
                         + "any of your files, not only the copy, and use the network. Click Run only if you "
-                        + "understand all of it.</b></color>\n\n")
-                .Append("Command:\n<b>")
-                .Append(Highlight(command, workingDirectory, windows, out bool risky))
+                        + "understand all of it.</b></color>\n\n");
+            string highlighted = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts);
+            text.Append(Summary(command, insertedCode, redParts)).Append("\n\n")
+                .Append("Command:\n<b>").Append(highlighted)
                 .Append("</b>\n\nin ").Append(Plain(Visible(workingDirectory ?? "")));
             if (!string.IsNullOrEmpty(copyOf))
             {
@@ -261,13 +265,47 @@ namespace SEE.Tools.AI
                     }
                 }
             }
-            text.Append("\n\n");
-            if (risky)
+            text.Append($"\n\nWithout an answer within {timeoutSeconds} s, nothing is run.");
+            return text.ToString();
+        }
+
+        /// <summary>The most red parts <see cref="Summary"/> lists.</summary>
+        private const int maxListedRedParts = 10;
+
+        /// <summary>
+        /// A summary shown above the command, so that what matters is on the first screen even if
+        /// the rest must be scrolled to: how long the command is, how much code is inserted, and
+        /// the red parts of the command (each once, at most <see cref="maxListedRedParts"/>).
+        /// </summary>
+        /// <param name="command">The command.</param>
+        /// <param name="insertedCode">The inserted code, or null.</param>
+        /// <param name="redParts">The red parts of the command (see <see cref="HighlightRedParts"/>).</param>
+        /// <returns>The rich text of the summary.</returns>
+        internal static string Summary(string command, IReadOnlyList<InsertedCode> insertedCode, IReadOnlyList<string> redParts)
+        {
+            int length = (command ?? "").Length;
+            StringBuilder text = new($"<b>In short:</b> a command of {length} character{(length == 1 ? "" : "s")}");
+            int places = insertedCode?.Count(code => code.Expressions.Count > 0) ?? 0;
+            if (places > 0)
             {
-                text.Append($"<color={riskColor}>Red</color> marks parts of the command that often reach outside "
-                            + "the copy; parts that are not red are not necessarily safe. ");
+                int expressions = insertedCode.Sum(code => code.Expressions.Count);
+                text.Append($", and {expressions} inserted expression{(expressions == 1 ? "" : "s")} at {places} "
+                            + $"place{(places == 1 ? "" : "s")}");
             }
-            text.Append($"Without an answer within {timeoutSeconds} s, nothing is run.");
+            text.Append('.');
+            List<string> distinct = redParts.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (distinct.Count > 0)
+            {
+                text.Append($" Red parts of the command (scroll to see each in place): ")
+                    .Append(string.Join(", ", distinct.Take(maxListedRedParts)
+                                                      .Select(red => $"<color={riskColor}>{Plain(red)}</color>")));
+                if (distinct.Count > maxListedRedParts)
+                {
+                    text.Append($" and {distinct.Count - maxListedRedParts} more");
+                }
+                text.Append($". <color={riskColor}>Red</color> marks parts that often reach outside the copy; parts "
+                            + "that are not red are not necessarily safe.");
+            }
             return text.ToString();
         }
 
@@ -327,9 +365,25 @@ namespace SEE.Tools.AI
         /// <returns>The rich text; everything but the color tags is shown literally.</returns>
         internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky)
         {
+            string result = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts);
+            risky = redParts.Count > 0;
+            return result;
+        }
+
+        /// <summary>
+        /// <paramref name="command"/> as rich text with its risky parts in red; see the class comment.
+        /// </summary>
+        /// <param name="command">The command.</param>
+        /// <param name="workingDirectory">The folder the command runs in; paths inside it are not risky.</param>
+        /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <param name="redParts">The parts shown in red, in their order, as shown (e.g. "[line break]").</param>
+        /// <returns>The rich text; everything but the color tags is shown literally.</returns>
+        internal static string HighlightRedParts(string command, string workingDirectory, bool windows,
+                                                 out List<string> redParts)
+        {
             StringBuilder result = new();
             StringBuilder plain = new();
-            risky = false;
+            redParts = new List<string>();
             // The program of the current command: the first word after the start or an operator.
             string program = null;
             foreach (Match match in part.Matches(command ?? ""))
@@ -356,11 +410,11 @@ namespace SEE.Tools.AI
                     plain.Append(match.Value);
                     continue;
                 }
-                risky = true;
                 result.Append(Plain(plain.ToString()));
                 plain.Clear();
                 // A line break is shown as a visible mark: it separates commands like ';'.
                 string shown = singleLineBreak.IsMatch(match.Value) ? " [line break] " : match.Value;
+                redParts.Add(shown.Trim());
                 result.Append($"<color={riskColor}>").Append(Plain(shown)).Append("</color>");
             }
             result.Append(Plain(plain.ToString()));
@@ -469,18 +523,99 @@ namespace SEE.Tools.AI
         /// <summary>
         /// <paramref name="text"/> for TextMeshPro, shown literally: inside a noparse tag, whose
         /// end cannot be faked, because a zero-width space is put between each '&lt;' and '/'.
-        /// A run of tabs is shown as a mark ("[tab]", "[3 tabs]"): TextMeshPro breaks lines at
-        /// tabs, so that many tabs could push the rest of the text out of sight.
+        /// Nothing in it can be invisible or push the rest of the text out of sight: characters
+        /// that show nothing are written as their code (see <see cref="ShowInvisible"/>), a run
+        /// of three or more spaces as a mark ("[40 spaces]"), and a run of tabs, at which
+        /// TextMeshPro breaks lines, as a mark ("[tab]", "[3 tabs]").
         /// </summary>
         /// <param name="text">Any text.</param>
         /// <returns>The rich text.</returns>
-        internal static string Plain(string text) =>
-            string.IsNullOrEmpty(text) ? ""
-                : "<noparse>" + tabs.Replace(text.Replace("</", "<\u200B/"),
-                                             m => m.Length == 1 ? " [tab] " : $" [{m.Length} tabs] ") + "</noparse>";
+        internal static string Plain(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return "";
+            }
+            string shown = spaces.Replace(ShowInvisible(text), m => $" [{m.Length} spaces] ");
+            shown = tabs.Replace(shown, m => m.Length == 1 ? " [tab] " : $" [{m.Length} tabs] ");
+            return "<noparse>" + shown.Replace("</", "<\u200B/") + "</noparse>";
+        }
 
         /// <summary>A run of tabs.</summary>
         private static readonly Regex tabs = new("\t+", RegexOptions.Compiled);
+
+        /// <summary>A run of at least three spaces.</summary>
+        private static readonly Regex spaces = new(" {3,}", RegexOptions.Compiled);
+
+        /// <summary>
+        /// <paramref name="text"/> with each character that shows nothing, or something it is not,
+        /// written as its code, e.g. "[U+202E]", and a run of the same such character as one mark,
+        /// e.g. "[40 x U+00A0]". These are control characters other than tab (tabs are marked by
+        /// <see cref="Plain"/>), format characters (zero-width spaces and joiners, the word joiner,
+        /// the byte order mark, the soft hyphen and the bidirectional controls such as U+202E,
+        /// which could make text look reversed), private-use, unassigned and lone surrogate code
+        /// points, spaces other than U+0020 (e.g. the no-break space, which separates nothing in a
+        /// shell), line and paragraph separators, and combining marks on an ASCII letter that do
+        /// not form one character with it (e.g. a slash through "r"); so "u" with a combining
+        /// diaeresis (as in a path from macOS) stays "ü", and marks of other scripts stay as they are.
+        /// </summary>
+        /// <param name="text">Any text.</param>
+        /// <returns>The text with marks.</returns>
+        internal static string ShowInvisible(string text)
+        {
+            StringBuilder result = new(text.Length);
+            string lastMarked = null;
+            int repeated = 0;
+            int baseStart = -1; // where the ASCII letter starts that the following combining marks belong to
+            for (int i = 0; i < text.Length;)
+            {
+                int length = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
+                UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(text, i);
+                int codePoint = length == 2 ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
+                bool isMark = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark;
+                bool invisible = category switch
+                {
+                    UnicodeCategory.Control => text[i] != '\t',
+                    UnicodeCategory.Format or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned
+                        or UnicodeCategory.Surrogate or UnicodeCategory.LineSeparator
+                        or UnicodeCategory.ParagraphSeparator => true,
+                    UnicodeCategory.SpaceSeparator => text[i] != ' ',
+                    _ => isMark && baseStart >= 0
+                         && text[baseStart..(i + length)].Normalize(NormalizationForm.FormC).Length > 1
+                };
+                if (!isMark)
+                {
+                    baseStart = codePoint < 128 && char.IsLetterOrDigit(text[i]) ? i : -1;
+                }
+                string mark = invisible ? $"U+{codePoint:X4}" : null;
+                if (mark != null && mark == lastMarked)
+                {
+                    repeated++;
+                }
+                else
+                {
+                    Flush();
+                    if (mark == null)
+                    {
+                        result.Append(text, i, length);
+                    }
+                    lastMarked = mark;
+                    repeated = mark == null ? 0 : 1;
+                }
+                i += length;
+            }
+            Flush();
+            return result.ToString();
+
+            void Flush()
+            {
+                if (lastMarked != null)
+                {
+                    result.Append(repeated == 1 ? $"[{lastMarked}]" : $"[{repeated} x {lastMarked}]");
+                }
+                lastMarked = null;
+            }
+        }
     }
 }
 #endif
