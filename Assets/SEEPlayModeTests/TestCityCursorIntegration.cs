@@ -589,6 +589,141 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that destroying a selected node releases its local and server-side selection state.
+        /// </summary>
+        /// <returns>An enumerator waiting for node initialization and destruction.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DestroySelectedNodeReleasesSelection()
+        {
+            yield return VerifySelectionCleanup(true, false);
+        }
+
+        /// <summary>
+        /// Verifies that destroying a selected interactable stops blinking when its operator remains active.
+        /// </summary>
+        /// <returns>An enumerator waiting for node initialization and interactable destruction.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DestroySelectedInteractableWithActiveOperator()
+        {
+            yield return VerifySelectionCleanup(false, false);
+        }
+
+        /// <summary>
+        /// Verifies that destroying a selected interactable releases its selection after its operator is disabled.
+        /// </summary>
+        /// <returns>An enumerator waiting for node initialization and interactable destruction.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DestroySelectedInteractableWithDisabledOperator()
+        {
+            yield return VerifySelectionCleanup(false, true);
+        }
+
+        /// <summary>
+        /// Creates and selects a node, then destroys it or its interactable component.
+        /// Verifies that blinking stops, deselection events are raised and the server releases the selection.
+        /// </summary>
+        /// <param name="destroyNode">Whether to destroy the node rather than its interactable component.</param>
+        /// <param name="disableOperator">Whether to disable the operator before destroying the interactable.</param>
+        /// <returns>An enumerator waiting for network initialization and destruction.</returns>
+        private IEnumerator VerifySelectionCleanup(bool destroyNode, bool disableOperator)
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1));
+            ulong clientId = manager.LocalClientId;
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Selection Cleanup Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            city.BaseAnimationDuration = 1f;
+            Graph graph = new("SelectionCleanupGraph");
+            string id = "SelectionCleanup-" + System.Guid.NewGuid().ToString("N");
+            Node node = new() { ID = id };
+            graph.AddNode(node);
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = id;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            Renderer renderer = elementObject.GetComponent<Renderer>();
+            renderer.material = MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+
+            Material material = renderer.material;
+            Color originalColor = material.color;
+            int localSelectOutCount = 0;
+            interactable.LocalSelectOut += selectedObject =>
+            {
+                if (ReferenceEquals(selectedObject, interactable))
+                {
+                    localSelectOutCount++;
+                }
+            };
+            interactable.SetSelect(true, true);
+            Assert.That(interactable.IsSelected, Is.True);
+            Assert.That(InteractableObject.SelectedObjects, Does.Contain(interactable));
+            HashSet<InteractableObject> selected;
+            Assert.That(SetSelectNetAction.SelectedObjects.TryGetValue(clientId, out selected)
+                        && selected.Contains(interactable), Is.True, "The server did not register the selection.");
+
+            NodeOperator nodeOperator = elementObject.GetComponent<NodeOperator>();
+            Assert.That(nodeOperator != null, Is.True);
+            List<Tween> tweens = DOTween.TweensByTarget(material);
+            Assert.That(tweens, Is.Not.Null);
+            Tween blink = tweens.Find(tween => tween.IsActive() && tween.Loops() == -1);
+            Assert.That(blink, Is.Not.Null);
+            blink.Goto(blink.Duration(false) * 0.5f, false);
+            Assert.That(material.color, Is.Not.EqualTo(originalColor));
+
+            if (disableOperator)
+            {
+                nodeOperator.enabled = false;
+                Assert.That(blink.IsActive(), Is.False);
+                Assert.That(material.color, Is.EqualTo(originalColor));
+            }
+
+            if (destroyNode)
+            {
+                Destroyer.Destroy(elementObject);
+            }
+            else
+            {
+                Destroyer.Destroy(interactable);
+            }
+            yield return null;
+
+            Assert.That(interactable == null, Is.True);
+            Assert.That(ReferenceEquals(InteractableObject.Get(id), null), Is.True);
+            Assert.That(InteractableObject.SelectedObjects.Contains(interactable), Is.False);
+            Assert.That(SetSelectNetAction.SelectedObjects.TryGetValue(clientId, out selected)
+                        && selected.Contains(interactable), Is.False, "The server retained the destroyed selection.");
+            Assert.That(localSelectOutCount, Is.EqualTo(1));
+            Assert.That(blink.IsActive(), Is.False);
+
+            if (destroyNode)
+            {
+                Assert.That(elementObject == null, Is.True);
+                Assert.That(GraphElementIDMap.Find(id), Is.Null);
+            }
+            else
+            {
+                Assert.That(elementObject != null, Is.True);
+                Assert.That(nodeOperator != null && nodeOperator.enabled == !disableOperator, Is.True);
+                Assert.That(material.color, Is.EqualTo(originalColor));
+            }
+        }
+
+        /// <summary>
         /// Verifies that chart hover changes and delayed local hover-out events do not replace or clear
         /// the current local world hover target.
         /// </summary>
