@@ -105,15 +105,16 @@ namespace SEE.Controls.Interactables
         public static readonly HashSet<InteractableObject> HoveredObjects = new();
 
         /// <summary>
-        /// The object, that is currently hovered by this player.
-        /// <para>
-        /// There is always at most one object hovered by this player with the flag
-        /// <see cref="HoverFlag.World"/> set.
-        /// </para><para>
-        /// The object is tested against <see cref="IsInteractable"/> before being set.
-        /// </para>
+        /// The object currently hovered over in the world by the local player.
+        /// Only local world hover changes or destruction of that object may change this reference.
         /// </summary>
         public static InteractableObject HoveredObjectWithWorldFlag { get; private set; }
+
+        /// <summary>
+        /// Whether the local player is hovering over this object in the world.
+        /// This state is independent of hover flags received from other players.
+        /// </summary>
+        private bool isLocallyWorldHovered;
 
         /// <summary>
         /// The selected objects.
@@ -223,6 +224,7 @@ namespace SEE.Controls.Interactables
 
         /// <summary>
         /// Releases active interactions before removing this component from the interaction lookup.
+        /// Releases local world hovering even if a remote action has already cleared the shared hover flags.
         /// Only removes the registration owned by this component, even if interaction cleanup fails.
         /// May be called before deferred destruction to transfer the registration to a replacement.
         /// </summary>
@@ -230,7 +232,7 @@ namespace SEE.Controls.Interactables
         {
             try
             {
-                if (IsHovered)
+                if (IsHovered || isLocallyWorldHovered)
                 {
                     SetHoverFlags(0, true);
                 }
@@ -247,6 +249,12 @@ namespace SEE.Controls.Interactables
             }
             finally
             {
+                if (ReferenceEquals(HoveredObjectWithWorldFlag, this))
+                {
+                    HoveredObjectWithWorldFlag = null;
+                }
+                isLocallyWorldHovered = false;
+
                 if (registeredId != null
                     && idToInteractableObjectDict.TryGetValue(registeredId, out InteractableObject registered)
                     && ReferenceEquals(registered, this))
@@ -292,29 +300,39 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Sets <see cref="HoverFlags"/> to given <paramref name="hoverFlags"/>. Then if
-        /// the object is being hovered over (<see cref="IsHovered"/>), the <see cref="HoverIn"/>
-        /// and <see cref="AnyHoverIn"/> events are triggered with this <see cref="InteractableObject"/>
-        /// and <paramref name="isInitiator"/> as arguments. If <paramref name="isInitiator"/>, the <see cref="LocalHoverIn"/>
-        /// and <see cref="LocalAnyHoverIn"/> events are triggered with this <see cref="InteractableObject"/>
-        /// additionally. This <see cref="InteractableObject"/> will be added to the set of <see cref="HoveredObjects"/>.
-        ///
-        /// If instead the object is NOT being hovered over (<see cref="IsHovered"/>), the <see cref="HoverOut"/>
-        /// and <see cref="AnyHoverOut"/> events are triggered with this <see cref="InteractableObject"/>
-        /// and <paramref name="isInitiator"/> as arguments. If <paramref name="isInitiator"/>, the <see cref="LocalHoverOut"/>
-        /// and <see cref="LocalAnyHoverOut"/> events are triggered with this <see cref="InteractableObject"/>
-        /// additionally. This <see cref="InteractableObject"/> will be removed from the set of <see cref="HoveredObjects"/>.
-        ///
-        /// At any rate, if we are running in multiplayer mode and <paramref name="isInitiator"/> is true,
-        /// <see cref="Net.SetHoverAction"/> will be called with the given <paramref name="hoverFlags"/>
-        /// and this <see cref="InteractableObject"/>.
+        /// Sets <see cref="HoverFlags"/> and updates <see cref="HoveredObjects"/>.
+        /// Raises <see cref="HoverIn"/> and <see cref="AnyHoverIn"/> if the resulting flags are nonzero,
+        /// or <see cref="HoverOut"/> and <see cref="AnyHoverOut"/> otherwise.
+        /// Local changes additionally raise <see cref="LocalHoverIn"/> and <see cref="LocalAnyHoverIn"/>,
+        /// or <see cref="LocalHoverOut"/> and <see cref="LocalAnyHoverOut"/>, respectively.
+        /// Local changes update the local world hover target and send a <see cref="SetHoverNetAction"/>.
+        /// Remote changes do not modify the local world hover target.
         /// </summary>
-        /// <param name="hoverFlags">New value for <see cref="HoverFlags"./>.</param>
-        /// <param name="isInitiator">Whether this client is initiating the hovering action.</param>
+        /// <param name="hoverFlags">The new hover flags.</param>
+        /// <param name="isInitiator">Whether the change was initiated by the local player.</param>
         public void SetHoverFlags(uint hoverFlags, bool isInitiator)
         {
+            ApplyHoverFlags(hoverFlags, isInitiator, isInitiator);
+        }
+
+        /// <summary>
+        /// Applies hover flags and notifies local and remote interaction listeners.
+        /// Tracks local world hovering separately so that changes initiated by other players cannot
+        /// invalidate the local world hover target or suppress a local hover transition.
+        /// </summary>
+        /// <param name="hoverFlags">The new hover flags.</param>
+        /// <param name="isInitiator">Whether the change was initiated by the local player.</param>
+        /// <param name="updateLocalWorldHover">
+        /// Whether the change explicitly sets or clears the local world hover state.
+        /// </param>
+        private void ApplyHoverFlags(uint hoverFlags, bool isInitiator, bool updateLocalWorldHover)
+        {
+            bool worldHovered = (hoverFlags & (uint)HoverFlag.World) != 0;
+            bool localWorldHoverChanged = updateLocalWorldHover
+                && (isLocallyWorldHovered != worldHovered
+                    || worldHovered && !ReferenceEquals(HoveredObjectWithWorldFlag, this));
 #if UNITY_EDITOR
-            if (hoverFlags == HoverFlags)
+            if (hoverFlags == HoverFlags && !localWorldHoverChanged)
             {
                 string message = "Flags to be set are identical to the active flags. Active flags:";
                 HoverFlag[] flags = (HoverFlag[])Enum.GetValues(typeof(HoverFlag));
@@ -327,8 +345,19 @@ namespace SEE.Controls.Interactables
                 return;
             }
 #endif
-            uint prevHoverFlags = HoverFlags;
             HoverFlags = hoverFlags;
+            if (localWorldHoverChanged)
+            {
+                isLocallyWorldHovered = worldHovered;
+                if (worldHovered)
+                {
+                    HoveredObjectWithWorldFlag = this;
+                }
+                else if (ReferenceEquals(HoveredObjectWithWorldFlag, this))
+                {
+                    HoveredObjectWithWorldFlag = null;
+                }
+            }
 
             if (IsHovered)
             {
@@ -336,18 +365,10 @@ namespace SEE.Controls.Interactables
                 AnyHoverIn?.Invoke(this, isInitiator);
                 if (isInitiator)
                 {
-                    // The local player has hovered on this object and needs to be informed about it.
-                    // Non-local player are not concerned here.
                     LocalHoverIn?.Invoke(this);
                     LocalAnyHoverIn?.Invoke(this);
-                    AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.HoverSound, this.gameObject);
-
-                    if (IsHoverFlagSet(HoverFlag.World))
-                    {
-                        HoveredObjectWithWorldFlag = this;
-                    }
+                    AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.HoverSound, gameObject);
                 }
-
                 HoveredObjects.Add(this);
             }
             else
@@ -356,66 +377,65 @@ namespace SEE.Controls.Interactables
                 AnyHoverOut?.Invoke(this, isInitiator);
                 if (isInitiator)
                 {
-                    // The local player has finished hovering on this object and needs to be informed about it.
-                    // Non-local player are not concerned here.
                     LocalHoverOut?.Invoke(this);
                     LocalAnyHoverOut?.Invoke(this);
                 }
-
                 HoveredObjects.Remove(this);
-                if ((prevHoverFlags & (uint)HoverFlag.World) != 0)
-                {
-                    HoveredObjectWithWorldFlag = null;
-                }
             }
 
             if (isInitiator)
             {
-                new SetHoverNetAction(this, hoverFlags).Execute();
+                // A remote world hover must not become a local registration through a chart hover action.
+                uint localFlags = isLocallyWorldHovered
+                    ? hoverFlags | (uint)HoverFlag.World
+                    : hoverFlags & ~(uint)HoverFlag.World;
+                new SetHoverNetAction(this, localFlags).Execute();
             }
         }
 
         /// <summary>
-        /// Runs <see cref="SetHoverFlags(uint, bool)"/> with the first parameter, say H,
-        /// that equals <see cref="HoverFlags"/> with the <paramref name="hoverFlag"/> bit
-        /// turned on if <paramref name="setFlag"/> or turned off if not <paramref name="setFlag"/>.
-        /// The second parameter is <paramref name="isInitiator"/>.
-        ///
-        /// Note: This method may be called locally when a local user interacts with the
-        /// object or remotely when a remote user has interacted with the object. In the
-        /// former case, <paramref name="isInitiator"/> will be true. In the
-        /// latter case, it will be called via <see cref="SEE.Net.SetHoverAction.ExecuteOnClient()"/>
-        /// where <paramref name="isInitiator"/> is false.
+        /// Sets or clears a single hover flag while preserving the other flags.
+        /// Only a local change to <see cref="HoverFlag.World"/> may change the local world hover target.
         /// </summary>
         /// <param name="hoverFlag">The flag to be set or unset.</param>
-        /// <param name="setFlag">Whether this object should be hovered.</param>
-        /// <param name="isInitiator">Whether this client is initiating the hovering action.</param>
+        /// <param name="setFlag">Whether the flag should be set.</param>
+        /// <param name="isInitiator">Whether the change was initiated by the local player.</param>
         public void SetHoverFlag(HoverFlag hoverFlag, bool setFlag, bool isInitiator)
         {
-            uint hoverFlags;
+            uint hoverFlags = HoverFlags;
+            if (isInitiator && isLocallyWorldHovered)
+            {
+                hoverFlags |= (uint)HoverFlag.World;
+            }
+
             if (setFlag)
             {
-                // hoverFlag will be "turned on" in HoverFlags if not already set
-                hoverFlags = HoverFlags | (uint)hoverFlag;
+                hoverFlags |= (uint)hoverFlag;
             }
             else
             {
-                // hoverFlag will be "turned off" in HoverFlags
-                hoverFlags = HoverFlags & ~(uint)hoverFlag;
+                hoverFlags &= ~(uint)hoverFlag;
             }
 
-            SetHoverFlags(hoverFlags, isInitiator);
+            bool updateLocalWorldHover = isInitiator && (hoverFlag & HoverFlag.World) != 0;
+            ApplyHoverFlags(hoverFlags, isInitiator, updateLocalWorldHover);
         }
 
         /// <summary>
-        /// Unhovers all objects.
+        /// Unhovers all objects, including the local world hover target if a remote action
+        /// has already removed it from <see cref="HoveredObjects"/>.
         /// </summary>
-        /// <param name="isInitiator">Whether this client is initiating the grabbing action.</param>
+        /// <param name="isInitiator">Whether the change was initiated by the local player.</param>
         public static void UnhoverAll(bool isInitiator)
         {
             while (HoveredObjects.Count != 0)
             {
                 HoveredObjects.ElementAt(HoveredObjects.Count - 1).SetHoverFlags(0, isInitiator);
+            }
+
+            if (isInitiator && HoveredObjectWithWorldFlag != null)
+            {
+                HoveredObjectWithWorldFlag.SetHoverFlags(0, true);
             }
         }
 
@@ -874,41 +894,32 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// The mouse cursor is still positioned above a GUIElement or Collider in this frame.
-        /// If the <see cref="Hoverflag.World"/> flag is set, but we are currently hovering over the GUI,
-        /// we need to reset the <see cref="Hoverflag.World"/> flag to false.
-        /// If the <see cref="Hoverflag.World"/> flag is not set and we are not hovering over the GUI,
-        /// we need to set the <see cref="Hoverflag.World"/> flag to true again.
+        /// Updates local world hovering while the mouse cursor remains above a collider.
+        /// Clears the local world hover when a GUI element blocks interaction or the object becomes non-interactable.
         /// </summary>
         private void OnMouseOver()
         {
             if (UserSetting.IsDesktop)
             {
-                bool isFlagSet = IsHoverFlagSet(HoverFlag.World);
                 bool isMouseOverGUI = Raycasting.IsMouseOverGUI();
                 bool isInteractable = IsInteractable();
-                if (isFlagSet && (isMouseOverGUI || !isInteractable))
+                if (isLocallyWorldHovered && (isMouseOverGUI || !isInteractable))
                 {
-                    // If the Hoverflag.World flag is set, but we are currently hovering over the GUI,
-                    // we need to reset the Hoverflag.World flag to false.
                     SetHoverFlag(HoverFlag.World, false, true);
                 }
-                else if (!isFlagSet && !isMouseOverGUI && isInteractable)
+                else if (!isLocallyWorldHovered && !isMouseOverGUI && isInteractable)
                 {
-                    // If the Hoverflag.World flag is not set and no longer hovering over the GUI,
-                    // we need to set the Hoverflag.World flag to true again.
                     SetHoverFlag(HoverFlag.World, true, true);
                 }
             }
         }
 
         /// <summary>
-        /// The mouse cursor left a GUIElement or Collider.
+        /// Ends local world hovering when the desktop mouse cursor leaves the collider.
         /// </summary>
         private void OnMouseExit()
         {
-            if (UserSetting.IsDesktop
-                && IsHoverFlagSet(HoverFlag.World))
+            if (UserSetting.IsDesktop && isLocallyWorldHovered)
             {
                 SetHoverFlag(HoverFlag.World, false, true);
             }

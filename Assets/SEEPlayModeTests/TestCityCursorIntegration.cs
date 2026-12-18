@@ -178,6 +178,125 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that a remote hover-out on another node does not clear the local world hover target.
+        /// </summary>
+        /// <returns>An enumerator waiting for the test nodes to initialize.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator RemoteHoverOutPreservesLocalWorldHover()
+        {
+            yield return VerifyLocalWorldHover(false);
+        }
+
+        /// <summary>
+        /// Verifies that local world hovering works even when a remote player is hovering over the same node.
+        /// </summary>
+        /// <returns>An enumerator waiting for the test node to initialize.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator LocalWorldHoverWithExistingRemoteHover()
+        {
+            yield return VerifyLocalWorldHover(true);
+        }
+
+        /// <summary>
+        /// Replays a remote hover interaction while the local player hovers over a test node.
+        /// Verifies that the local world hover target and server-side registration survive a remote hover-out.
+        /// </summary>
+        /// <param name="sameNode">Whether both players hover over the same node.</param>
+        /// <returns>An enumerator waiting for the test objects to initialize.</returns>
+        private IEnumerator VerifyLocalWorldHover(bool sameNode)
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+            ulong localClientId = manager.LocalClientId;
+            const ulong remoteClientId = ulong.MaxValue - 1;
+
+            cityObject = new GameObject("Local World Hover Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            Graph graph = new("LocalWorldHoverGraph");
+            FieldInfo loadedGraph = typeof(SEECity).GetField(
+                "loadedGraph", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(loadedGraph, Is.Not.Null);
+            loadedGraph.SetValue(city, graph);
+            cityObject.AddComponent<CityCursor>();
+
+            string prefix = "LocalWorldHover-" + System.Guid.NewGuid().ToString("N");
+            GameObject remoteObject = null;
+            try
+            {
+                InteractableGraphElement local = CreateWorldHoverTestNode(graph, prefix + "-Local", out elementObject);
+                InteractableGraphElement remote = sameNode
+                    ? local
+                    : CreateWorldHoverTestNode(graph, prefix + "-Remote", out remoteObject);
+                yield return null;
+
+                SetHoverNetAction remoteHover = new(remote, (uint)HoverFlag.World) { Requester = remoteClientId };
+                SetHoverNetAction remoteHoverOut = new(remote, 0) { Requester = remoteClientId };
+                if (sameNode)
+                {
+                    ReplayInteractionAction(remoteHover);
+                }
+
+                local.SetHoverFlag(HoverFlag.World, true, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local),
+                            "Local world hovering did not establish the local hover target.");
+                HashSet<InteractableObject> hovered;
+                Assert.That(SetHoverNetAction.HoveredObjects.TryGetValue(localClientId, out hovered)
+                            && hovered.Contains(local), Is.True, "The server did not register the local hover.");
+
+                if (!sameNode)
+                {
+                    ReplayInteractionAction(remoteHover);
+                }
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local));
+
+                ReplayInteractionAction(remoteHoverOut);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local),
+                            "The remote hover-out cleared the local world hover target.");
+                Assert.That(SetHoverNetAction.HoveredObjects.TryGetValue(localClientId, out hovered)
+                            && hovered.Contains(local), Is.True);
+
+                local.SetHoverFlag(HoverFlag.World, false, true);
+                Assert.That(ReferenceEquals(InteractableObject.HoveredObjectWithWorldFlag, null), Is.True);
+                Assert.That(SetHoverNetAction.HoveredObjects.TryGetValue(localClientId, out hovered)
+                            && hovered.Contains(local), Is.False,
+                            "The server retained the local hover after hover-out.");
+            }
+            finally
+            {
+                if (remoteObject != null)
+                {
+                    Destroyer.Destroy(remoteObject);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Creates and registers a test node with an interactable component in the temporary city.
+        /// </summary>
+        /// <param name="graph">The graph to which the test node is added.</param>
+        /// <param name="id">The unique identifier of the test node.</param>
+        /// <param name="nodeObject">The created GameObject representing the test node.</param>
+        /// <returns>The interactable component of the created node.</returns>
+        private InteractableGraphElement CreateWorldHoverTestNode(Graph graph, string id, out GameObject nodeObject)
+        {
+            Node node = new() { ID = id };
+            graph.AddNode(node);
+            nodeObject = new GameObject(id) { tag = Tags.Node };
+            nodeObject.transform.SetParent(cityObject.transform, false);
+            nodeObject.AddComponent<NodeRef>().Value = node;
+            GraphElementIDMap.Add(nodeObject);
+            return nodeObject.AddComponent<InteractableGraphElement>();
+        }
+
+        /// <summary>
         /// Verifies that a remote client's disconnect releases its grabbed node and server-side registration.
         /// Repeated disconnects are harmless, and grabs still owned by another client remain active.
         /// Simulates server disconnect callbacks without starting additional client processes.
@@ -463,6 +582,67 @@ namespace SEE.Gizmos
                 if (interactable.IsSelected)
                 {
                     interactable.SetSelect(false, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that chart hover changes and delayed local hover-out events do not replace or clear
+        /// the current local world hover target.
+        /// </summary>
+        /// <returns>An enumerator waiting for the test nodes to initialize.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator ChartHoverAndLateHoverOutPreserveLocalWorldHover()
+        {
+            cityObject = new GameObject("Local World Hover Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            city.BaseAnimationDuration = 0f;
+            Graph graph = new("LocalWorldHoverTestGraph");
+            FieldInfo loadedGraph =
+                typeof(SEECity).GetField("loadedGraph", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(loadedGraph, Is.Not.Null);
+            loadedGraph.SetValue(city, graph);
+            cityObject.AddComponent<CityCursor>();
+
+            string prefix = "LocalWorldHover-" + System.Guid.NewGuid().ToString("N");
+            GameObject secondObject = null;
+
+            try
+            {
+                InteractableGraphElement first = CreateWorldHoverTestNode(graph, prefix + "-First", out elementObject);
+                InteractableGraphElement second = CreateWorldHoverTestNode(graph, prefix + "-Second", out secondObject);
+                yield return null;
+
+                first.SetHoverFlag(HoverFlag.World, true, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(first));
+
+                ReplayInteractionAction(new SetHoverNetAction(second, (uint)HoverFlag.World));
+                second.SetHoverFlag(HoverFlag.ChartMarker, true, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(first));
+
+                second.SetHoverFlag(HoverFlag.ChartMarker, false, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(first));
+                Assert.That(second.IsHoverFlagSet(HoverFlag.World), Is.True);
+
+                ReplayInteractionAction(new SetHoverNetAction(second, 0));
+                second.SetHoverFlag(HoverFlag.World, true, true);
+                first.SetHoverFlag(HoverFlag.World, false, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(second));
+
+                second.SetHoverFlag(HoverFlag.ChartMarker, true, true);
+                second.SetHoverFlag(HoverFlag.World, false, true);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.Null);
+                Assert.That(second.IsHoverFlagSet(HoverFlag.ChartMarker), Is.True);
+
+                second.SetHoverFlag(HoverFlag.ChartMarker, false, true);
+                Assert.That(second.IsHovered, Is.False);
+            }
+            finally
+            {
+                if (secondObject != null)
+                {
+                    Destroyer.Destroy(secondObject);
                 }
             }
         }
