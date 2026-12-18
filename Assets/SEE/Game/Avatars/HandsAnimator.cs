@@ -170,6 +170,7 @@ namespace SEE.Game.Avatars
         /// Tracks how long the left hand is not detected by MediaPipe.
         /// Used to determine when a hand has been lost for too long, triggering
         /// a reset to the neutral position.
+        /// </summary>
         private float leftHandLostTime = 0f;
 
         /// <summary>
@@ -818,9 +819,9 @@ namespace SEE.Game.Avatars
         /// </summary>
         /// <param name="leftHand">MediaPipe landmark representing the left hand.</param>
         /// <param name="rightHand">MediaPipe landmark representing the right hand.</param>
-        /// <returns><c>"Left"</c> if the left hand has a higher visibility probability,
-        /// <c>"Right"</c> if the right hand has a higher visibility probability,
-        /// or <c>"Both"</c> if at least one hand meets the acceptable visibility threshold.</returns>
+        /// <returns><see cref="HandSide.Left"> if the left hand has a higher visibility probability,
+        /// <see cref="HandSide.Right"> if the right hand has a higher visibility probability,
+        /// or <see cref="HandSide.Both"> if at least one hand meets the acceptable visibility threshold.</returns>
         private HandSide DetermineDetectedHandSide(Landmark leftHand, Landmark rightHand)
         {
             return leftHand.presence < acceptableHandPresenceProbability

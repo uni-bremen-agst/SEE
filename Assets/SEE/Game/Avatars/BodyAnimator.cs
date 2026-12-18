@@ -541,7 +541,7 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
-        /// Asynchronously reads the current webcam image into <c>nextTextureFrame<c>.
+        /// Asynchronously reads the current webcam image into <c>nextTextureFrame</c>.
         /// If the readback succeeds, swaps <c>nextTextureFrame</c> and <c>currentTextureFrame</c> so that
         /// newly captured image will be used for animations.
         /// </summary>
