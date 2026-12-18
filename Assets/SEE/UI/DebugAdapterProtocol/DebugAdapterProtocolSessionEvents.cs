@@ -130,7 +130,10 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             actions.Enqueue(() =>
             {
-                adapterHost.SendRequest(Adapter.GetLaunchRequest(), _ => IsRunning = true);
+                int stops = stopCount;
+                stopsAtLaunch = stops;
+                adapterHost.SendRequest(Adapter.GetLaunchRequest(), _ => OnLaunchAnswered(null, stops),
+                                        (_, e) => OnLaunchAnswered(e.Message, stops));
                 foreach ((string path, Dictionary<int, SourceBreakpoint> breakpoints) in DebugBreakpointManager.Breakpoints)
                 {
                     adapterHost.SendRequest(new SetBreakpointsRequest
@@ -197,6 +200,7 @@ namespace SEE.UI.DebugAdapterProtocol
         private void OnTerminatedEvent(TerminatedEvent terminatedEvent)
         {
             ConsoleWindow.AddMessage("Terminated\n");
+            ClearExecutionPending();
             actions.Enqueue(() => Destroyer.Destroy(this));
         }
 
@@ -208,6 +212,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             OpenConsole();
             ConsoleWindow.AddMessage($"Exited with exit code {exitedEvent.ExitCode}\n", "Program", "Log");
+            ClearExecutionPending();
             actions.Enqueue(() => Destroyer.Destroy(this));
         }
 
@@ -217,6 +222,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="stoppedEvent">The event.</param>
         private void OnStoppedEvent(StoppedEvent stoppedEvent)
         {
+            RecordStop(stoppedEvent);
             IsRunning = false;
             if (stoppedEvent.Reason == StoppedEvent.ReasonValue.Exception)
             {
@@ -244,13 +250,17 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="threadEvent">The event.</param>
         private void OnThreadEvent(ThreadEvent threadEvent)
         {
-            if (threadEvent.Reason == ThreadEvent.ReasonValue.Started)
+            // Runs on the debug adapter's thread: threads is replaced, not changed (see threads).
+            lock (threadsLock)
             {
-                threads.Add(new(threadEvent.ThreadId, threadEvent.ThreadId.ToString()));
-            }
-            else if (threadEvent.Reason == ThreadEvent.ReasonValue.Exited)
-            {
-                threads.RemoveAll(t => t.Id == threadEvent.ThreadId);
+                if (threadEvent.Reason == ThreadEvent.ReasonValue.Started)
+                {
+                    threads = new(threads) { new(threadEvent.ThreadId, threadEvent.ThreadId.ToString()) };
+                }
+                else if (threadEvent.Reason == ThreadEvent.ReasonValue.Exited)
+                {
+                    threads = threads.Where(t => t.Id != threadEvent.ThreadId).ToList();
+                }
             }
         }
 
@@ -355,110 +365,79 @@ namespace SEE.UI.DebugAdapterProtocol
             });
         }
 
+        // The buttons below send their requests like the agent's tools (see RequestExecution):
+        // the request is pending until the debug adapter answers or reports the stop, and then
+        // the state of the new stop is fetched even if the adapter sends no continued event.
+
         /// <summary>
         /// Queues a continue request.
         /// </summary>
-        private void OnContinue()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new ContinueRequest { ThreadId = MainThread.Id }, _ => { });
-            });
-        }
+        private void OnContinue() => Continue();
 
         /// <summary>
-        /// Queues a pause request.
+        /// Queues a pause request; only a running debuggee can be paused (#1082). The stopped
+        /// event that follows fetches the state of the stop.
         /// </summary>
         private void OnPause()
         {
             actions.Enqueue(() =>
             {
-                if (IsRunning)
+                if (!IsRunning)
                 {
                     return;
                 }
-                adapterHost.SendRequest(new PauseRequest { ThreadId = MainThread.Id }, _ => { });
+                // The threads are fetched only at a stop; one may have started since.
+                int? threadId = MainThread?.Id;
+                if (threadId == null)
+                {
+                    try
+                    {
+                        threadId = adapterHost.SendRequestSync(new ThreadsRequest()).Threads.FirstOrDefault()?.Id;
+                    }
+                    catch (ProtocolException e)
+                    {
+                        ConsoleWindow.AddMessage($"Pause: the threads could not be fetched: {e.Message}\n", "Adapter", "Warning");
+                        return;
+                    }
+                }
+                if (threadId == null)
+                {
+                    ConsoleWindow.AddMessage("Pause: the debug adapter reports no thread.\n", "Adapter", "Warning");
+                    return;
+                }
+                adapterHost.SendRequest(new PauseRequest { ThreadId = threadId.Value }, _ => { },
+                                        (_, e) => ConsoleWindow.AddMessage($"Pause failed: {e.Message}\n", "Adapter", "Warning"));
             });
         }
 
         /// <summary>
         /// Queues a reverse continue request.
         /// </summary>
-        private void OnReverseContinue()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new ReverseContinueRequest { ThreadId = MainThread.Id }, _ => { });
-            });
-        }
+        private void OnReverseContinue() =>
+            RequestExecution(thread => adapterHost.SendRequest(new ReverseContinueRequest { ThreadId = thread },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
 
         /// <summary>
         /// Queues a next request.
         /// </summary>
-        private void OnNext()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new NextRequest { ThreadId = MainThread.Id, Granularity = steppingGranularity }, _ => { });
-            });
-        }
+        private void OnNext() => StepOver();
 
         /// <summary>
         /// Queues a step back request.
         /// </summary>
-        private void OnStepBack()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new StepBackRequest { ThreadId = MainThread.Id, Granularity = steppingGranularity }, _ => { });
-            });
-        }
+        private void OnStepBack() =>
+            RequestExecution(thread => adapterHost.SendRequest(new StepBackRequest { ThreadId = thread, Granularity = steppingGranularity },
+                                                               _ => OnExecutionAccepted(), (_, e) => OnExecutionFailed(e)));
 
         /// <summary>
         /// Queues a step in request.
         /// </summary>
-        private void OnStepIn()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new StepInRequest { ThreadId = MainThread.Id, Granularity = steppingGranularity }, _ => { });
-            });
-        }
+        private void OnStepIn() => StepIn();
 
         /// <summary>
         /// Queues a step out request.
         /// </summary>
-        private void OnStepOut()
-        {
-            actions.Enqueue(() =>
-            {
-                if (IsRunning)
-                {
-                    return;
-                }
-                adapterHost.SendRequest(new StepOutRequest { ThreadId = MainThread.Id, Granularity = steppingGranularity }, _ => { });
-            });
-        }
+        private void OnStepOut() => StepOut();
 
         /// <summary>
         /// Queues a restart request.
@@ -467,7 +446,10 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             actions.Enqueue(() =>
             {
-                adapterHost.SendRequest(new RestartRequest { Arguments = Adapter.GetLaunchRequest() }, _ => IsRunning = true);
+                int stops = stopCount;
+                stopsAtLaunch = stops;
+                adapterHost.SendRequest(new RestartRequest { Arguments = Adapter.GetLaunchRequest() },
+                                        _ => OnLaunchAnswered(null, stops), (_, e) => OnLaunchAnswered(e.Message, stops));
             });
         }
 

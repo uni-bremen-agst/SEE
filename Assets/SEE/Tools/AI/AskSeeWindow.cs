@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 using SEE.Controls.KeyActions;
+using SEE.Game.City;
 using SEE.Utils;
 
 namespace SEE.Tools.AI
@@ -22,9 +23,14 @@ namespace SEE.Tools.AI
     /// code and calls the SEE tools, so the game nodes light up while it works; its answer then
     /// appears in the box.
     ///
-    /// Claude may only read code (Read, Grep, Glob) and use the SEE tools; it cannot edit
-    /// files or run commands. Follow-up questions continue the same conversation until
-    /// "New conversation" is pressed.
+    /// Claude may only read code (Read, Grep, Glob) and use the SEE tools listed in
+    /// <see cref="allowedSeeTools"/>; it cannot edit files or run shell commands itself.
+    /// The SEE tool <c>probe_run</c> builds and runs the loaded project with a command Claude
+    /// chooses. It runs that command only after the user has confirmed it in a dialog in SEE
+    /// (see <see cref="RunConfirmation"/>), and then with the user's rights: its working
+    /// directory is a disposable copy, but the command itself can reach any file the user can.
+    /// Claude may read the repository and the source code directories of the loaded cities.
+    /// Follow-up questions continue the same conversation until "New conversation" is pressed.
     ///
     /// Requires the Claude Code command-line tool, signed in once with <c>claude</c> → <c>/login</c>.
     /// Only compiled into the Editor and development builds, like <see cref="AgentCommandServer"/>.
@@ -65,11 +71,32 @@ namespace SEE.Tools.AI
             + "focus (or show_path, show_neighbors or highlight when that fits better). The city may "
             + "be built from an older version of the code; if no game node matches, say so and focus "
             + "the closest match. For a path, give show_path the start and the end and report the "
-            + "path it returns; never invent a dependency or a step. Match the length of your reply "
+            + "path it returns; never invent a dependency or a step. For questions about what happens "
+            + "at runtime (which code runs, in which order, with which values), use probe_run as the "
+            + "see instructions describe; if the user debugs in SEE, use the debug tools. "
+            + "Match the length of your reply "
             + "to the question: for 'where is' questions, at most four short sentences that name the file and line; for 'how', "
             + "'why' or 'explain' questions, explain clearly in up to about fifteen sentences or a "
             + "short list (lines starting with '- '), citing files and lines. Use plain text: no "
             + "Markdown headings, bold, tables or code blocks, because the reply is shown as plain text.";
+
+        /// <summary>
+        /// The tools of the see MCP server that Claude may use without asking. Listed one by one
+        /// instead of <c>mcp__see__*</c>, so that a tool added to the server later is not allowed
+        /// before someone decides it here. Headless Claude Code cannot ask the user, so a tool
+        /// missing here is refused.
+        /// </summary>
+        private static readonly string[] allowedSeeTools =
+        {
+            // Read-only queries and visual effects in the city.
+            "status", "find_symbol", "neighbors", "node_at", "focus", "focus_camera", "highlight", "show_path",
+            "show_neighbors", "search_trail", "open_code", "reset",
+            // The debugger: only the session the user started in SEE.
+            "debug_status", "debug_stack", "debug_variables", "set_breakpoint", "remove_breakpoint",
+            "debug_continue", "debug_step",
+            // Starts a program, but only after the user has confirmed the exact command in SEE.
+            "probe_run"
+        };
 
         /// <summary>Name of the question text field, for keyboard focus.</summary>
         private const string fieldName = "AskSeeQuestion";
@@ -190,6 +217,9 @@ namespace SEE.Tools.AI
 
         /// <summary>Style of the box itself, including its title.</summary>
         private GUIStyle windowStyle;
+
+        /// <summary>Style of the small strip drawn while SEE's dialog is open.</summary>
+        private GUIStyle stripStyle;
 
         /// <summary>Style of the explanation above the question field.</summary>
         private GUIStyle labelStyle;
@@ -457,10 +487,21 @@ namespace SEE.Tools.AI
             {
                 "-p", "--output-format", "stream-json", "--verbose",
                 "--mcp-config", Quote(mcpConfig), "--strict-mcp-config",
-                "--allowedTools", Quote("mcp__see__*"), "Read", "Grep", "Glob",
+                "--allowedTools", "Read", "Grep", "Glob"
+            };
+            arguments.AddRange(allowedSeeTools.Select(tool => "mcp__see__" + tool));
+            arguments.AddRange(new[]
+            {
                 "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
                 "--append-system-prompt", Quote(systemPrompt)
-            };
+            });
+            // The loaded project may lie outside the repository (e.g. a city of another program);
+            // without this, Claude could not read its files and build scripts.
+            foreach (string directory in LoadedSourceDirectories(repository))
+            {
+                arguments.Add("--add-dir");
+                arguments.Add(Quote(directory));
+            }
             if (!string.IsNullOrEmpty(sessionId))
             {
                 arguments.Add("--resume");
@@ -626,9 +667,17 @@ namespace SEE.Tools.AI
             scroll.y = float.MaxValue;
         }
 
-        /// <summary>Kills the running Claude Code process and the processes it started, if any.</summary>
+        /// <summary>
+        /// Kills the running Claude Code process, if any, with the processes it started (see
+        /// <see cref="KillProcessTree"/>), and closes open dialogs asking to run a program.
+        /// </summary>
+        /// <remarks>
+        /// When Claude Code is killed, the see MCP server notices that its input ends, stops a
+        /// running probe and deletes the probe's copy; a copy left behind is deleted by the next probe.
+        /// </remarks>
         private void StopProcess()
         {
+            RunConfirmation.StopAll();
             try
             {
                 if (process is { HasExited: false })
@@ -717,6 +766,35 @@ namespace SEE.Tools.AI
         private string FindClaude() => ExecutableLocator.FindClaude(ClaudeExecutable);
 
         /// <summary>
+        /// The source code directories of the cities that have a loaded graph, if they exist
+        /// and lie outside <paramref name="repository"/>. Cities without a graph are skipped:
+        /// their directory is only a default from the scene (possibly of another computer).
+        /// </summary>
+        /// <param name="repository">The folder Claude Code runs in; it can be read anyway.</param>
+        /// <returns>Absolute paths without a trailing separator (which would escape the closing
+        /// quote on the command line), without duplicates.</returns>
+        private static IEnumerable<string> LoadedSourceDirectories(string repository)
+        {
+            string repositoryPrefix = Path.GetFullPath(repository).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            foreach (AbstractSEECity city in FindObjectsByType<AbstractSEECity>(FindObjectsSortMode.None))
+            {
+                string directory = city.LoadedGraph != null ? SourceLocator.SourceDirectoryOf(city) : null;
+                if (directory == null || !Directory.Exists(directory))
+                {
+                    continue;
+                }
+                directory = Path.GetFullPath(directory).TrimEnd('\\', '/');
+                bool insideRepository = (directory + Path.DirectorySeparatorChar)
+                    .StartsWith(repositoryPrefix, StringComparison.OrdinalIgnoreCase);
+                if (directory.Length > 0 && !insideRepository && seen.Add(directory))
+                {
+                    yield return directory;
+                }
+            }
+        }
+
+        /// <summary>
         /// Writes the MCP configuration for Claude Code into Unity's temporary cache folder and
         /// returns its path. Unlike the repository's <c>.mcp.json</c>, which runs <c>python</c>,
         /// it names the Python interpreter found on this computer (<c>python3</c> on most macOS
@@ -781,12 +859,46 @@ namespace SEE.Tools.AI
                 return;
             }
             CreateStyles();
+            if (SeeDialogIsOpen())
+            {
+                DrawWhileDialogIsOpen();
+                return;
+            }
             windowRect.width = Mathf.Min(large ? 1000 : 620, Screen.width - 40);
             // GUILayout.Window only grows to fit its content; starting small every frame lets it
             // also shrink, e.g. after switching back from the large size.
             windowRect.height = 50;
             windowRect = GUILayout.Window(GetInstanceID(), windowRect, DrawWindowWithCursor,
                                           $"Ask SEE   ({OpenKeyName()} opens · Enter asks · Esc closes)", windowStyle);
+        }
+
+        /// <summary>
+        /// Whether SEE shows a dialog the user must answer: the confirmation of a command
+        /// (<see cref="RunConfirmation"/>).
+        /// </summary>
+        /// <returns>Whether such a dialog is open.</returns>
+        private static bool SeeDialogIsOpen() => RunConfirmation.IsAsking;
+
+        /// <summary>
+        /// Draws only a small strip in the top-left corner while SEE's dialog is open. The box is
+        /// drawn with IMGUI, which Unity always paints over SEE's dialogs (uGUI), so the full box
+        /// would cover the dialog's text and buttons. The strip keeps the Stop button.
+        /// </summary>
+        private void DrawWhileDialogIsOpen()
+        {
+            float width = Mathf.Min(520, Screen.width - 20);
+            GUILayout.BeginArea(new Rect(10, 10, width, 3 * FontSize + 24), stripStyle);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Ask SEE waits for your answer in SEE's dialog.", labelStyle, GUILayout.ExpandWidth(true));
+            GUI.enabled = Running;
+            if (GUILayout.Button("Stop", buttonStyle, GUILayout.ExpandWidth(false)))
+            {
+                StopProcess();
+                Finish("Stopped.", error: true);
+            }
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         /// <summary>
@@ -1062,6 +1174,7 @@ namespace SEE.Tools.AI
                 border = new(2, 2, 2, 2)
             };
             SetBackground(windowStyle, new(0.11f, 0.12f, 0.15f, 0.97f), text);
+            stripStyle = new(windowStyle) { padding = new(12, 12, 8, 8) };
 
             labelStyle = new(GUI.skin.label) { fontSize = FontSize, wordWrap = true, richText = false };
             labelStyle.normal.textColor = text;
@@ -1175,10 +1288,27 @@ namespace SEE.Tools.AI
                 ? string.Join(", ", array.Select(t => ShortId(t.ToString())))
                 : ShortId(input[key]?.ToString() ?? "");
 
+            /// <summary>The file name and line of a location argument, e.g. "Program.cs:25".</summary>
+            /// <param name="location">An object with "file" and "line".</param>
+            /// <returns>The text.</returns>
+            static string Location(JObject location) =>
+                $"{Path.GetFileName(location["file"]?.ToString() ?? "")}:{location["line"]}";
+
             if (name != null && name.StartsWith("mcp__see__"))
             {
                 string tool = name.Substring("mcp__see__".Length);
-                string detail = Argument("target") + Argument("targets") + Argument("query") + Argument("visited");
+                string detail = Argument("target") + Argument("targets") + Argument("query") + Argument("visited")
+                                + Argument("kind");
+                if (input["probes"] is JArray probes)
+                {
+                    // probe_run: the probed locations.
+                    detail += string.Join(", ", probes.OfType<JObject>().Select(Location));
+                }
+                else if (input["file"] != null)
+                {
+                    // node_at, set_breakpoint and remove_breakpoint.
+                    detail += Location(input);
+                }
                 return $"SEE: {tool} {detail}".TrimEnd();
             }
             return name switch

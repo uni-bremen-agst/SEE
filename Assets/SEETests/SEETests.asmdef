@@ -47,7 +47,9 @@
         "Sirenix.Serialization.dll",
         "LibGit2Sharp.dll",
         "MoreLinq.dll",
-        "Microsoft.Extensions.FileSystemGlobbing.dll"
+        "Microsoft.Extensions.FileSystemGlobbing.dll",
+        "Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.dll",
+        "Newtonsoft.Json.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [

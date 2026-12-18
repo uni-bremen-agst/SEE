@@ -20,9 +20,13 @@ Environment variables:
 
 import json
 import os
+import queue
 import sys
+import threading
 import urllib.error
 import urllib.request
+
+import probe
 
 SERVER_NAME = "see"
 SERVER_VERSION = "0.1.0"
@@ -43,6 +47,23 @@ When the user asks where something is in the code ("where is X handled?"):
 Only state dependencies (calls, uses) that the SEE tools report or that you saw in the source;
 never add a step to a path yourself. If a tool reports no connection, say so.
 
+To find the building for a file:line (e.g. from a stack trace or a log), call node_at
+and use its focus_id with focus or show_path.
+
+For runtime questions ("which code runs, in which order, with which values?") use probe_run:
+it adds temporary log statements in a copy of the project, runs a command and shows the path.
+SEE asks the user to allow each command first; it runs only then, with the user's rights.
+Use a plain build-and-run command for the copy; if the user declines, do not retry it.
+For runtime questions about the loaded project, take the project folder from status (not the
+SEE repo the CLI runs in), infer how to build and run it from the files there (build scripts,
+.csproj, package.json, Makefile, pyproject.toml), then use probe_run. If you omit root,
+probe_run uses the source directory of the city containing the probed file.
+Report only the values and order that probe_run returned.
+
+If the user debugs in SEE (they press Run in SEE's debugger), use set_breakpoint, debug_continue,
+debug_step and then debug_status (focus: true) to show where the program stopped; read values
+with debug_stack and debug_variables. Continue and step return at once: always check debug_status.
+
 Use show_path for call chains, show_neighbors for "what uses / is used by X",
 highlight for several related buildings, and reset when the user wants a clean city.
 If a tool says SEE is not reachable, tell the user to start Play mode in Unity.
@@ -50,6 +71,10 @@ If a tool says SEE is not reachable, tell the user to start Play mode in Unity.
 
 TARGET = {"type": "string", "description": "Node ID (from find_symbol) or source name, e.g. 'ContextMenu'."}
 TARGETS = {"type": "array", "items": {"type": "string"}, "description": "Node IDs or source names."}
+BREAKPOINT = {
+    "file": {"type": "string", "description": "Absolute path, or a file a city knows, e.g. 'Program.cs'."},
+    "line": {"type": "integer", "description": "Line number (1-based)."},
+}
 
 TOOLS = [
     {
@@ -81,6 +106,32 @@ TOOLS = [
         },
     },
     {
+        "name": "node_at",
+        "description": "Find the node declared at a source location (file and line), e.g. the method "
+                       "containing that line. Give file+line, or several locations at once. Returns the "
+                       "node and focus_id, the building to use with focus or show_path (the node itself "
+                       "or its nearest drawn ancestor). match 'range' is exact; 'nearest_declaration' "
+                       "means the graph has no source ranges and the node declared last before the "
+                       "line was taken, which may be wrong. Does not change the city.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Absolute or relative path, e.g. 'Assets/SEE/Game/Foo.cs'."},
+                "line": {"type": "integer", "description": "Line number (1-based)."},
+                "locations": {
+                    "type": "array",
+                    "description": "Several locations instead of file+line.",
+                    "items": {
+                        "type": "object",
+                        "properties": {"file": {"type": "string"}, "line": {"type": "integer"}},
+                        "required": ["file", "line"],
+                    },
+                },
+                "city": {"type": "string", "description": "Only search this city (name from status)."},
+            },
+        },
+    },
+    {
         "name": "focus",
         "description": "Show the user one building: dim the rest of the city, make it glow, put a beam "
                        "above it and fly the camera to it. Use this for the answer to 'where is ...'.",
@@ -104,8 +155,15 @@ TOOLS = [
                        "while the camera follows; ends with an overview of the whole path. Give at least two "
                        "nodes in order; usually just the start and the end. SEE finds the shortest connection "
                        "in the dependency data between nodes that are not directly connected, and the result "
-                       "lists the complete path. Report that path; do not add steps of your own.",
-        "inputSchema": {"type": "object", "properties": {"targets": TARGETS}, "required": ["targets"]},
+                       "lists the complete path. Report that path; do not add steps of your own. With exact, "
+                       "SEE shows exactly the given nodes and leaves gaps where no direct edge exists (for "
+                       "observed sequences such as probe hits).",
+        "inputSchema": {"type": "object",
+                        "properties": {"targets": TARGETS,
+                                       "exact": {"type": "boolean",
+                                                 "description": "Show exactly the given nodes, without "
+                                                                "inserting connections (default false)."}},
+                        "required": ["targets"]},
     },
     {
         "name": "show_neighbors",
@@ -139,6 +197,60 @@ TOOLS = [
         "description": "Remove all effects (glow, dimming, beam, drawn edges). The camera stays where it is.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    probe.TOOL,
+    {
+        "name": "debug_status",
+        "description": "State of SEE's debugger: whether a debug session runs, whether the program is stopped, "
+                       "why, and where (function, file:line, node and focus_id); plus all breakpoints. "
+                       "Use after debug_continue/debug_step. The user starts sessions with SEE's Run button.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"focus": {"type": "boolean", "description": "Also focus the building of the stop location."}},
+        },
+    },
+    {
+        "name": "set_breakpoint",
+        "description": "Set a breakpoint in SEE's debugger (shown in SEE's code window too). Works before a "
+                       "session starts; it is sent when the session starts.",
+        "inputSchema": {"type": "object", "properties": BREAKPOINT, "required": ["file", "line"]},
+    },
+    {
+        "name": "remove_breakpoint",
+        "description": "Remove a breakpoint from SEE's debugger.",
+        "inputSchema": {"type": "object", "properties": BREAKPOINT, "required": ["file", "line"]},
+    },
+    {
+        "name": "debug_continue",
+        "description": "Let the stopped program run to the next breakpoint. Returns at once; "
+                       "call debug_status to see where it stopped.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "debug_step",
+        "description": "Execute one step of the stopped program. Returns at once; call debug_status to see where it is.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"kind": {"type": "string", "enum": ["over", "in", "out"],
+                                    "description": "over (default): next line; in: into the call; out: to the caller."}},
+        },
+    },
+    {
+        "name": "debug_stack",
+        "description": "Call stack at the current stop, innermost first, with file:line and node of each frame.",
+        "inputSchema": {"type": "object",
+                        "properties": {"limit": {"type": "integer", "description": "Maximum frames (default 20)."}}},
+    },
+    {
+        "name": "debug_variables",
+        "description": "Variables of one stack frame at the current stop (top level, by scope).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "frame": {"type": "integer", "description": "Frame index from debug_stack (default 0 = innermost)."},
+                "limit": {"type": "integer", "description": "Maximum variables per scope (default 50)."},
+            },
+        },
+    },
 ]
 TOOL_NAMES = {tool["name"] for tool in TOOLS}
 
@@ -148,6 +260,12 @@ def log(message):
     print(f"[see-mcp] {message}", file=sys.stderr, flush=True)
 
 
+REQUEST_TIMEOUT_S = 20
+"""How long to wait for SEE's answer to a command."""
+CONFIRM_REQUEST_TIMEOUT_S = probe.CONFIRM_TIMEOUT_S + 30
+"""How long to wait for the answer to confirm_run: the user's time plus SEE's own waiting."""
+
+
 def call_see(tool, args):
     """Sends one command to SEE and returns (is_error, text for Claude)."""
     body = json.dumps({"tool": tool, "args": args}).encode("utf-8")
@@ -155,8 +273,9 @@ def call_see(tool, args):
         SEE_URL, data=body, method="POST",
         headers={"Content-Type": "application/json", "X-SEE-Agent": "1"},
     )
+    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool == "confirm_run" else REQUEST_TIMEOUT_S
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         payload = error.read().decode("utf-8", errors="replace")
@@ -200,7 +319,12 @@ def handle(message):
         name = params.get("name")
         if name not in TOOL_NAMES:
             return error_response(msg_id, -32602, f"Unknown tool: {name}")
-        is_error, text = call_see(name, params.get("arguments") or {})
+        arguments = params.get("arguments") or {}
+        if name == probe.TOOL["name"]:
+            # Runs here, not in SEE; it calls SEE itself for node_at and show_path.
+            is_error, text = probe.run_tool(arguments, call_see)
+        else:
+            is_error, text = call_see(name, arguments)
         result = {"content": [{"type": "text", "text": text}], "isError": is_error}
     else:
         return error_response(msg_id, -32601, f"Method not found: {method}")
@@ -212,12 +336,26 @@ def error_response(msg_id, code, text):
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": text}}
 
 
+def read_input(lines):
+    """Puts each line of stdin into the queue lines, then None.
+
+    Runs in its own thread, so the end of the input is noticed while a tool runs: then the
+    client (Claude Code) is gone, e.g. because Ask SEE stopped it, and a running probe is killed.
+    """
+    for line in sys.stdin:
+        lines.put(line)
+    lines.put(None)
+    probe.stop_all()
+
+
 def main():
     """Reads one JSON-RPC message per line from stdin and answers on stdout."""
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     log(f"started, forwarding to {SEE_URL}")
-    for line in sys.stdin:
+    lines = queue.Queue()
+    threading.Thread(target=read_input, args=(lines,), daemon=True, name="stdin").start()
+    for line in iter(lines.get, None):
         line = line.strip()
         if not line:
             continue
@@ -236,8 +374,11 @@ def main():
                     log(f"error: {error!r}")
                     response = error_response(message.get("id"), -32603, str(error))
         if response is not None:
-            sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            try:
+                sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+            except OSError:
+                break  # the client is gone
 
 
 if __name__ == "__main__":
