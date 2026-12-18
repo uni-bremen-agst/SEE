@@ -68,8 +68,9 @@ namespace SEE.Controls.ReversibleActions
         private const float tolerance = 0.0001f;
 
         /// <summary>
-        /// If the user clicks with the mouse hitting a game object representing a graph node,
-        /// this graph node is a parent to which a new node is created and added as a child.
+        /// If the user selects a graph node using desktop or VR input, this graph node is a parent
+        /// to which a new node is created and added as a child. A context menu can also initiate the action.
+        /// VR input without a valid hover target or raycast hit is discarded.
         /// <see cref="IReversibleAction.Update"/>.
         /// </summary>
         /// <returns>True if completed.</returns>
@@ -81,20 +82,23 @@ namespace SEE.Controls.ReversibleActions
             {
                 case ProgressState.NoNodeSelected:
                     if (UserSetting.IsDesktop && KeyBindings.IsMouseButtonDown(0)
-                        && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef ger, false) == HitGraphElement.Node
+                        && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef ger, false)
+                            == HitGraphElement.Node
                         && ger.gameObject.TryGetComponent(out InteractableObject io)
                         && io.IsInteractable(raycastHit.point))
                     {
-                        CheckAddNode(raycastHit.collider.gameObject, raycastHit.transform.InverseTransformPoint(raycastHit.point));
+                        CheckAddNode(raycastHit.collider.gameObject,
+                            raycastHit.transform.InverseTransformPoint(raycastHit.point));
                     }
                     else if (UserSetting.IsVR
-                        && XRSEEActions.Selected
-                        && InteractableObject.HoveredObjectWithWorldFlag.gameObject != null
-                        && InteractableObject.HoveredObjectWithWorldFlag.gameObject.HasNodeRef()
-                        && XRSEEActions.RayInteractor.TryGetCurrent3DRaycastHit(out raycastHit))
+                        && XRSEEActions.TryConsumeWorldSelection(out InteractableObject target)
+                        && target.gameObject.HasNodeRef()
+                        && XRSEEActions.RayInteractor != null
+                        && XRSEEActions.RayInteractor.TryGetCurrent3DRaycastHit(out raycastHit)
+                        && raycastHit.collider != null)
                     {
-                        XRSEEActions.Selected = false;
-                        CheckAddNode(raycastHit.collider.gameObject, raycastHit.transform.InverseTransformPoint(raycastHit.point));
+                        CheckAddNode(raycastHit.collider.gameObject,
+                            raycastHit.transform.InverseTransformPoint(raycastHit.point));
                     }
                     else if (ExecuteViaContextMenu)
                     {

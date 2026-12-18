@@ -144,6 +144,7 @@ namespace SEE.Controls.ReversibleActions
 
         /// <summary>
         /// <see cref="IReversibleAction.Update"/>.
+        /// VR input without a valid node as the local world hover target is discarded.
         /// </summary>
         /// <returns>True if completed.</returns>
         public override bool Update()
@@ -157,14 +158,9 @@ namespace SEE.Controls.ReversibleActions
                 IsCanceled = true;
                 CurrentState = IReversibleAction.Progress.NoEffect;
 
-                AudioManagerImpl.EnqueueSoundEffect(
-                    IAudioManager.SoundEffect.DropSound);
+                AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.DropSound);
 
-                ShowNotification.Info(
-                    "New edge canceled",
-                    "Edge creation was canceled.",
-                    duration: 4f,
-                    log: false);
+                ShowNotification.Info("New edge canceled", "Edge creation was canceled.", duration: 4f, log: false);
 
                 return false;
             }
@@ -176,30 +172,25 @@ namespace SEE.Controls.ReversibleActions
             // actually nodes.
             if (UserSetting.IsVR)
             {
-                if (XRSEEActions.Selected
-                    && InteractableObject.HoveredObjectWithWorldFlag.gameObject != null
-                    && InteractableObject.HoveredObjectWithWorldFlag.gameObject.HasNodeRef())
+                if (XRSEEActions.TryConsumeWorldSelection(out InteractableObject target)
+                    && target.gameObject.HasNodeRef())
                 {
                     if (from == null)
                     {
-                        from = InteractableObject.HoveredObjectWithWorldFlag.gameObject;
-                        XRSEEActions.Selected = false;
+                        from = target.gameObject;
 
                         ShowInfo();
                     }
                     else if (to == null)
                     {
-                        to = InteractableObject.HoveredObjectWithWorldFlag.gameObject;
-                        XRSEEActions.Selected = false;
+                        to = target.gameObject;
                     }
                 }
             }
             else
             {
-                if (HoveredObject != null
-                    && KeyBindings.IsMouseButtonDown(0)
-                    && !Raycasting.IsMouseOverGUI()
-                    && HoveredObject.HasNodeRef())
+                if (HoveredObject != null && KeyBindings.IsMouseButtonDown(0)
+                    && !Raycasting.IsMouseOverGUI() && HoveredObject.HasNodeRef())
                 {
                     if (from == null)
                     {
@@ -234,23 +225,17 @@ namespace SEE.Controls.ReversibleActions
 
                 if (result)
                 {
-                    AudioManagerImpl.EnqueueSoundEffect(
-                        IAudioManager.SoundEffect.NewEdgeSound,
-                        createdEdge, true);
+                    AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.NewEdgeSound, createdEdge, true);
                 }
                 else
                 {
-                    AudioManagerImpl.EnqueueSoundEffect(
-                        IAudioManager.SoundEffect.CancelSound,
-                        from, false);
+                    AudioManagerImpl.EnqueueSoundEffect(IAudioManager.SoundEffect.CancelSound, from, false);
                 }
 
                 from = null;
                 to = null;
 
-                CurrentState = result
-                    ? IReversibleAction.Progress.Completed
-                    : IReversibleAction.Progress.NoEffect;
+                CurrentState = result ? IReversibleAction.Progress.Completed : IReversibleAction.Progress.NoEffect;
 
                 if (result)
                 {
@@ -275,11 +260,7 @@ namespace SEE.Controls.ReversibleActions
 
             // Show the initial instruction once for the regular New Edge tool.
             // Context-menu actions already receive their source node and target instruction.
-            if (!ExecuteViaContextMenu
-                && !IsCanceled
-                && !sourceSelectionNotificationShown
-                && from == null
-                && !result)
+            if (!ExecuteViaContextMenu && !IsCanceled && !sourceSelectionNotificationShown && from == null && !result)
             {
                 sourceSelectionNotificationShown = true;
 

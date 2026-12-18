@@ -17,6 +17,8 @@ using SEE.Net;
 using SEE.Net.Actions;
 using SEE.UserSettings;
 using SEE.Utils;
+using SEE.Controls.ReversibleActions;
+using SEE.XR;
 
 namespace SEE.Gizmos
 {
@@ -644,6 +646,66 @@ namespace SEE.Gizmos
                 {
                     Destroyer.Destroy(secondObject);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that creating a node ignores primary VR input without a local hover target.
+        /// </summary>
+        /// <returns>An enumerator waiting for scene initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator AddNodeWithoutVRWorldHover()
+        {
+            yield return null;
+            VerifyVRSelectionWithoutWorldHover(new AddNodeAction());
+        }
+
+        /// <summary>
+        /// Verifies that creating an edge ignores primary VR input without a local hover target.
+        /// </summary>
+        /// <returns>An enumerator waiting for scene initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator AddEdgeWithoutVRWorldHover()
+        {
+            yield return null;
+            VerifyVRSelectionWithoutWorldHover(new AddEdgeAction().NewInstance());
+        }
+
+        /// <summary>
+        /// Verifies that deleting an element ignores primary VR input without a local hover target.
+        /// </summary>
+        /// <returns>An enumerator waiting for scene initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DeleteWithoutVRWorldHover()
+        {
+            yield return null;
+            VerifyVRSelectionWithoutWorldHover(new DeleteAction());
+        }
+
+        /// <summary>
+        /// Simulates primary VR input after the world hover target has been lost, without requiring VR hardware.
+        /// Restores the input settings and pending selection after the synchronous action update.
+        /// </summary>
+        /// <param name="action">The action to execute without a local world hover target.</param>
+        private static void VerifyVRSelectionWithoutWorldHover(IReversibleAction action)
+        {
+            Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.Null);
+            PlayerInputType previousInputType = UserSetting.Instance.InputType;
+            bool previousSelection = XRSEEActions.Selected;
+
+            try
+            {
+                UserSetting.Instance.InputType = PlayerInputType.VRPlayer;
+                XRSEEActions.Selected = true;
+
+                Assert.That(action.Update(), Is.False);
+                Assert.That(action.CurrentProgress(), Is.EqualTo(IReversibleAction.Progress.NoEffect));
+                Assert.That(XRSEEActions.Selected, Is.False, "Input without a target must not remain pending.");
+            }
+            finally
+            {
+                XRSEEActions.Selected = previousSelection;
+                UserSetting.Instance.InputType = previousInputType;
             }
         }
 
