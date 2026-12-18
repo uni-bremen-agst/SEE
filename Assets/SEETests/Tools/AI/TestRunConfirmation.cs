@@ -113,6 +113,27 @@ namespace SEE.Tools.AI
             Assert.That(RedParts("echo a\nrm x"), Is.EqualTo(new[] { " [line break] ", "rm" }));
         }
 
+        /// <summary>
+        /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
+        /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
+        /// inserted code and its file name, so that nothing can be pushed out of sight.
+        /// </summary>
+        [Test]
+        public void AllLineBreaksOfTextMeshProAreVisible()
+        {
+            foreach (string separator in new[] { "\v", "\f", "\u0003", "\u0085", "\u2028", "\u2029", "\r", "\r\n" })
+            {
+                string shown = string.Concat(System.Linq.Enumerable.Repeat(separator, 3));
+                Assert.That(RunConfirmation.Visible("sum" + shown + "Hidden()"),
+                            Is.EqualTo("sum [line break]  [line break]  [line break] Hidden()"), $"U+{(int)separator[0]:X4}");
+                Assert.That(RedParts("dotnet run" + separator + "del x"), Is.EqualTo(new[] { " [line break] ", "del" }),
+                            $"U+{(int)separator[0]:X4}");
+                List<RunConfirmation.InsertedCode> code = new() { new("a" + separator + "b.cs", 1, new[] { "x" + separator + "y" }) };
+                string text = RunConfirmation.Describe("probe_run", "dotnet run", copy, null, code, 60, true);
+                Assert.That(text, Does.Not.Contain(separator), $"U+{(int)separator[0]:X4}");
+            }
+        }
+
         /// <summary>The command cannot end the noparse tag and hide parts of itself.</summary>
         [Test]
         public void CommandCannotInjectRichText()
