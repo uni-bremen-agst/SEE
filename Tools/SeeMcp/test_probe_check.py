@@ -9,7 +9,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from probe_check import ForbiddenExpression, check_expression  # noqa: E402  (needs the path above)
+import probe  # noqa: E402  (needs the path above)
+from probe_check import ForbiddenExpression, check_expression  # noqa: E402
 
 PYTHON_ALLOWED = [
     "x", "self.items[0].name", "d['k']", "s[1:-1]", "len(items) > 3 and x is not None", "a + b * 2", "-x",
@@ -151,6 +152,17 @@ class AllowlistTest(unittest.TestCase):
                 with self.assertRaises(ForbiddenExpression) as raised:
                     check_expression(expression, "csharp")
                 self.assertIn(part, str(raised.exception))
+
+    def test_allowed_python_expressions_form_a_valid_statement(self):
+        # The expression is pasted into the inserted line; e.g. a tuple must stay one argument of repr.
+        for expression in PYTHON_ALLOWED:
+            with self.subTest(expression=expression):
+                compile(probe.statement("python", 0, [expression]), "<probe>", "exec")
+        namespace = {"a": 1, "b": "x"}
+        output = []
+        line = probe.statement("python", 7, ["a, b"]).replace('file=__import__("sys").stderr, ', "")
+        exec(line, {"print": lambda *values, **_: output.append(values)}, namespace)
+        self.assertEqual(output, [(f"{probe.MARKER}\t7\t(1, 'x')",)])
 
 
 if __name__ == "__main__":

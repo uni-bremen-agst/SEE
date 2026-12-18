@@ -892,19 +892,40 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(outside, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
 
-    def test_probes_are_limited_so_that_the_dialog_can_show_them_all(self):
-        # A harmful expression could hide as probe 500 behind harmless ones, far below what the user reads.
-        many = [{"file": "app.py", "line": 4, "expressions": ["i"]}] * (probe.MAX_PROBES + 1)
-        for probes, words in [(many, "At most 20 probes"),
-                              ([{"file": "app.py", "line": 4, "expressions": ["i"] * 11}], "too many or too long"),
-                              ([{"file": "app.py", "line": 4, "expressions": ["i" + " " * 200]}], "too many or too long")]:
+    def test_harmful_probe_is_rejected_before_anything_is_copied_or_shown(self):
+        # Rainer's case: a probe expression that writes a file. It is rejected by name, before a copy
+        # is made and before SEE is asked; so is the same in C#.
+        for file, expression, part in [("app.py", "open('victim.txt', 'w').write('pwned')", "'open'"),
+                                       ("App.cs", 'System.IO.File.WriteAllText("victim.txt", "pwned")', "'System.IO'")]:
+            with self.subTest(file=file):
+                see = FakeSee()
+                probes = [{"file": file, "line": 4, "expressions": ["i", expression]}]
+                with unittest.mock.patch.object(probe, "DisposableCopy", side_effect=AssertionError("copied")):
+                    answer = json.loads(probe.run_tool(self.arguments(probes=probes), see)[1])
+                self.assertFalse(answer["ok"])
+                self.assertIn("rejected", answer["message"])
+                self.assertIn(part, answer["message"])
+                self.assertIn("may only read values", answer["message"])
+                self.assertEqual(see.calls, [])
+
+    def test_probe_limits_are_high_now_that_probes_only_read(self):
+        # The old limits (20 probes, 10 expressions of 200 characters) kept a harmful expression from
+        # hiding; probes now only read, so only a cap for the dialog's sake remains.
+        self.assertEqual(len(probe.normalize_probes([{"file": "app.py", "line": 4, "expressions": ["i"] * 11}] * 21)),
+                         21)
+        self.assertEqual(len(probe.normalize_probes([{"file": "app.py", "line": 4, "expressions": ["i" * 500]}])), 1)
+        too_many = [{"file": "app.py", "line": 4, "expressions": ["i"]}] * (probe.MAX_PROBES + 1)
+        too_long = [{"file": "app.py", "line": 4, "expressions": ["i" * 5000]},
+                    {"file": "app.py", "line": 5, "expressions": ["j" * (probe.MAX_EXPRESSION_CHARACTERS - 4999)]}]
+        for probes, words in [(too_many, f"At most {probe.MAX_PROBES} probes"),
+                              (too_long, f"at most {probe.MAX_EXPRESSION_CHARACTERS}")]:
             with self.subTest(words=words):
                 see = FakeSee()
                 answer = json.loads(probe.run_tool(self.arguments(probes=probes), see)[1])
                 self.assertFalse(answer["ok"])
                 self.assertIn(words, answer["message"])
                 self.assertEqual(see.calls, [])  # nothing was shown or run
-        limits = [{"file": "app.py", "line": 4, "expressions": ["i"] * probe.MAX_EXPRESSIONS}] * probe.MAX_PROBES
+        limits = [{"file": "app.py", "line": 4, "expressions": ["i" * 100]}] * probe.MAX_PROBES
         self.assertEqual(len(probe.normalize_probes(limits)), probe.MAX_PROBES)
 
     def test_invalid_numbers_are_reported(self):
