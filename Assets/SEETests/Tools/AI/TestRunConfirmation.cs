@@ -265,6 +265,23 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// Stopping the agent in Ask SEE also closes another consent dialog it asked for (the
+        /// installation of the debug adapter), which before waited for an answer for good.
+        /// </summary>
+        [Test]
+        public void StopAllAlsoCancelsOtherConsentDialogsOfTheAgent()
+        {
+            using System.Threading.CancellationTokenSource source = new();
+            System.IDisposable registration = RunConfirmation.StopWith(source);
+            Assert.That(RunConfirmation.IsAsking, Is.True);
+            RunConfirmation.StopAll();
+            Assert.That(source.IsCancellationRequested, Is.True);
+            registration.Dispose();
+            registration.Dispose();  // a second time does nothing
+            Assert.That(RunConfirmation.IsAsking, Is.False);
+        }
+
+        /// <summary>
         /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
         /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
         /// inserted code and its file name, so that nothing can be pushed out of sight.

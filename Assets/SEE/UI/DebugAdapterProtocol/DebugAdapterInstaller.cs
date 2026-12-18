@@ -43,6 +43,13 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <summary>What happened last, for the agent and the user.</summary>
         internal static string Message { get; private set; }
 
+        /// <summary>
+        /// How long the dialog waits for the user's answer, in seconds; without one, nothing is
+        /// installed. Until then, the dialog holds the turn of the consent dialogs, so run dialogs of
+        /// the agent wait behind it (see <c>RunConfirmation.TakeTurnAsync</c>).
+        /// </summary>
+        internal const int ConsentTimeoutSeconds = 120;
+
         /// <summary>Whether the dialog is open or an installation runs.</summary>
         internal static bool IsBusy => State is InstallState.AwaitingConsent or InstallState.Installing;
 
@@ -60,8 +67,12 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         /// <param name="adapter">The adapter whose folder receives the installation.</param>
         /// <param name="requestedBy">Who asks, shown in the dialog (e.g. "The AI agent").</param>
+        /// <param name="byAgent">Whether the AI agent asks: then stopping the agent in Ask SEE closes the
+        /// dialog without installing (see <c>RunConfirmation.StopAll</c>); a dialog the user opened
+        /// (with the Run button) stays.</param>
         /// <returns>Whether the adapter is installed afterwards.</returns>
-        internal static async UniTask<bool> AskAndInstallAsync(NetCoreDebugAdapter adapter, string requestedBy)
+        internal static async UniTask<bool> AskAndInstallAsync(NetCoreDebugAdapter adapter, string requestedBy,
+                                                               bool byAgent = false)
         {
             if (IsInstalled(adapter))
             {
@@ -82,21 +93,32 @@ namespace SEE.UI.DebugAdapterProtocol
             string target = adapter.AdapterWorkingDirectory;
             State = InstallState.AwaitingConsent;
             Message = "Waiting for the user to agree to the installation in SEE.";
-            bool agreed;
+            using CancellationTokenSource stop = new();
+            using CancellationTokenSource timeout = new();
+            using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, timeout.Token);
+            // Counts on the main thread, where the dialog is closed; disposed before timeout.
+            using IDisposable timer = timeout.CancelAfterSlim(TimeSpan.FromSeconds(ConsentTimeoutSeconds), DelayType.Realtime);
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            using IDisposable stoppable = byAgent ? RunConfirmation.StopWith(stop) : null;
+#endif
+            bool agreed = false;
             try
             {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 // One consent dialog at a time: it waits for a run dialog, and a run dialog for it
-                // (the agent's run dialogs exist only where RunConfirmation does).
-                await RunConfirmation.TakeTurnAsync(CancellationToken.None);
+                // (the agent's run dialogs exist only where RunConfirmation does). The time limit
+                // runs meanwhile.
+                await RunConfirmation.TakeTurnAsync(either.Token);
 #endif
                 try
                 {
-                    agreed = await ConfirmDialog.ConfirmAsync(new ConfirmConfiguration(
+                    agreed = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
                         $"{requestedBy} needs the .NET debug adapter netcoredbg {DebugAdapterPackage.Version} "
                         + $"(Samsung, MIT license). Download {package.AssetName} from GitHub, check its SHA256 "
-                        + $"hash and install it into\n{target}?",
-                        Title: "Install debug adapter?", YesText: "Install", NoText: "Cancel"));
+                        + $"hash and install it into\n{target}?\n"
+                        + $"Without an answer within {ConsentTimeoutSeconds} s, nothing is installed.",
+                        Title: "Install debug adapter?", YesText: "Install", NoText: "Cancel"), either.Token)
+                        == ConfirmResult.Confirmed;
                 }
                 finally
                 {
@@ -104,6 +126,10 @@ namespace SEE.UI.DebugAdapterProtocol
                     RunConfirmation.ReleaseTurn();
 #endif
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped or timed out while waiting for another dialog: this one was never shown.
             }
             catch (Exception e)
             {
@@ -113,7 +139,8 @@ namespace SEE.UI.DebugAdapterProtocol
             }
             if (!agreed)
             {
-                Finish(InstallState.Declined, "The user declined the installation of netcoredbg.");
+                Finish(InstallState.Declined,
+                       NotInstalledMessage(stop.IsCancellationRequested, timeout.IsCancellationRequested));
                 return false;
             }
 
@@ -136,6 +163,15 @@ namespace SEE.UI.DebugAdapterProtocol
             ShowNotification.Success("Debug adapter", Message);
             return true;
         }
+
+        /// <summary>Why netcoredbg was not installed although the dialog was asked for.</summary>
+        /// <param name="stopped">Whether Ask SEE stopped the agent that asked.</param>
+        /// <param name="timedOut">Whether the user did not answer within <see cref="ConsentTimeoutSeconds"/>.</param>
+        /// <returns>The message for the agent and the user.</returns>
+        internal static string NotInstalledMessage(bool stopped, bool timedOut) =>
+            stopped ? "Ask SEE was stopped while the dialog asked the user, so netcoredbg was not installed."
+            : timedOut ? $"The user did not answer within {ConsentTimeoutSeconds} s, so netcoredbg was not installed."
+            : "The user declined the installation of netcoredbg.";
 
         /// <summary>Sets the final state and message.</summary>
         private static void Finish(InstallState state, string message)

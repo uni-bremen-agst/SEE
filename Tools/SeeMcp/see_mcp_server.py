@@ -254,7 +254,8 @@ TOOLS = [
         "description": "If the .NET debug adapter netcoredbg is missing (debug_start or debug_status says so), ask the "
                        "user in SEE to install it (a pinned, SHA256-checked release from GitHub). Nothing is "
                        "installed without the user's consent. Returns at once; debug_status shows the outcome "
-                       "in adapter.install_state (Installed, Declined, Failed).",
+                       "in adapter.install_state (Installed, Declined, Failed); Declined also if the user did not "
+                       "answer within 120 s, and install_message says which.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

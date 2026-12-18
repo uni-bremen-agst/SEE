@@ -246,6 +246,37 @@ namespace SEE.Tools.AI
             }
         }
 
+        /// <summary>
+        /// Lets <see cref="StopAll"/> cancel <paramref name="source"/> as well, until the result is
+        /// disposed: for another consent dialog that the agent asked for (e.g. the installation of the
+        /// debug adapter). Meanwhile <see cref="IsAsking"/> is true. Used on the main thread only.
+        /// </summary>
+        /// <param name="source">Cancels the other dialog.</param>
+        /// <returns>Ends the registration when disposed.</returns>
+        internal static IDisposable StopWith(CancellationTokenSource source)
+        {
+            open.Add(source);
+            return new Registration(() => open.Remove(source));
+        }
+
+        /// <summary>Runs an action once, when disposed.</summary>
+        private sealed class Registration : IDisposable
+        {
+            /// <summary>The action, or null once it has run.</summary>
+            private Action action;
+
+            /// <summary>Constructor.</summary>
+            /// <param name="action">The action to run when disposed.</param>
+            internal Registration(Action action) => this.action = action;
+
+            /// <summary>Runs the action unless it has run already.</summary>
+            public void Dispose()
+            {
+                action?.Invoke();
+                action = null;
+            }
+        }
+
         /// <summary>Whether SEE runs on Windows, where "/x" is usually an option and not a path.</summary>
         private static bool IsWindows => Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer;
 

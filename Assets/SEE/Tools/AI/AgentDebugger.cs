@@ -309,7 +309,7 @@ namespace SEE.Tools.AI
             }
             if (!DebugAdapterInstaller.IsBusy)
             {
-                DebugAdapterInstaller.AskAndInstallAsync(adapter, "The AI agent (Ask SEE)").Forget();
+                DebugAdapterInstaller.AskAndInstallAsync(adapter, "The AI agent (Ask SEE)", byAgent: true).Forget();
             }
             return new()
             {
