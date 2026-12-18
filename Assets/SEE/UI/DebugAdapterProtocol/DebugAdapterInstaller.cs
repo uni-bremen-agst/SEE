@@ -1,9 +1,13 @@
 using Cysharp.Threading.Tasks;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using SEE.Tools.AI;
+#endif
 using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using SEE.UI.Menu;
 using SEE.UI.Notification;
 using System;
 using System.IO;
+using System.Threading;
 using UnityEngine;
 
 namespace SEE.UI.DebugAdapterProtocol
@@ -81,11 +85,25 @@ namespace SEE.UI.DebugAdapterProtocol
             bool agreed;
             try
             {
-                agreed = await ConfirmDialog.ConfirmAsync(new ConfirmConfiguration(
-                    $"{requestedBy} needs the .NET debug adapter netcoredbg {DebugAdapterPackage.Version} "
-                    + $"(Samsung, MIT license). Download {package.AssetName} from GitHub, check its SHA256 "
-                    + $"hash and install it into\n{target}?",
-                    Title: "Install debug adapter?", YesText: "Install", NoText: "Cancel"));
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                // One consent dialog at a time: it waits for a run dialog, and a run dialog for it
+                // (the agent's run dialogs exist only where RunConfirmation does).
+                await RunConfirmation.TakeTurnAsync(CancellationToken.None);
+#endif
+                try
+                {
+                    agreed = await ConfirmDialog.ConfirmAsync(new ConfirmConfiguration(
+                        $"{requestedBy} needs the .NET debug adapter netcoredbg {DebugAdapterPackage.Version} "
+                        + $"(Samsung, MIT license). Download {package.AssetName} from GitHub, check its SHA256 "
+                        + $"hash and install it into\n{target}?",
+                        Title: "Install debug adapter?", YesText: "Install", NoText: "Cancel"));
+                }
+                finally
+                {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                    RunConfirmation.ReleaseTurn();
+#endif
+                }
             }
             catch (Exception e)
             {
