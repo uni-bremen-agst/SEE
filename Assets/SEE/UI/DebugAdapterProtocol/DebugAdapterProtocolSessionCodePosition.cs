@@ -95,7 +95,12 @@ namespace SEE.UI.DebugAdapterProtocol
                 StartedAndLoadedGate gate = new(MarkWhenLoaded, () => codeWindow != null);
                 loadingCodeWindow = codeWindow;
                 loadingCodeWindowGate = gate;
-                LoadCodeWindowAsync(codeWindow, lastCodePath, gate).Forget();
+                CodeWindow loading = codeWindow;
+                string path = lastCodePath;
+                // A window whose file cannot be read destroys itself, which takes effect at the end of the
+                // frame; after it, the gate sees that the window is gone. If loading fails otherwise, the
+                // gate opens all the same, so that later stops in this window are marked.
+                gate.LoadedAfterAsync(() => loading.EnterFromFileAsync(path), () => UniTask.NextFrame()).Forget();
                 manager.AddWindow(codeWindow);
                 codeWindow.OnComponentInitialized += gate.Started;
                 codeWindow.OnComponentInitialized += MakeActive;
@@ -157,22 +162,6 @@ namespace SEE.UI.DebugAdapterProtocol
         /// file has been loaded.
         /// </summary>
         private StartedAndLoadedGate loadingCodeWindowGate;
-
-        /// <summary>
-        /// Loads <paramref name="path"/> into <paramref name="codeWindow"/> and then tells
-        /// <paramref name="gate"/> that the file has been loaded.
-        /// </summary>
-        /// <param name="codeWindow">The new code window.</param>
-        /// <param name="path">The file to show.</param>
-        /// <param name="gate">The gate that marks the code position.</param>
-        private static async UniTaskVoid LoadCodeWindowAsync(CodeWindow codeWindow, string path, StartedAndLoadedGate gate)
-        {
-            await codeWindow.EnterFromFileAsync(path);
-            // A window whose file cannot be read destroys itself, which takes effect at the end of
-            // the frame; after it, the gate sees that the window is gone.
-            await UniTask.NextFrame();
-            gate.Loaded();
-        }
 
         /// <summary>
         /// Clears the last code position.

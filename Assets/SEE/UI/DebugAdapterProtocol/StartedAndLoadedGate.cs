@@ -1,4 +1,5 @@
 using System;
+using Cysharp.Threading.Tasks;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
@@ -48,6 +49,33 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             loaded = true;
             RunIfReady();
+        }
+
+        /// <summary>
+        /// Runs <paramref name="load"/> and then <paramref name="settle"/>, and calls <see cref="Loaded"/>
+        /// once both have ended, also if loading failed (an exception of <paramref name="load"/> is
+        /// passed on afterwards). Otherwise a window whose file could not be read for an unexpected
+        /// reason (e.g. no access) would keep the gate pending for good, and the code position would
+        /// never be marked in it.
+        /// </summary>
+        /// <param name="load">Loads the content of the window.</param>
+        /// <param name="settle">Runs after loading, e.g. waits a frame until a window that destroyed
+        /// itself is gone; may be null.</param>
+        /// <returns>A task that ends when <see cref="Loaded"/> has been called.</returns>
+        internal async UniTask LoadedAfterAsync(Func<UniTask> load, Func<UniTask> settle = null)
+        {
+            try
+            {
+                await load();
+            }
+            finally
+            {
+                if (settle != null)
+                {
+                    await settle();
+                }
+                Loaded();
+            }
         }
 
         /// <summary>
