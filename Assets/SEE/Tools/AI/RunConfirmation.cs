@@ -27,7 +27,9 @@ namespace SEE.Tools.AI
     /// hint and cannot be complete: the user decides on the whole command.
     /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
     /// is not run. Only one dialog is shown at a time: a second request waits until the first
-    /// dialog is closed, so a click meant for one dialog cannot land on another.
+    /// dialog is closed, so a click meant for one dialog cannot land on another; and the Run
+    /// button reacts only a moment after the dialog has appeared (<see cref="RunButtonDelaySeconds"/>),
+    /// so a click meant for another dialog of SEE at the same place cannot land on it either.
     /// A summary above the command names its length, the inserted code and its red parts, so
     /// that what matters is seen even if the rest must be scrolled to.
     /// </summary>
@@ -87,6 +89,13 @@ namespace SEE.Tools.AI
         /// double click on Run) does not land on the next one while it is still invisible.
         /// </summary>
         private const float pauseBetweenDialogsSeconds = 1.5f;
+
+        /// <summary>
+        /// How long the Run button ignores clicks after the dialog has faded in, in seconds (see
+        /// <see cref="ConfirmConfiguration.YesDelaySeconds"/>): a run dialog may appear at any time,
+        /// e.g. just when the user clicks the confirm button of another dialog of SEE at the same place.
+        /// </summary>
+        internal const float RunButtonDelaySeconds = 1;
 
         /// <summary>Cancels the open and the waiting dialogs; used on the main thread only.</summary>
         private static readonly List<CancellationTokenSource> open = new();
@@ -186,9 +195,9 @@ namespace SEE.Tools.AI
                             return Answer.NoAnswer;
                         }
                     }
-                    ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
-                        Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows),
-                        Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
+                    ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(Configuration(
+                        Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows)),
+                        either.Token);
                     if (result == ConfirmResult.Confirmed)
                     {
                         return Answer.Run;
@@ -207,6 +216,13 @@ namespace SEE.Tools.AI
                 open.Remove(stop);
             }
         }
+
+        /// <summary>The configuration of the dialog with the given description.</summary>
+        /// <param name="description">The text of the dialog (see <see cref="Describe"/>).</param>
+        /// <returns>The configuration.</returns>
+        internal static ConfirmConfiguration Configuration(string description) =>
+            new(description, Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize,
+                YesDelaySeconds: RunButtonDelaySeconds);
 
         /// <summary>Whether a dialog is open or waits to be shown.</summary>
         internal static bool IsAsking => open.Count > 0;

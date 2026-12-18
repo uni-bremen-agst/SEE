@@ -221,6 +221,22 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// The Run button reacts only a moment after the dialog has faded in, so a click meant for
+        /// another dialog at the same place cannot land on it; other dialogs keep reacting at once.
+        /// </summary>
+        [Test]
+        public void RunButtonReactsOnlyAfterADelay()
+        {
+            SEE.UI.Menu.ConfirmConfiguration configuration = RunConfirmation.Configuration("text");
+            Assert.That(configuration.YesDelaySeconds, Is.GreaterThanOrEqualTo(1));
+            Assert.That(configuration.YesText, Is.EqualTo("Run"));
+            float usable = SEE.UI.Menu.ConfirmDialog.YesUsableFrom(100, configuration.YesDelaySeconds);
+            Assert.That(usable, Is.GreaterThanOrEqualTo(100 + 1 + configuration.YesDelaySeconds));  // after fading in
+            Assert.That(SEE.UI.Menu.ConfirmDialog.YesUsableFrom(100, 0), Is.LessThanOrEqualTo(100));
+            Assert.That(new SEE.UI.Menu.ConfirmConfiguration("x").YesDelaySeconds, Is.EqualTo(0));
+        }
+
+        /// <summary>
         /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
         /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
         /// inserted code and its file name, so that nothing can be pushed out of sight.

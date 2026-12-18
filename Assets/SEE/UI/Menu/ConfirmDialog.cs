@@ -47,6 +47,11 @@ namespace SEE.UI.Menu
     /// <param name="Size">The size of the dialog, for descriptions longer than three lines; null
     /// keeps the size of the prefab. With a size, the description is shown completely: if it does
     /// not fit, it can be scrolled.</param>
+    /// <param name="YesDelaySeconds">How long the confirm button ignores clicks after the dialog has
+    /// faded in, in seconds; 0 (the default) for not at all. For dialogs that ask for consent: a
+    /// click meant for something else at the same place (e.g. the confirm button of another
+    /// dialog that was just closed) must not land on the confirm button of a dialog that appeared
+    /// meanwhile.</param>
     public record ConfirmConfiguration(
         string Description,
         string Title = "Are you sure?",
@@ -57,7 +62,8 @@ namespace SEE.UI.Menu
         Color? YesColor = null,
         Color? NoColor = null,
         bool ShowCloseButton = true,
-        Vector2? Size = null)
+        Vector2? Size = null,
+        float YesDelaySeconds = 0)
     {
         /// <summary>
         /// A pre-made configuration for a delete dialog.
@@ -212,6 +218,23 @@ namespace SEE.UI.Menu
         private ScrollRect scrollView;
 
         /// <summary>
+        /// The time (<see cref="Time.realtimeSinceStartup"/>) from which the confirm button reacts to
+        /// clicks; see <see cref="ConfirmConfiguration.YesDelaySeconds"/>.
+        /// </summary>
+        private float yesUsableFrom;
+
+        /// <summary>
+        /// The time from which the confirm button of a dialog shown at <paramref name="shownAt"/>
+        /// reacts: after it has faded in and then <paramref name="delaySeconds"/> more; at once
+        /// without a delay.
+        /// </summary>
+        /// <param name="shownAt">When the dialog started to fade in (<see cref="Time.realtimeSinceStartup"/>).</param>
+        /// <param name="delaySeconds">See <see cref="ConfirmConfiguration.YesDelaySeconds"/>.</param>
+        /// <returns>The time from which a click on the confirm button counts.</returns>
+        internal static float YesUsableFrom(float shownAt, float delaySeconds) =>
+            delaySeconds > 0 ? shownAt + animationDuration + delaySeconds : float.NegativeInfinity;
+
+        /// <summary>
         /// Initializes the dialog.
         /// </summary>
         protected override void StartDesktop()
@@ -228,7 +251,14 @@ namespace SEE.UI.Menu
             Description = Dialog.transform.Find("Content/Description").gameObject.MustGetComponent<TextMeshProUGUI>();
             CloseButton = Dialog.transform.Find("Dragger/CancelDragger").gameObject.MustGetComponent<ButtonManager>();
 
-            YesButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Confirmed));
+            YesButton.onClick.AddListener(() =>
+            {
+                // The button is not interactable before, but a click must not count even if it gets through.
+                if (Time.realtimeSinceStartup >= yesUsableFrom)
+                {
+                    OnChoiceMade.Invoke(ConfirmResult.Confirmed);
+                }
+            });
             NoButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Declined));
             CloseButton.onClick.AddListener(() => OnChoiceMade.Invoke(ConfirmResult.Closed));
             OnChoiceMade.AddListener(_ => CloseMenu());
@@ -271,6 +301,24 @@ namespace SEE.UI.Menu
             Dialog.transform.SetAsLastSibling();
             existingFade?.Kill();
             existingFade = CanvasGroup.DOFade(1f, animationDuration);
+            yesUsableFrom = YesUsableFrom(Time.realtimeSinceStartup, configuration.YesDelaySeconds);
+            if (configuration.YesDelaySeconds > 0)
+            {
+                YesButton.Interactable(false);
+                EnableYesButtonAsync().Forget();
+            }
+        }
+
+        /// <summary>Makes the confirm button interactable from <see cref="yesUsableFrom"/> on.</summary>
+        private async UniTaskVoid EnableYesButtonAsync()
+        {
+            bool cancelled = await UniTask.WaitUntil(() => Time.realtimeSinceStartup >= yesUsableFrom,
+                                                     cancellationToken: this.GetCancellationTokenOnDestroy())
+                                          .SuppressCancellationThrow();
+            if (!cancelled && YesButton != null)
+            {
+                YesButton.Interactable(true);
+            }
         }
 
         /// <summary>
