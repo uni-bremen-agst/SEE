@@ -530,9 +530,7 @@ namespace SEE.Net.Util
         }
 
         /// <summary>
-        /// This method will be called, when a file in the multiplayer directory was changed.
-        ///
-        /// It sends the file change to the server and ensures no duplicated file events will be fired.
+        /// Forwards a local file change to the backend unless its network session has been cancelled.
         /// </summary>
         /// <param name="sender">Sender object.</param>
         /// <param name="e">File update event.</param>
@@ -544,15 +542,12 @@ namespace SEE.Net.Util
         {
             if (!cancellationToken.IsCancellationRequested)
             {
-                FileWatcher.IgnoreFileOneTime(e.FullPath);
                 SendFileChangeToServerAsync(e.FullPath, cancellationToken).Forget();
             }
         }
 
         /// <summary>
-        /// This method will be called, when a file in the multiplayer directory was renamed.
-        ///
-        /// It sends the file change to the server and ensures no duplicated file events will be fired.
+        /// Forwards a local file rename to the backend unless its network session has been cancelled.
         /// </summary>
         /// <param name="sender">Sender object.</param>
         /// <param name="e">File rename event.</param>
@@ -564,15 +559,12 @@ namespace SEE.Net.Util
         {
             if (!cancellationToken.IsCancellationRequested)
             {
-                FileWatcher.IgnoreFileOneTime(e.FullPath);
                 OnMultiplayerFileRenamedAsync(e.OldFullPath, e.FullPath, cancellationToken).Forget();
             }
         }
 
         /// <summary>
-        /// This method will be called, when a file in the multiplayer directory was deleted.
-        ///
-        /// It sends the file change to the server and ensures no duplicated file events will be fired.
+        /// Forwards a local file deletion to the backend unless its network session has been cancelled.
         /// </summary>
         /// <param name="sender">Sender object.</param>
         /// <param name="e">File delete event.</param>
@@ -584,7 +576,6 @@ namespace SEE.Net.Util
         {
             if (!cancellationToken.IsCancellationRequested)
             {
-                FileWatcher.IgnoreFileOneTime(e.FullPath);
                 OnMultiplayerFileDeletedAsync(e.FullPath, cancellationToken).Forget();
             }
         }
@@ -676,33 +667,40 @@ namespace SEE.Net.Util
         }
 
         /// <summary>
-        /// Updates a file in the local filesystem.
+        /// Applies a file update received from the backend and records its resulting local file state.
         /// </summary>
         /// <param name="fileUpdateEvent">The file update event.</param>
+        /// <exception cref="IOException">The file could not be written.</exception>
+        /// <exception cref="UnauthorizedAccessException">Write access to the file is denied.</exception>
         public static void UpdateFileInProject(FileUpdateEvent fileUpdateEvent)
         {
             string fileUpdatePath = Path.Combine(MultiplayerDataPath, fileUpdateEvent.ProjectType, fileUpdateEvent.FileName);
-            File.WriteAllText(fileUpdatePath, fileUpdateEvent.FileContent);
+            FileWatcher.ApplyRemoteFileUpdate(fileUpdatePath, fileUpdateEvent.FileContent);
         }
 
         /// <summary>
-        /// Renames a file in the local filesystem.
+        /// Applies a file rename received from the backend and records its resulting local file state.
         /// </summary>
         /// <param name="fileRenameEvent">The file rename event.</param>
+        /// <exception cref="IOException">The file could not be renamed.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the source or destination is denied.</exception>
         public static void RenameFileInProject(FileRenameEvent fileRenameEvent)
         {
             string oldFileUpdatePath = Path.Combine(MultiplayerDataPath, fileRenameEvent.ProjectType, fileRenameEvent.FileName);
             string newFileUpdatePath = Path.Combine(MultiplayerDataPath, fileRenameEvent.ProjectType, fileRenameEvent.NewFileName);
-            File.Move(oldFileUpdatePath, newFileUpdatePath);
+            FileWatcher.ApplyRemoteFileRename(oldFileUpdatePath, newFileUpdatePath);
         }
 
         /// <summary>
-        /// Deletes a file in the local filesystem.
+        /// Applies a file deletion received from the backend and records the local removal.
         /// </summary>
         /// <param name="fileEvent">The file delete event.</param>
+        /// <exception cref="IOException">The file could not be deleted.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
         public static void DeleteFileInProject(FileEvent fileEvent)
         {
-            File.Delete(Path.Combine(MultiplayerDataPath, fileEvent.ProjectType, fileEvent.FileName));
+            string filePath = Path.Combine(MultiplayerDataPath, fileEvent.ProjectType, fileEvent.FileName);
+            FileWatcher.ApplyRemoteFileDeletion(filePath);
         }
 
         /// <summary>

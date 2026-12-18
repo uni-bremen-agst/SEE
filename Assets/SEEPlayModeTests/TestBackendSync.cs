@@ -16,6 +16,9 @@ using UnityEngine.TestTools;
 using SEE.Net.Util;
 using SEE.UserSettings;
 using SEE.Utils;
+using System.Collections.Concurrent;
+using System.Linq;
+using SEE.Net.Util.FileSync;
 
 namespace SEE.Net
 {
@@ -25,6 +28,37 @@ namespace SEE.Net
     /// </summary>
     internal class TestBackendSync : TestSEEGame
     {
+        /// <summary>
+        /// Restores the resources and backend settings owned by the current file synchronization test.
+        /// </summary>
+        private Action fileSyncCleanup;
+
+        /// <summary>
+        /// The currently accepted HTTP client owned by the file synchronization test, or null.
+        /// </summary>
+        private TcpClient fileSyncClient;
+
+        /// <summary>
+        /// Releases file synchronization test resources even if a nested test enumerator fails.
+        /// </summary>
+        /// <returns>An enumerator that completes after cleanup.</returns>
+        [UnityTearDown]
+        public IEnumerator TearDownFileChangeSynchronization()
+        {
+            CleanupFileChangeSynchronization();
+            yield break;
+        }
+
+        /// <summary>
+        /// Runs the registered cleanup once and clears it before invocation.
+        /// </summary>
+        private void CleanupFileChangeSynchronization()
+        {
+            Action cleanup = fileSyncCleanup;
+            fileSyncCleanup = null;
+            cleanup?.Invoke();
+        }
+
         /// <summary>
         /// Verifies that a successful HTTP response completes the backend login successfully.
         /// </summary>
@@ -434,6 +468,166 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Verifies that consecutive local writes, deletion and recreation are sent to the backend without an echo.
+        /// </summary>
+        /// <returns>An enumerator waiting for the local file operations and their HTTP requests.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestConsecutiveLocalFileChanges()
+        {
+            yield return VerifyFileChangeSynchronization(false);
+        }
+
+        /// <summary>
+        /// Verifies that incoming backend changes are not uploaded again and do not suppress subsequent local changes.
+        /// </summary>
+        /// <returns>An enumerator waiting for the incoming changes and subsequent local HTTP requests.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestRemoteFileChangesDoNotUpload()
+        {
+            yield return VerifyFileChangeSynchronization(true);
+        }
+
+        /// <summary>
+        /// Initializes file synchronization against a local HTTP endpoint with one existing project file.
+        /// Exercises consecutive local changes or incoming backend changes followed by genuine local changes.
+        /// Registers cleanup before starting asynchronous work so failed test enumerators cannot leak test state.
+        /// </summary>
+        /// <param name="remoteChanges">Whether to exercise changes received from the backend.</param>
+        /// <returns>An enumerator waiting for initialization and the expected file synchronization requests.</returns>
+        private IEnumerator VerifyFileChangeSynchronization(bool remoteChanges)
+        {
+            Assert.That(string.IsNullOrEmpty(Network.ServerId), Is.True, "The test requires no backend server ID.");
+            Assert.That(GetActiveWatcher(), Is.Null, "A watcher is already active.");
+            Assert.That(fileSyncCleanup, Is.Null, "A previous file synchronization test was not cleaned up.");
+            Assert.That(BackendSyncUtil.MultiplayerDataPathOverride, Is.Not.Null);
+            string directory = BackendSyncUtil.MultiplayerDataPath;
+            Assert.That(Directory.GetFileSystemEntries(directory), Is.Empty);
+            Network settings = UserSetting.Instance.Network;
+            string previousApi = settings.BackendServerAPI;
+            string previousPassword = settings.RoomPassword;
+            string previousServerId = Network.ServerId;
+            CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(GetSessionToken());
+            string projectType = "SEE-FileSync-" + Guid.NewGuid().ToString("N");
+            const string fileName = "payload.txt";
+            const string renamedFileName = "renamed.txt";
+            string projectDirectory = Path.Combine(directory, projectType);
+            string path = Path.Combine(projectDirectory, fileName);
+            string renamedPath = Path.Combine(projectDirectory, renamedFileName);
+            string metadata = "[{\"id\":\"TestFile\",\"name\":\"" + projectType + "/" + fileName
+                + "\",\"contentType\":\"application/octet-stream\",\"projectType\":\"" + projectType + "\"}]";
+            TcpListener listener = new(IPAddress.Loopback, 0);
+            fileSyncCleanup = () =>
+            {
+                try
+                {
+                    cancellation.Cancel();
+                    FileWatcher.StopWatching();
+                }
+                finally
+                {
+                    settings.BackendServerAPI = previousApi;
+                    settings.RoomPassword = previousPassword;
+                    Network.ServerId = previousServerId;
+                    fileSyncClient?.Dispose();
+                    fileSyncClient = null;
+                    listener.Stop();
+                    cancellation.Dispose();
+                    if (Directory.Exists(projectDirectory))
+                    {
+                        Directory.Delete(projectDirectory, true);
+                    }
+                }
+            };
+
+            try
+            {
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                settings.BackendServerAPI = $"http://127.0.0.1:{port}/api/v1/";
+                settings.RoomPassword = "TestPassword";
+                Network.ServerId = "TestBackend";
+                Task initialization = BackendSyncUtil.InitializeCitiesAsync(cancellation.Token).AsTask();
+                yield return RespondToFileSyncRequest(listener, "POST /api/v1/user/signin HTTP/");
+                Directory.CreateDirectory(projectDirectory);
+                yield return RespondToFileSyncRequest(
+                    listener, "GET /api/v1/server/files?id=TestBackend HTTP/", metadata, "application/json");
+                yield return RespondToFileSyncRequest(
+                    listener, "GET /api/v1/file/download?id=TestFile HTTP/", "Original", "application/octet-stream");
+
+                float deadline = Time.realtimeSinceStartup + 10f;
+                while (!initialization.IsCompleted && Time.realtimeSinceStartup < deadline)
+                {
+                    yield return null;
+                }
+                Assert.That(initialization.IsCompleted, Is.True, "Backend initialization did not complete.");
+                initialization.GetAwaiter().GetResult();
+                FileSystemWatcher watcher = GetActiveWatcher();
+                Assert.That(watcher != null && watcher.EnableRaisingEvents, Is.True);
+                Assert.That(File.ReadAllText(path), Is.EqualTo("Original"));
+
+                if (!remoteChanges)
+                {
+                    yield return WriteLocalFileAndExpectUpload(listener, projectType, path, "First local change");
+                    yield return WriteLocalFileAndExpectUpload(listener, projectType, path, "Second local change");
+
+                    File.Delete(path);
+                    string deletionRequest = "POST /api/v1/server/deleteProjectFile?id=TestBackend"
+                        + $"&projectType={projectType}&filePath={fileName} HTTP/";
+                    yield return RespondToFileSyncRequest(listener, deletionRequest);
+                    yield return AssertNoFileSyncRequest(listener, "The local deletion was uploaded more than once.");
+                    yield return WriteLocalFileAndExpectUpload(listener, projectType, path, "Locally recreated file");
+                }
+                else
+                {
+                    ConcurrentQueue<FileSystemEventArgs> observedEvents = new();
+                    watcher.Changed += (_, e) => observedEvents.Enqueue(e);
+                    watcher.Created += (_, e) => observedEvents.Enqueue(e);
+                    watcher.Renamed += (_, e) => observedEvents.Enqueue(e);
+                    watcher.Deleted += (_, e) => observedEvents.Enqueue(e);
+
+                    BackendSyncUtil.UpdateFileInProject(new FileUpdateEvent
+                    {
+                        ProjectType = projectType,
+                        FileName = fileName,
+                        FileContent = "Remote update"
+                    });
+                    Assert.That(File.ReadAllText(path), Is.EqualTo("Remote update"));
+                    yield return AssertRemoteChangeNotUploaded(listener, observedEvents, path);
+                    yield return WriteLocalFileAndExpectUpload(
+                        listener, projectType, path, "Local after remote update");
+
+                    observedEvents.Clear();
+                    BackendSyncUtil.RenameFileInProject(new FileRenameEvent
+                    {
+                        ProjectType = projectType,
+                        FileName = fileName,
+                        NewFileName = renamedFileName
+                    });
+                    Assert.That(File.Exists(path), Is.False);
+                    Assert.That(File.Exists(renamedPath), Is.True);
+                    yield return AssertRemoteChangeNotUploaded(listener, observedEvents, renamedPath);
+                    yield return WriteLocalFileAndExpectUpload(
+                        listener, projectType, renamedPath, "Local after remote rename");
+
+                    observedEvents.Clear();
+                    BackendSyncUtil.DeleteFileInProject(new FileEvent
+                    {
+                        ProjectType = projectType,
+                        FileName = renamedFileName
+                    });
+                    Assert.That(File.Exists(renamedPath), Is.False);
+                    yield return AssertRemoteChangeNotUploaded(listener, observedEvents, renamedPath);
+                    yield return WriteLocalFileAndExpectUpload(
+                        listener, projectType, renamedPath, "Local after remote deletion");
+                }
+            }
+            finally
+            {
+                CleanupFileChangeSynchronization();
+            }
+        }
+
+        /// <summary>
         /// Verifies that shutdown cancels the metadata request before downloading files or registering a watcher.
         /// Uses the download pipeline directly to avoid clearing the local multiplayer directory.
         /// </summary>
@@ -522,8 +716,12 @@ namespace SEE.Net
         /// </summary>
         /// <param name="stream">The stream of the accepted TCP connection.</param>
         /// <param name="expectedRequest">The expected prefix of the HTTP request line.</param>
+        /// <param name="expectedBody">The expected ASCII request body, or null if its content is not checked.</param>
         /// <returns>An enumerator that completes when the request has been received and verified.</returns>
-        private static IEnumerator AssertHttpRequest(NetworkStream stream, string expectedRequest)
+        private static IEnumerator AssertHttpRequest(
+            NetworkStream stream,
+            string expectedRequest,
+            string expectedBody = null)
         {
             StringBuilder request = new();
             byte[] buffer = new byte[4096];
@@ -551,6 +749,10 @@ namespace SEE.Net
                         if (text.Length >= headerEnd + 4 + contentLength)
                         {
                             Assert.That(text, Does.StartWith(expectedRequest));
+                            if (expectedBody != null)
+                            {
+                                Assert.That(text.Substring(headerEnd + 4, contentLength), Is.EqualTo(expectedBody));
+                            }
                             yield break;
                         }
                     }
@@ -558,6 +760,112 @@ namespace SEE.Net
                 yield return null;
             }
             Assert.Fail($"Incomplete HTTP request: {expectedRequest}");
+        }
+
+        /// <summary>
+        /// Receives and verifies a file synchronization request at the local test endpoint and sends a response.
+        /// </summary>
+        /// <param name="listener">The local HTTP endpoint.</param>
+        /// <param name="expectedRequest">The expected prefix of the HTTP request line.</param>
+        /// <param name="responseContent">The response body.</param>
+        /// <param name="contentType">The content type of the response.</param>
+        /// <param name="expectedBody">The expected ASCII request body, or null if its content is not checked.</param>
+        /// <returns>An enumerator waiting for the request.</returns>
+        private IEnumerator RespondToFileSyncRequest(
+            TcpListener listener,
+            string expectedRequest,
+            string responseContent = "OK",
+            string contentType = "text/plain",
+            string expectedBody = null)
+        {
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (!listener.Pending() && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(listener.Pending(), Is.True, $"The expected request was not received: {expectedRequest}");
+            TcpClient client = listener.AcceptTcpClient();
+            fileSyncClient = client;
+            try
+            {
+                client.SendTimeout = 2000;
+                using NetworkStream stream = client.GetStream();
+                yield return AssertHttpRequest(stream, expectedRequest, expectedBody);
+                byte[] response = Encoding.ASCII.GetBytes(responseContent);
+                string headers = $"HTTP/1.1 200 OK\r\nContent-Length: {response.Length}\r\n"
+                    + $"Content-Type: {contentType}\r\nConnection: close\r\n\r\n";
+                byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
+                stream.Write(headerBytes, 0, headerBytes.Length);
+                stream.Write(response, 0, response.Length);
+            }
+            finally
+            {
+                client.Dispose();
+                if (ReferenceEquals(fileSyncClient, client))
+                {
+                    fileSyncClient = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Writes a local project file and verifies that the backend receives exactly one update with its new content.
+        /// </summary>
+        /// <param name="listener">The local HTTP endpoint.</param>
+        /// <param name="projectType">The containing project directory name.</param>
+        /// <param name="path">The absolute path of the file directly within that project directory.</param>
+        /// <param name="content">The ASCII text to write and expect in the upload.</param>
+        /// <returns>An enumerator waiting for the upload and observing possible duplicate requests.</returns>
+        private IEnumerator WriteLocalFileAndExpectUpload(
+            TcpListener listener,
+            string projectType,
+            string path,
+            string content)
+        {
+            File.WriteAllText(path, content);
+            string expectedRequest = "POST /api/v1/server/updateProjectFile?id=TestBackend"
+                + $"&projectType={projectType}&filePath={Path.GetFileName(path)} HTTP/";
+            yield return RespondToFileSyncRequest(listener, expectedRequest, expectedBody: content);
+            yield return AssertNoFileSyncRequest(listener, $"The local change was uploaded more than once: {path}");
+        }
+
+        /// <summary>
+        /// Observes the same underlying watcher used by synchronization to verify a remote event was delivered.
+        /// Then verifies that the event did not cause an upload to the backend.
+        /// </summary>
+        /// <param name="listener">The local HTTP endpoint.</param>
+        /// <param name="observedEvents">The file system notifications observed by the test.</param>
+        /// <param name="path">The path expected in the underlying watcher events.</param>
+        /// <returns>An enumerator waiting for the file system event and observing possible uploads.</returns>
+        private static IEnumerator AssertRemoteChangeNotUploaded(
+            TcpListener listener,
+            ConcurrentQueue<FileSystemEventArgs> observedEvents,
+            string path)
+        {
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline && !observedEvents.Any(e => e.FullPath == path))
+            {
+                yield return null;
+            }
+            Assert.That(observedEvents.Any(e => e.FullPath == path), Is.True,
+                        $"No underlying file system event was observed for {path}.");
+            yield return AssertNoFileSyncRequest(listener, $"A remote file change was uploaded again: {path}");
+        }
+
+        /// <summary>
+        /// Observes the local endpoint for unexpected requests over multiple watcher polling cycles.
+        /// </summary>
+        /// <param name="listener">The local HTTP endpoint.</param>
+        /// <param name="message">The assertion message if an unexpected request is received.</param>
+        /// <returns>An enumerator waiting for the observation period to elapse.</returns>
+        private static IEnumerator AssertNoFileSyncRequest(TcpListener listener, string message)
+        {
+            float deadline = Time.realtimeSinceStartup + 2f;
+            while (!listener.Pending() && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+            }
+            Assert.That(listener.Pending(), Is.False, message);
         }
 
         /// <summary>

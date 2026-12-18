@@ -11,15 +11,26 @@ namespace SEE.Utils
     public static class FileWatcher
     {
         /// <summary>
-        /// A list of files with their last update date.
+        /// Compares absolute file paths using the platform's path case conventions.
         /// </summary>
-        private static Dictionary<string, DateTime> lastWriteDate = new();
+        private static readonly StringComparer pathComparer =
+            Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
         /// <summary>
-        /// A list of files which should be ignored the next time a change is registered.
-        /// This is necessary, because a file update from another participant would trigger an update event loop.
+        /// A list of files with their last update date.
+        /// </summary>
+        private static Dictionary<string, DateTime> lastWriteDate = new(pathComparer);
+
+        /// <summary>
+        /// Paths whose next forwarded file event is explicitly ignored.
         /// </summary>
         private static HashSet<string> ignoreSyncedFiles = new();
+
+        /// <summary>
+        /// Paths removed by incoming backend operations whose watcher notifications must not be sent back.
+        /// The value is null for a deletion, or the new absolute path for a rename.
+        /// </summary>
+        private static readonly Dictionary<string, string> remoteRemovals = new(pathComparer);
 
         /// <summary>
         /// The currently active file system watcher, or null if no directory is being watched.
@@ -32,9 +43,8 @@ namespace SEE.Utils
         private static readonly object watcherLock = new();
 
         /// <summary>
-        /// Will ignore the file at <paramref name="filePath"/> for one time at the next change event.
-        ///
-        /// This is used to not create an infinite loop when syncing the files.
+        /// Ignores the next otherwise forwarded notification for the specified file path.
+        /// Incoming backend operations use the recorded file state instead of this one-time filter.
         /// </summary>
         /// <param name="filePath">The absolute path of the file.</param>
         public static void IgnoreFileOneTime(string filePath)
@@ -42,6 +52,75 @@ namespace SEE.Utils
             lock (watcherLock)
             {
                 ignoreSyncedFiles.Add(filePath);
+            }
+        }
+
+        /// <summary>
+        /// Writes content received from the backend and records the resulting modification time.
+        /// Holds the watcher lock so the callbacks cannot observe an incompletely recorded remote write.
+        /// </summary>
+        /// <param name="filePath">The absolute path of the file to write.</param>
+        /// <param name="content">The text received from the backend.</param>
+        /// <exception cref="IOException">The file could not be written.</exception>
+        /// <exception cref="UnauthorizedAccessException">Write access to the file is denied.</exception>
+        internal static void ApplyRemoteFileUpdate(string filePath, string content)
+        {
+            string path = Path.GetFullPath(filePath);
+            lock (watcherLock)
+            {
+                File.WriteAllText(path, content);
+                if (activeWatcher != null)
+                {
+                    remoteRemovals.Remove(path);
+                    lastWriteDate[path] = File.GetLastWriteTime(path);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies a rename received from the backend and records the old path and the new file state.
+        /// Suppresses both native rename notifications and deletion/creation notifications for the same rename.
+        /// </summary>
+        /// <param name="oldFilePath">The absolute path before renaming.</param>
+        /// <param name="newFilePath">The absolute path after renaming.</param>
+        /// <exception cref="IOException">The file could not be renamed.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the source or destination is denied.</exception>
+        internal static void ApplyRemoteFileRename(string oldFilePath, string newFilePath)
+        {
+            string oldPath = Path.GetFullPath(oldFilePath);
+            string newPath = Path.GetFullPath(newFilePath);
+            lock (watcherLock)
+            {
+                File.Move(oldPath, newPath);
+                if (activeWatcher != null)
+                {
+                    remoteRemovals.Remove(newPath);
+                    remoteRemovals[oldPath] = newPath;
+                    lastWriteDate.Remove(oldPath);
+                    lastWriteDate[newPath] = File.GetLastWriteTime(newPath);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Deletes a file as requested by the backend and records its removal after successful deletion.
+        /// Does not register a removal for a file that was already absent.
+        /// </summary>
+        /// <param name="filePath">The absolute path of the file to delete.</param>
+        /// <exception cref="IOException">The file could not be deleted.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access to the file is denied.</exception>
+        internal static void ApplyRemoteFileDeletion(string filePath)
+        {
+            string path = Path.GetFullPath(filePath);
+            lock (watcherLock)
+            {
+                bool existed = File.Exists(path);
+                File.Delete(path);
+                if (activeWatcher != null && existed)
+                {
+                    lastWriteDate.Remove(path);
+                    remoteRemovals[path] = null;
+                }
             }
         }
 
@@ -105,8 +184,13 @@ namespace SEE.Utils
                         return;
                     }
                     lastWriteDate[filePath] = writeDate;
+                    if (File.Exists(filePath) || Directory.Exists(filePath))
+                    {
+                        // A recreated path no longer belongs to the previous remote removal.
+                        remoteRemovals.Remove(filePath);
+                    }
 
-                    if (!IsFileIgnored(e.FullPath))
+                    if (!IsFileIgnored(filePath))
                     {
                         OnChanged.Invoke(sender, e);
                     }
@@ -117,7 +201,26 @@ namespace SEE.Utils
             {
                 lock (watcherLock)
                 {
-                    if (ReferenceEquals(activeWatcher, sender) && !IsFileIgnored(e.OldFullPath))
+                    if (!ReferenceEquals(activeWatcher, sender))
+                    {
+                        return;
+                    }
+
+                    string oldPath = e.OldFullPath;
+                    string newPath = e.FullPath;
+                    if (remoteRemovals.TryGetValue(oldPath, out string remoteTarget)
+                        && remoteTarget != null && pathComparer.Equals(remoteTarget, newPath))
+                    {
+                        // The new path's timestamp was recorded when the remote rename was applied.
+                        remoteRemovals.Remove(oldPath);
+                        return;
+                    }
+
+                    lastWriteDate.Remove(oldPath);
+                    lastWriteDate.Remove(newPath);
+                    remoteRemovals.Remove(oldPath);
+                    remoteRemovals.Remove(newPath);
+                    if (!IsFileIgnored(oldPath))
                     {
                         OnRenamed.Invoke(sender, e);
                     }
@@ -128,7 +231,15 @@ namespace SEE.Utils
             {
                 lock (watcherLock)
                 {
-                    if (ReferenceEquals(activeWatcher, sender) && !IsFileIgnored(e.FullPath))
+                    if (!ReferenceEquals(activeWatcher, sender))
+                    {
+                        return;
+                    }
+
+                    string filePath = e.FullPath;
+                    lastWriteDate.Remove(filePath);
+                    // Some watcher implementations report a remote rename as deletion and creation.
+                    if (!remoteRemovals.Remove(filePath) && !IsFileIgnored(filePath))
                     {
                         OnDelete.Invoke(sender, e);
                     }
@@ -149,6 +260,7 @@ namespace SEE.Utils
                 activeWatcher = null;
                 lastWriteDate.Clear();
                 ignoreSyncedFiles.Clear();
+                remoteRemovals.Clear();
             }
 
             // Dispose outside the lock so a pending callback can finish without waiting for disposal.
@@ -156,11 +268,9 @@ namespace SEE.Utils
         }
 
         /// <summary>
-        /// Checks if the file at <paramref name="filePath"/> should be ignored for the next change event.
-        ///
-        /// If the file should be ignored it will be removed from <see cref="ignoreSyncedFiles"/> and the method will return false the next time it is called.
+        /// Consumes an explicit one-time ignore entry for the specified file path.
         /// </summary>
-        /// <param name="filePath">The File path.</param>
+        /// <param name="filePath">The absolute path of the file.</param>
         /// <returns>True if the file should be ignored, false otherwise.</returns>
         private static bool IsFileIgnored(string filePath)
         {
