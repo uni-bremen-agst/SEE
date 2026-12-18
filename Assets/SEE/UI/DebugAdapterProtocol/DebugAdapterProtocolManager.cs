@@ -58,6 +58,7 @@ namespace SEE.UI.DebugAdapterProtocol
 
         /// <summary>
         /// Selected city in which the code position should be highlighted.
+        /// May be null if there is no city.
         /// </summary>
         private static AbstractSEECity city;
 
@@ -94,13 +95,14 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <summary>
         /// Retrieves all cities.
         /// </summary>
+        /// <remarks>A code window may be opened in a scene without a city, e.g., in tests.</remarks>
         protected override void Start()
         {
             base.Start();
             if (cities == null)
             {
                 cities = GameObject.FindGameObjectsWithTag(Tags.CodeCity).Select(go => go.GetComponent<AbstractSEECity>()).Where(component => component != null).OrderBy(c => c.name).ToList();
-                city = cities.First();
+                city = cities.FirstOrDefault();
             }
         }
 
