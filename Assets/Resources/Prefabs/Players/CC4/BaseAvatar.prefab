@@ -740,6 +740,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   GlobalObjectIdHash: 2113941817
   InScenePlacedSourceGlobalObjectIdHash: 0
+  m_InScenePlacedDisabledByDefault: 0
   DeferredDespawnTick: 0
   Ownership: 1
   AlwaysReplicateAsRoot: 0
@@ -1175,9 +1176,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0993c82ec46b3bf478cef956e67da192, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  poseLandmarkerModelAsset: {fileID: 4900000, guid: 996551d254a950675b263b1862d5273d,
-    type: 3}
-  handLandmarkerModelAsset: {fileID: 4900000, guid: b467f87f6b5d4d200974b3ca14f53987,
+  poseLandmarkerModelAsset: {fileID: 4900000, guid: fa1b9791cf26c58b78f8b3b29d47539f,
     type: 3}
   gestureRecognizerModelAsset: {fileID: 4900000, guid: 94802ed857ae0da9f8acbae261909318,
     type: 3}
@@ -1308,6 +1307,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   echoFace: {fileID: 0}
   faceTracker: {fileID: 0}
+  popupDuration: 2
+  backgroundColor: {r: 0, g: 0, b: 0, a: 0.65}
+  startEnabled: 0
   conflictingComponentNames:
   - SALSA
   - EmoteR
@@ -1315,9 +1317,6 @@ MonoBehaviour:
   - Eyes
   - Queue Processor
   - SalsaDissonanceLink
-  popupDuration: 2
-  backgroundColor: {r: 0, g: 0, b: 0, a: 0.65}
-  startEnabled: 0
 --- !u!114 &2067935383222020598
 MonoBehaviour:
   m_ObjectHideFlags: 0

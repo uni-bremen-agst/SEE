@@ -19,15 +19,17 @@ using Mediapipe.Tasks.Vision.GestureRecognizer;
 using Mediapipe.Tasks.Vision.PoseLandmarker;
 using Mediapipe.Unity.Experimental;
 using RootMotion.FinalIK;
+using SEE.Controls.KeyActions;
 using SEE.Extensions;
+using SEE.UI;
 using SEE.Utils;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Stopwatch = System.Diagnostics.Stopwatch;
-using SEE.UI;
-using SEE.Controls.KeyActions;
 
 namespace SEE.Game.Avatars
 {
@@ -60,9 +62,14 @@ namespace SEE.Game.Avatars
         private readonly Stopwatch stopwatch = new();
 
         /// <summary>
-        /// TextureFrame object to hold a copy of the webcam texture on the CPU.
+        /// TextureFrame object to hold a current copy of the webcam texture on the CPU used for the animations.
         /// </summary>
-        private TextureFrame textureFrame;
+        private TextureFrame currentTextureFrame;
+
+        /// <summary>
+        /// TextureFrame object to temporarily hold the new copy of the webcam texture on the CPU.
+        /// </summary>
+        private TextureFrame nextTextureFrame;
 
         /// <summary>
         /// Solver from MediaPipe that is used to detect pose.
@@ -155,6 +162,13 @@ namespace SEE.Game.Avatars
         private readonly object _lock = new();
 
         /// <summary>
+        /// Synchronization object used to ensure thread-safe access to <see cref="currentTextureFrame">
+        /// and <see cref="nextTextureFrame">. All reads and modifications of these results must be protected
+        /// using this lock to avoid race conditions.
+        /// </summary>
+        private readonly object _frameStateLock = new();
+
+        /// <summary>
         /// A list of timestamps from MediaPipe callbacks used by One Euro Filter
         /// to compute sampling period of the signal.
         /// </summary>
@@ -204,6 +218,26 @@ namespace SEE.Game.Avatars
         private bool areNewHandLandmarks = false;
 
         /// <summary>
+        /// Indicates whether an asynchronous GPU readback of the webcam texture is currently in progress.
+        /// </summary>
+        private bool isWebcamTextureReadbackPending = false;
+
+        /// <summary>
+        /// Indicates whether new webcamera texture was read into <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isNewWebcamTextureAvailable = false;
+
+        /// <summary>
+        /// Indicates whether the Pose Landmarker is currently processing the <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isPoseLandmarkerBusy = false;
+
+        /// <summary>
+        /// Indicates whether the Gesture Recognizer is currently processing the <see cref="currentTextureFrame"/>.
+        /// </summary>
+        private bool isGestureRecognizerBusy = false;
+
+        /// <summary>
         /// Tracks the number of frames in which no pose landmarks are detected by MediaPipe.
         /// </summary>
         private int poseLandmarksLostFrames = 0;
@@ -232,10 +266,18 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
-        /// Closes the MediaPipe graphs and disposes of the pose landmarker and
-        /// gesture recognizer ressources.
+        /// Disposes of all MediaPipe-related resources when the component is destroyed.
         /// </summary>
         private void OnDestroy()
+        {
+            DisposeMediaPipeResources();
+        }
+
+        /// <summary>
+        /// Closes the MediaPipe graphs, disposes of the pose landmarker and
+        /// gesture recognizer resources and texture frames.
+        /// </summary>
+        private void DisposeMediaPipeResources()
         {
             poseLandmarker?.Close();
             if (poseLandmarker != null)
@@ -248,6 +290,9 @@ namespace SEE.Game.Avatars
             {
                 ((IDisposable)gestureRecognizer).Dispose();
             }
+
+            currentTextureFrame?.Dispose();
+            nextTextureFrame?.Dispose();
         }
 
         /// <summary>
@@ -304,34 +349,55 @@ namespace SEE.Game.Avatars
                     // If the avatar's hands are already in the starting position and ready for animation.
                     if (HandsAnimator.BringHandsToStartPositions())
                     {
-                        // Needed to flip the image since MediaPipe and Unity handle pixel data differently.
-                        textureFrame.ReadTextureOnCPU(webCamTexture, flipHorizontally: true, flipVertically: false);
-                        Mediapipe.Image poseLandmarkerImage = textureFrame.BuildCPUImage();
-
-                        poseLandmarker.DetectAsync(poseLandmarkerImage, stopwatch.ElapsedMilliseconds);
-
-                        // Create a stable copy of the MediaPipe result data at one specific moment in time.
-                        // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
-                        // be available when the snapshot is taken. This can occasionally result in
-                        // processing the previous frame's result. During testing, new results were
-                        // available almost every frame, making stale data rare. We therefore reuse
-                        // the most recent available result instead of introducing additional result
-                        // flags or a callback queue, allowing animation to continue smoothly while
-                        // consuming new results as soon as they become available.
-                        lock (_lock)
+                        if (!isWebcamTextureReadbackPending
+                            && !isNewWebcamTextureAvailable
+                            && webCamTexture.didUpdateThisFrame)
                         {
-                            resultPoseLandmarker.CloneTo(ref snapshotResultPoseLandmarker);
-                            // Sampling times are updated whenever a new result arrives. If no new result
-                            // is available, the most recent result is reused and the same sampling time
-                            // may be added again. Since the One Euro Filter runs every frame, this allows
-                            // the filter to recognize that the animation is still using the same input
-                            // data and prevents unnecessary hard smoothing of repeated frames.
-                            if (samplingTimesPoseLandmarker.Count > 0)
+                            StartCoroutine(ReadWebcamTexture());
+                        }
+
+                        bool shouldSubmitImageToMediapipe = false;
+
+                        lock (_frameStateLock)
+                        {
+                            if (isNewWebcamTextureAvailable && !isPoseLandmarkerBusy && !isGestureRecognizerBusy)
                             {
-                                samplingTimesPoseLandmarkerSnapshot.Add(samplingTimesPoseLandmarker.Last() / 100); // Scale the sampling time for the One Euro Filter.
-                                if (samplingTimesPoseLandmarkerSnapshot.Count > 2)
+                                (nextTextureFrame, currentTextureFrame) = (currentTextureFrame, nextTextureFrame);
+                                isPoseLandmarkerBusy = true;
+                                shouldSubmitImageToMediapipe = true;
+                                lock (_frameStateLock)
+                                isNewWebcamTextureAvailable = false;
+                            }
+                        }
+
+                        if (shouldSubmitImageToMediapipe)
+                        {
+                            Mediapipe.Image poseLandmarkerImage = currentTextureFrame.BuildCPUImage();
+                            poseLandmarker.DetectAsync(poseLandmarkerImage, stopwatch.ElapsedMilliseconds);
+
+                            // Create a stable copy of the MediaPipe result data at one specific moment in time.
+                            // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
+                            // be available when the snapshot is taken. This can occasionally result in
+                            // processing the previous frame's result. During testing, new results were
+                            // available almost every frame, making stale data rare. We therefore reuse
+                            // the most recent available result instead of introducing additional result
+                            // flags or a callback queue, allowing animation to continue smoothly while
+                            // consuming new results as soon as they become available.
+                            lock (_lock)
+                            {
+                                resultPoseLandmarker.CloneTo(ref snapshotResultPoseLandmarker);
+                                // Sampling times are updated whenever a new result arrives. If no new result
+                                // is available, the most recent result is reused and the same sampling time
+                                // may be added again. Since the One Euro Filter runs every frame, this allows
+                                // the filter to recognize that the animation is still using the same input
+                                // data and prevents unnecessary hard smoothing of repeated frames.
+                                if (samplingTimesPoseLandmarker.Count > 0)
                                 {
-                                    samplingTimesPoseLandmarkerSnapshot.RemoveAt(0);
+                                    samplingTimesPoseLandmarkerSnapshot.Add(samplingTimesPoseLandmarker.Last() / 100); // Scale the sampling time for the One Euro Filter.
+                                    if (samplingTimesPoseLandmarkerSnapshot.Count > 2)
+                                    {
+                                        samplingTimesPoseLandmarkerSnapshot.RemoveAt(0);
+                                    }
                                 }
                             }
                         }
@@ -390,31 +456,35 @@ namespace SEE.Game.Avatars
                             // Changing positions of the hands.
                             HandsAnimator.SolveHandsPositions(snapshotResultPoseLandmarker, samplingTimesPoseLandmarkerSnapshot);
 
-                            Mediapipe.Image imageForGestureRecognizer = textureFrame.BuildCPUImage();
-                            gestureRecognizer.RecognizeAsync(imageForGestureRecognizer, stopwatch.ElapsedMilliseconds);
-
-                            // Create a stable copy of the MediaPipe result data at one specific moment in time.
-                            // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
-                            // be available when the snapshot is taken. This can occasionally result in
-                            // processing the previous frame's result. During testing, new results were
-                            // available almost every frame, making stale data rare. We therefore reuse
-                            // the most recent available result instead of introducing additional result
-                            // flags or a callback queue, allowing animation to continue smoothly while
-                            // consuming new results as soon as they become available.
-                            lock (_lock)
+                            if (shouldSubmitImageToMediapipe)
                             {
-                                resultGestureRecognizer.CloneTo(ref snapshotResultGestureRecognizer);
-                                // Sampling times are updated whenever a new result arrives. If no new result
-                                // is available, the most recent result is reused and the same sampling time
-                                // may be added again. Since the One Euro Filter runs every frame, this allows
-                                // the filter to recognize that the animation is still using the same input
-                                // data and prevents unnecessary hard smoothing of repeated frames.
-                                if (samplingTimesGestureRecognizer.Count > 0)
+
+                                Mediapipe.Image imageForGestureRecognizer = currentTextureFrame.BuildCPUImage();
+                                gestureRecognizer.RecognizeAsync(imageForGestureRecognizer, stopwatch.ElapsedMilliseconds);
+
+                                // Create a stable copy of the MediaPipe result data at one specific moment in time.
+                                // DetectAsync/RecognizeAsync are non-blocking, so the callback result may not
+                                // be available when the snapshot is taken. This can occasionally result in
+                                // processing the previous frame's result. During testing, new results were
+                                // available almost every frame, making stale data rare. We therefore reuse
+                                // the most recent available result instead of introducing additional result
+                                // flags or a callback queue, allowing animation to continue smoothly while
+                                // consuming new results as soon as they become available.
+                                lock (_lock)
                                 {
-                                    samplingTimesGestureRecognizerSnapshot.Add(samplingTimesGestureRecognizer.Last() / 100); // Scale the sampling time for the One Euro Filter.
-                                    if (samplingTimesGestureRecognizerSnapshot.Count > 2)
+                                    resultGestureRecognizer.CloneTo(ref snapshotResultGestureRecognizer);
+                                    // Sampling times are updated whenever a new result arrives. If no new result
+                                    // is available, the most recent result is reused and the same sampling time
+                                    // may be added again. Since the One Euro Filter runs every frame, this allows
+                                    // the filter to recognize that the animation is still using the same input
+                                    // data and prevents unnecessary hard smoothing of repeated frames.
+                                    if (samplingTimesGestureRecognizer.Count > 0)
                                     {
-                                        samplingTimesGestureRecognizerSnapshot.RemoveAt(0);
+                                        samplingTimesGestureRecognizerSnapshot.Add(samplingTimesGestureRecognizer.Last() / 100); // Scale the sampling time for the One Euro Filter.
+                                        if (samplingTimesGestureRecognizerSnapshot.Count > 2)
+                                        {
+                                            samplingTimesGestureRecognizerSnapshot.RemoveAt(0);
+                                        }
                                     }
                                 }
                             }
@@ -471,6 +541,36 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
+        /// Asynchronously reads the current webcam image into <c>nextTextureFrame</c>.
+        /// If the readback succeeds, swaps <c>nextTextureFrame</c> and <c>currentTextureFrame</c> so that
+        /// newly captured image will be used for animations.
+        /// </summary>
+        /// <returns>An <see cref="IEnumerator"/> that can be used with
+        /// <see cref="MonoBehaviour.StartCoroutine(IEnumerator)"/> to execute the GPU readback asynchronously.</returns>
+        private IEnumerator ReadWebcamTexture()
+        {
+            isWebcamTextureReadbackPending = true;
+
+            // Needed to flip the image since MediaPipe and Unity handle pixel data differently.
+            AsyncGPUReadbackRequest req = nextTextureFrame.ReadTextureAsync(webCamTexture, flipHorizontally: true, flipVertically: false);
+
+            yield return new WaitUntil(() => req.done);
+
+            if (req.hasError)
+            {
+                Debug.LogError($"Failed to read texture from the image source\n");
+                isWebcamTextureReadbackPending = false;
+                yield break;
+            }
+
+            lock (_frameStateLock)
+            {
+                isWebcamTextureReadbackPending = false;
+                isNewWebcamTextureAvailable = true;
+            }
+        }
+
+        /// <summary>
         /// Toggles between using hand animations with MediaPipe and not using them.
         /// </summary>
         public void ToggleHandAnimations()
@@ -517,6 +617,11 @@ namespace SEE.Game.Avatars
                                 samplingTimesPoseLandmarker.RemoveAt(0);
                             }
                         }
+
+                        lock (_frameStateLock)
+                        {
+                            isPoseLandmarkerBusy = false;
+                        }
                     });
 
                 poseLandmarker = PoseLandmarker.CreateFromOptions(poseLandmarkerOptions);
@@ -544,6 +649,11 @@ namespace SEE.Game.Avatars
                               samplingTimesGestureRecognizer.RemoveAt(0);
                           }
                       }
+
+                      lock (_frameStateLock)
+                      {
+                          isGestureRecognizerBusy = false;
+                      }
                   },
                   numHands: 2);
 
@@ -551,7 +661,8 @@ namespace SEE.Game.Avatars
 
                 // Start the stopwatch to later calculate timestamps needed by MediaPipe calculators.
                 stopwatch.Start();
-                textureFrame = new TextureFrame(webCamTexture.width, webCamTexture.height, TextureFormat.RGBA32);
+                currentTextureFrame = new TextureFrame(webCamTexture.width, webCamTexture.height, TextureFormat.RGBA32);
+                nextTextureFrame = new TextureFrame(webCamTexture.width, webCamTexture.height, TextureFormat.RGBA32);
                 isMediaPipeInitialized = true;
             }
         }
@@ -578,6 +689,8 @@ namespace SEE.Game.Avatars
                 stopwatch.Stop();
             }
             webCamTexture = newWebcam;
+
+            DisposeMediaPipeResources();
         }
 
         /// <summary>
