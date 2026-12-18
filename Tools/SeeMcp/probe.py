@@ -9,6 +9,9 @@ probe_run inserts the probes into a disposable copy of the project, never into t
    the project runs while the copy is made, because nothing has been allowed yet.
 2. Instrument: insert one log statement before each probed line, writing a marker line to stderr.
    The marker is random for each run, so output of the program cannot be taken for a hit.
+   Before anything is copied, every probe expression must pass the allowlist of probe_check: it
+   may only read values (names, member access, indexing, literals, operators and calls of a fixed
+   list of functions and methods), so that no harmful code can hide in a probe.
 3. Confirm: SEE shows the user the exact command, the folder and every probe expression with its
    file and line (confirm_run). Without SEE, after Cancel, or without an answer in time,
    nothing runs.
@@ -35,6 +38,20 @@ Known limits:
   quickly). A build that needs such a file (e.g. a DLL under Plugins) fails or behaves
   differently, and a change the user made to such a file is not in the copy. probe_run says so
   in its notes. Linking the user's file instead is no option: the command could change it.
+- A probe expression only reads, but reading may run code of the project: a property getter,
+  __getattr__, an indexer, an operator overload, a conversion, __repr__/ToString (which the
+  inserted line calls to log the value), or a project method that has an allowlisted name (an
+  extension method Contains, a field Value that holds a delegate, Lazy<T>.Value, a Django
+  related field that queries the database). No code of the agent runs, but such project code
+  may have side effects. The agent can only choose among code the project already has.
+- A probe expression can throw (d['k'], x[9], int('a'), First() on an empty list, .Value of an
+  empty nullable). The exception then changes the program's path, e.g. if the program's own
+  except or catch handles it. Catching it would need more than the one inserted line.
+- A probe expression can use up an iterator of the program: sum(gen), list(it), any(...) or
+  Count() on a one-shot IEnumerable read the values, and the program then finds the iterator
+  empty.
+- A probe expression can take much time or memory (10**10**9, 'a' * 10**10). The command's
+  time limit and the end of the process tree cover this.
 
 This is source-level instrumentation; it needs no debugger, so it works for every MCP client.
 Only the Python standard library is used.
@@ -57,6 +74,8 @@ import threading
 import time
 import tokenize
 import uuid
+
+import probe_check
 
 MARKER = "@@SEE-PROBE@@"
 """The default marker. Every line a probe writes starts with the marker, followed by tab-separated
@@ -91,12 +110,12 @@ READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
-MAX_PROBES = 20
-"""At most this many probes per run: the user must be able to read all of them in SEE's dialog."""
-MAX_EXPRESSIONS = 10
-"""At most this many expressions per probe (see MAX_PROBES)."""
-MAX_EXPRESSION_LENGTH = 200
-"""At most this many characters per expression (see MAX_PROBES)."""
+MAX_PROBES = 100
+"""At most this many probes per run. Probes can only read values (probe_check), so the limit is no
+longer about hiding code; SEE's dialog must still show every probe (the command runs only if SEE
+reports that it showed them all), and a very long text makes the dialog slow."""
+MAX_EXPRESSION_CHARACTERS = 10_000
+"""At most this many characters of probe expressions per run, all together (see MAX_PROBES)."""
 
 SKIPPED_DIRECTORIES = (".git", ".vs", ".idea", "bin", "obj", "Library", "Temp", "Logs", "node_modules", "__pycache__")
 """Not copied when the project is not in a git repository (build output and caches)."""
@@ -146,7 +165,8 @@ def statement(language, probe_id, expressions, marker=MARKER):
             parts.append(f'"\\t" + {value}')
         return f"global::System.Console.Error.WriteLine({' + '.join(parts)});"
     if language == "python":
-        values = "".join(f' + "\\t" + repr({expression}).replace("\\t", " ")' for expression in expressions)
+        # The parentheses keep a tuple (a, b) one argument of repr.
+        values = "".join(f' + "\\t" + repr(({expression})).replace("\\t", " ")' for expression in expressions)
         return f'print("{marker}\\t{probe_id}"{values}, file=__import__("sys").stderr, flush=True)'
     raise ProbeError(f"Unsupported language '{language}'.")
 
@@ -1378,11 +1398,9 @@ def normalize_probes(raw_probes):
     """Checks the probes argument and returns a list of dicts with file, line and expressions."""
     if not isinstance(raw_probes, list) or not raw_probes:
         raise ProbeError("probes must be a non-empty list of {file, line, expressions}.")
-    # The expressions run as code; SEE shows them all, and a long list could hide one of them far
-    # below what the user reads.
     if len(raw_probes) > MAX_PROBES:
-        raise ProbeError(f"At most {MAX_PROBES} probes per run (got {len(raw_probes)}), so that the user can read all "
-                         "of them in SEE's dialog. Probe fewer lines.")
+        raise ProbeError(f"At most {MAX_PROBES} probes per run (got {len(raw_probes)}), so that SEE's dialog can show "
+                         "all of them. Probe fewer lines.")
     probes = []
     for raw in raw_probes:
         if not isinstance(raw, dict) or not raw.get("file") or not isinstance(raw.get("line"), int):
@@ -1390,14 +1408,20 @@ def normalize_probes(raw_probes):
         expressions = raw.get("expressions") or []
         if not isinstance(expressions, list) or not all(isinstance(e, str) and e.strip() for e in expressions):
             raise ProbeError(f"expressions of the probe at {raw['file']}:{raw['line']} must be a list of strings.")
-        if len(expressions) > MAX_EXPRESSIONS or any(len(e) > MAX_EXPRESSION_LENGTH for e in expressions):
-            raise ProbeError(f"The probe at {raw['file']}:{raw['line']} has too many or too long expressions: at most "
-                             f"{MAX_EXPRESSIONS} expressions of at most {MAX_EXPRESSION_LENGTH} characters each, so "
-                             "that the user can read them in SEE's dialog.")
         language = LANGUAGES.get(os.path.splitext(raw["file"])[1].lower())
         if language is None:
             raise ProbeError(f"Cannot probe '{raw['file']}': only {', '.join(sorted(LANGUAGES))} files are supported.")
+        for expression in expressions:
+            try:
+                probe_check.check_expression(expression, language)
+            except probe_check.ForbiddenExpression as forbidden:
+                raise ProbeError(f"The probe expression {json.dumps(expression)} at {raw['file']}:{raw['line']} is "
+                                 f"rejected: {forbidden}. {probe_check.ALLOWED_SUMMARY}") from None
         probes.append({"file": raw["file"], "line": raw["line"], "expressions": expressions, "language": language})
+    characters = sum(len(expression) for p in probes for expression in p["expressions"])
+    if characters > MAX_EXPRESSION_CHARACTERS:
+        raise ProbeError(f"The probe expressions have {characters} characters together; at most "
+                         f"{MAX_EXPRESSION_CHARACTERS} per run, so that SEE's dialog can show all of them.")
     return probes
 
 
@@ -1546,8 +1570,8 @@ CONFIRMATION_MESSAGES = {
 def confirm(see, command, copy, project_root, probes, runner=None):
     """Asks the user in SEE whether command may run in the copy; returns (allowed, answer, message).
 
-    The dialog shows the command and every probe expression with its file and line, because the
-    expressions run as code of the program too. Without SEE (not running, or too old to show the
+    The dialog shows the command and every probe expression with its file and line: the
+    expressions run in the program too, although probe_check allows only expressions that read. Without SEE (not running, or too old to show the
     expressions), nothing may run: SEE is the only place where the user can see and allow it.
     After stop_all, nothing is asked and nothing may run. runner (LocalRunner or DockerRunner) is
     named in the dialog, so the user sees whether the command runs on this computer or in a container.
@@ -1701,7 +1725,13 @@ TOOL = {
         "user the exact command, the folder and every expression with its file and line; the command runs only if the user presses Run (within "
         f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
         "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
-        "do not retry the same command. Each probe logs its expressions "
+        "do not retry the same command. Probe expressions may only read values: names, member access, indexing, "
+        "literals, operators, and calls of a fixed list of functions and methods (Python: len, min, max, sum, sorted, "
+        "str, repr, isinstance, ... and startswith, split, strip, keys, values, items, ...; C#: Contains, StartsWith, "
+        "IndexOf, Substring, ToString, ContainsKey, Count(), Any(), First(), string.Join, Math.Max, casts to built-in "
+        "types, is null); anything else (assignment, lambdas, new, imports, comments, generic calls) is rejected with "
+        "the forbidden part named. Avoid probing an iterator the program still reads (it would be used up). "
+        "Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
         "if, else or loop, the expression body after a C# '=>', a C# case/default label, a line at or before a "
@@ -1732,7 +1762,8 @@ TOOL = {
                                     "whose graph contains the probed files (see status)."},
             "probes": {
                 "type": "array",
-                "description": f"At most {MAX_PROBES} probes.",
+                "description": f"At most {MAX_PROBES} probes, with at most {MAX_EXPRESSION_CHARACTERS} characters "
+                               "of expressions together.",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -1742,8 +1773,7 @@ TOOL = {
                         "line": {"type": "integer", "description": "The values are logged before this line (1-based)."},
                         "expressions": {"type": "array", "items": {"type": "string"},
                                         "description": "Expressions to log, e.g. [\"sum\", \"i\"]; may be empty; "
-                                                       f"at most {MAX_EXPRESSIONS}, each at most "
-                                                       f"{MAX_EXPRESSION_LENGTH} characters."},
+                                                       "each may only read values (see above)."},
                     },
                     "required": ["file", "line"],
                 },

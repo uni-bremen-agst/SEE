@@ -353,9 +353,13 @@ namespace SEE.Tools.AI
             Assert.That(text, Does.Contain("end"));
         }
 
-        /// <summary>Every inserted expression is shown with its file and line, literally and on one line.</summary>
+        /// <summary>
+        /// Every inserted expression is shown with its file and line, literally and on one line.
+        /// probe_run rejects an expression like the one writing a file before it asks (probe_check.py);
+        /// the dialog shows whatever it gets all the same.
+        /// </summary>
         [Test]
-        public void InsertedCodeIsShownWithFileAndLine()
+        public void InsertedProbesAreShownWithFileAndLine()
         {
             List<RunConfirmation.InsertedCode> code = new()
             {
@@ -363,12 +367,13 @@ namespace SEE.Tools.AI
                 new("lib/b.py", 9, new[] { "x</noparse>\nimport os" })
             };
             string text = RunConfirmation.Describe("probe_run", "python app.py", copy, null, code, 60, true);
-            Assert.That(text, Does.Contain("the code it inserts"));
+            Assert.That(text, Does.Contain("the probes it inserts"));
+            Assert.That(text, Does.Contain("They may only read values"));
             Assert.That(text, Does.Contain("app.py</noparse>, before line 4:"));
             Assert.That(text, Does.Contain("open('victim.txt', 'w').write('pwned')"));
             Assert.That(text, Does.Contain("lib/b.py</noparse>, before line 9:"));
             Assert.That(text, Does.Contain("x<\u200B/noparse> [line break] import os"));
-            Assert.That(Describe("python app.py"), Does.Not.Contain("the code it inserts"));
+            Assert.That(Describe("python app.py"), Does.Not.Contain("the probes it inserts"));
         }
 
         /// <summary>

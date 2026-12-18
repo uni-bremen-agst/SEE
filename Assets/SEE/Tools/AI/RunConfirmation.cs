@@ -299,7 +299,7 @@ namespace SEE.Tools.AI
             bool hasCode = insertedCode != null && insertedCode.Any(code => code.Expressions.Count > 0);
             StringBuilder text = new();
             text.Append("The AI agent (").Append(Plain(requestedBy)).Append(") wants to run ")
-                .Append(hasCode ? "this command and the code it inserts" : "this command").Append(".\n")
+                .Append(hasCode ? "this command and the probes it inserts" : "this command").Append(".\n")
                 .Append($"<color={warningColor}><b>They run with your user rights: they can read, change or delete "
                         + "any of your files" + (string.IsNullOrEmpty(copyOf) ? "" : ", not only the copy,")
                         + " and use the network. Click Run only if you understand all of it.</b></color>\n\n");
@@ -322,7 +322,10 @@ namespace SEE.Tools.AI
             }
             if (hasCode)
             {
-                text.Append("\n\nCode inserted into the copy, which runs as part of the program:");
+                // probe_run accepts only expressions that read values (probe_check.py); the dialog still
+                // shows each one literally, so that the user sees what runs in the program.
+                text.Append("\n\nProbes inserted into the copy, which run as part of the program. They may only "
+                            + "read values, but reading can run the program's own code (e.g. a property):");
                 foreach (InsertedCode code in insertedCode.Where(code => code.Expressions.Count > 0))
                 {
                     text.Append("\n").Append(Plain(Visible(code.File))).Append(", before line ").Append(code.Line).Append(':');
