@@ -1,3 +1,5 @@
+using System;
+using Cysharp.Threading.Tasks;
 using NUnit.Framework;
 
 namespace SEE.UI.DebugAdapterProtocol
@@ -78,6 +80,38 @@ namespace SEE.UI.DebugAdapterProtocol
             alive = true;
             gate.Loaded();
             Assert.AreEqual(0, runs);
+        }
+
+        /// <summary>
+        /// Loading the file fails for a reason the code window does not handle (e.g. no access):
+        /// the gate must open all the same, or it stays pending and no later stop is marked in
+        /// the window. The exception is passed on.
+        /// </summary>
+        [Test]
+        public void OpensAlsoIfLoadingFails()
+        {
+            gate.Started();
+            bool settled = false;
+            UniTask task = gate.LoadedAfterAsync(() => UniTask.FromException(new UnauthorizedAccessException("no access")),
+                                                 () => { settled = true; return UniTask.CompletedTask; });
+            Assert.Throws<UnauthorizedAccessException>(() => task.GetAwaiter().GetResult());
+            Assert.IsTrue(settled);
+            Assert.IsFalse(gate.IsPending);
+            Assert.AreEqual(1, runs);
+        }
+
+        /// <summary>After a successful load, the gate opens once the settling step has ended.</summary>
+        [Test]
+        public void OpensAfterLoadingAndSettling()
+        {
+            gate.Started();
+            UniTaskCompletionSource settling = new();
+            UniTask task = gate.LoadedAfterAsync(() => UniTask.CompletedTask, () => settling.Task);
+            Assert.IsTrue(gate.IsPending);
+            settling.TrySetResult();
+            task.GetAwaiter().GetResult();
+            Assert.IsFalse(gate.IsPending);
+            Assert.AreEqual(1, runs);
         }
     }
 }

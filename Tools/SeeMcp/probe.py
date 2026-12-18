@@ -15,12 +15,26 @@ probe_run inserts the probes into a disposable copy of the project, never into t
 4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
    The command runs with the user's rights: only its working directory is the copy, so it could
    still change other files; that is why the user must allow it.
-   Known limit: the dialog shows the copy's folder, and the copy is not locked while the dialog
-   is open. Whoever can write files there (e.g. the agent with its own file tools, which its
-   client normally asks about outside the working folder) could change the copy after the
-   user saw the probes; the command shown is still the one that runs.
 5. Map each probed location to a SEE node with node_at and show the execution path with show_path.
 6. Delete the copy.
+
+Known limits:
+
+- The copy is not locked while the dialog is open. The dialog shows the copy's folder, and
+  whoever can write files there (e.g. the agent with its own file tools, which its client
+  normally asks about outside the working folder) could change the copy after the user saw the
+  probes; the command shown is still the one that runs. Comparing the copy's files before and
+  after the dialog would catch that, but is not done.
+- The git copy is a shared clone: it reads the objects of the user's repository and has no ref
+  there that keeps them. If the user deletes the reflog and prunes unreachable objects at once
+  (git reflog expire --expire=now --all; git gc --prune=now) after moving away from the copied
+  commit while a probe runs, git commands in the copy fail ("bad object HEAD"). The user's
+  repository is not affected, and git's default expiry times keep the objects for weeks.
+- Files tracked by Git LFS are copied as the LFS pointers in git's index, not with their content
+  (as git checks them out without LFS, so that a repository with large assets is copied
+  quickly). A build that needs such a file (e.g. a DLL under Plugins) fails or behaves
+  differently, and a change the user made to such a file is not in the copy. probe_run says so
+  in its notes. Linking the user's file instead is no option: the command could change it.
 
 This is source-level instrumentation; it needs no debugger, so it works for every MCP client.
 Only the Python standard library is used.
@@ -77,6 +91,12 @@ READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
+MAX_PROBES = 20
+"""At most this many probes per run: the user must be able to read all of them in SEE's dialog."""
+MAX_EXPRESSIONS = 10
+"""At most this many expressions per probe (see MAX_PROBES)."""
+MAX_EXPRESSION_LENGTH = 200
+"""At most this many characters per expression (see MAX_PROBES)."""
 
 SKIPPED_DIRECTORIES = (".git", ".vs", ".idea", "bin", "obj", "Library", "Temp", "Logs", "node_modules", "__pycache__")
 """Not copied when the project is not in a git repository (build output and caches)."""
@@ -249,6 +269,27 @@ def python_string_lines(text):
     return inside
 
 
+def python_continued_lines(text):
+    """Maps the number (1-based) of each line of the Python source text that continues a statement
+    begun on an earlier line (inside brackets or after a backslash) to the line where that
+    statement starts. If the source cannot be tokenized, the lines found up to the error are returned.
+    """
+    continued = {}
+    start = None
+    skipped = (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text, newline="").readline):
+            if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if start is not None:
+                    continued.update((row, start) for row in range(start + 1, token.start[0] + 1))
+                start = None
+            elif token.type not in skipped and start is None:
+                start = token.start[0]
+    except (tokenize.TokenError, SyntaxError):
+        pass  # the interpreter will report the error when the program runs
+    return continued
+
+
 def unbraced_header(lines, index, code_lines=None):
     """The keyword of the C# statement whose unbraced body begins at lines[index], or None.
 
@@ -382,6 +423,57 @@ def csharp_conditions(text, line):
     return open_blocks
 
 
+CSHARP_STATEMENT_LABEL = re.compile(r"^([A-Za-z_]\w*)\s*:(?!:)")
+"""A C# statement label ("retry:"); case and default labels are excluded separately."""
+
+CSHARP_JUMP = re.compile(r"^(return|break|continue|goto|throw|yield\s+break)\b.*;$")
+"""A C# statement after which the next line runs only if a jump leads there."""
+
+PYTHON_JUMP = re.compile(r"^(return|raise|break|continue)\b")
+"""A Python statement after which the next line of the same block never runs."""
+
+
+def unreached_hint(text, line, language):
+    """Why a probe before line (1-based) may never run although the line is compiled, or None.
+
+    The probe goes before a statement label (a goto to the label skips it), or the line comes
+    right after a return, break, continue, goto or throw of the same block (only a jump to a
+    label could reach it). Used to explain a probe without hits.
+    """
+    lines = split_lines(text)
+    if not 1 <= line <= len(lines):
+        return None
+    if language == "csharp":
+        code_lines = csharp_lines(lines)
+        below = csharp_code_line(code_lines, line - 1, 1)
+        if below is not None and not CSHARP_LABEL.match(code_lines[below][0]):
+            label = CSHARP_STATEMENT_LABEL.match(code_lines[below][0])
+            if label:
+                return (f"Line {below + 1} has the label '{label.group(1)}'; the probe goes before the label, so a "
+                        f"'goto {label.group(1)}' does not run it. Probe the statement after the label instead.")
+        above = csharp_code_line(code_lines, line - 2, -1)
+        if above is not None:
+            jump = CSHARP_JUMP.match(code_lines[above][0])
+            if jump and unbraced_header(lines, above, code_lines) is None:
+                return (f"Line {line} comes right after the '{jump.group(1)}' on line {above + 1}; unless a jump leads "
+                        "here, it is not reached.")
+        return None
+    if language == "python":
+        continued = python_continued_lines(text)
+        code = [n for n in range(1, len(lines) + 1) if lines[n - 1].strip() and not lines[n - 1].lstrip().startswith("#")]
+        own = next((n for n in code if n >= line), None)
+        before = [n for n in code if n < line]
+        if own is None or not before:
+            return None
+        start = continued.get(before[-1], before[-1])
+        jump = PYTHON_JUMP.match(lines[start - 1].strip())
+        indentation = lambda n: len(lines[n - 1]) - len(lines[n - 1].lstrip())
+        if jump and indentation(start) == indentation(own):
+            return (f"Line {line} comes right after the '{jump.group(1)}' on line {start} in the same block, so it is "
+                    "never reached.")
+    return None
+
+
 def instrument(text, insertions, language, marker=MARKER):
     """Inserts log statements into the source text of one file.
 
@@ -394,13 +486,15 @@ def instrument(text, insertions, language, marker=MARKER):
     fixed is rejected: the inserted statement would take the place of the body and change
     what the program does. So are the expression body of a C# lambda (after "=>"), a C# case or
     default label (the statement would belong to the previous case), a line at or before a Python
-    docstring, and a line that starts inside a string literal spanning several lines (the
+    docstring, a Python line that continues a statement (inside brackets, where the statement
+    could become e.g. a list element, or after a backslash), and a line that starts inside a string literal spanning several lines (the
     statement would become part of the string) or inside a C# block comment.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = split_lines(text)
     code_lines = csharp_lines(lines) if language == "csharp" else None
     string_lines = python_string_lines(text) if language == "python" else set()
+    continued = python_continued_lines(text) if language == "python" else {}
     for line, _, _ in insertions:
         if not 1 <= line <= len(lines):
             raise ProbeError(f"Line {line} is outside the file (1..{len(lines)}).")
@@ -411,6 +505,11 @@ def instrument(text, insertions, language, marker=MARKER):
         if inside == "comment":
             raise ProbeError(f"Line {line} lies inside a /* */ comment; a probe there would never run. "
                              "Probe a line with code.")
+        if line in continued:
+            raise ProbeError(f"Line {line} continues the statement that starts on line {continued[line]} (inside "
+                             "brackets or after a backslash); a probe there would become part of that statement, "
+                             "e.g. an extra list element or argument, which changes the values without an error. "
+                             f"Probe line {continued[line]} instead, or the line after the statement.")
         problem = (csharp_problem(lines, line - 1, code_lines) if language == "csharp"
                    else python_docstring_problem(text, line))
         if problem:
@@ -592,10 +691,54 @@ def remove_entry(path):
 
 def plain_name(name):
     """Whether name (as git lists it) is a path inside the repository and outside .git: relative,
-    without "." or ".." parts and without a part ".git"."""
+    without "." or ".." parts and without a part that names .git.
+
+    As in git's own check of index entries on Windows (core.protectNTFS), the spellings that
+    Windows resolves to .git count as .git everywhere: trailing dots and spaces (".git.",
+    ".git "), the short name "git~1" and an alternate data stream (".git::$INDEX_ALLOCATION").
+    On Windows, a part with ":" (an alternate data stream of some file) is rejected as well.
+    """
     parts = re.split(r"[\\/]", name.rstrip("/"))
-    return not (os.path.isabs(name) or os.path.splitdrive(name)[0]
-                or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts))
+    if os.path.isabs(name) or os.path.splitdrive(name)[0]:
+        return False
+    for part in parts:
+        bare = part.split(":", 1)[0].rstrip(". ").lower()  # what Windows makes of the part
+        if part in ("", ".", "..") or bare in ("", ".git", "git~1") or (os.name == "nt" and ":" in part):
+            return False
+    return True
+
+
+def is_junction(path):
+    """Whether path is a Windows junction (a mount point; os.path.islink is false for it)."""
+    check = getattr(os.path, "isjunction", None)  # Python 3.12
+    if check is not None:
+        return check(path)
+    try:
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
+def copy_folder(source, target, notes, shown=None):
+    """Copies the folder source to target like shutil.copytree with symlinks=True, without
+    SKIPPED_DIRECTORIES and without junctions.
+
+    A junction is not followed: shutil.copytree would copy what it leads to (maybe a big
+    folder elsewhere, or a folder containing the copy, which never ends); it is left out with
+    a note. shown: how source is named in the notes (default: source).
+    """
+    shown = shown or source
+
+    def ignore(folder, names):
+        skipped = set(shutil.ignore_patterns(*SKIPPED_DIRECTORIES)(folder, names))
+        for name in names:
+            if name not in skipped and is_junction(os.path.join(folder, name)):
+                skipped.add(name)
+                relative = os.path.relpath(os.path.join(folder, name), source)
+                notes.append(f"The junction '{os.path.join(shown, relative)}' was not copied: it leads to another "
+                             "folder, which is not copied.")
+        return skipped
+    shutil.copytree(source, target, symlinks=True, ignore=ignore)
 
 
 class DisposableCopy:
@@ -605,7 +748,8 @@ class DisposableCopy:
     If the project lies in a git repository with at least one commit and git does not ignore
     it, the copy is a separate repository: a shared clone of HEAD (it reads the user's objects,
     but writes its own), without remote and without checkout, filled with the user's files as
-    they are (tracked, changed and untracked; not the ignored ones). It is not linked to the
+    they are (tracked, changed and untracked; not the ignored ones; files outside a sparse
+    checkout as in git's index). It is not linked to the
     user's .git, so tags, branches, configuration or stashes that the command writes stay in the
     copy. Otherwise (and for projects outside git) the folder is copied, and why is given in notes.
     Files that git ignores (e.g. restored packages, bin, obj) are not copied; the command must
@@ -613,6 +757,8 @@ class DisposableCopy:
     git checks them out without LFS, so that a repository with large assets is copied quickly.
     No hook, fsmonitor or filter of the user's repository runs while the copy is made: git runs
     with hooks and fsmonitor switched off, and nothing is checked out, so no smudge filter runs.
+    Nothing is written outside the clone or into its .git (see _target): not through a link
+    copied from the user's files, and not for an index entry that names .git in some spelling.
     Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
@@ -643,8 +789,7 @@ class DisposableCopy:
                     self.notes.append(f"The project was copied as a folder, not as a git clone: {why_not}")
                 self.kind = "directory copy"
                 self.root = os.path.join(self.temp, "copy")
-                shutil.copytree(self.project_root, self.root, symlinks=True,
-                                ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+                copy_folder(self.project_root, self.root, self.notes, shown=".")
         except BaseException:
             self.close()
             raise
@@ -683,10 +828,15 @@ class DisposableCopy:
 
         # The files as the user has them: tracked ones (deleted ones are missing and skipped),
         # submodules as they are checked out, and untracked ones that git does not ignore.
+        # Files outside a sparse checkout (skip-worktree) are not missing: they come from the index.
         index = self._git(self.top, "ls-files", "--stage", "-z").stdout
+        tagged = self._git(self.top, "ls-files", "-t", "-z").stdout.decode("utf-8", "surrogateescape").split("\0")
+        not_checked_out = {entry[2:] for entry in tagged if entry.startswith("S ")}
         submodules = set()
         names = set()
         blobs = {}  # the blob in the index of each tracked file without merge conflict
+        sparse = {}  # the blob of each file outside the sparse checkout that the user's folder lacks
+        executable = set()
         for entry in filter(None, index.decode("utf-8", "surrogateescape").split("\0")):
             mode, _, rest = entry.partition(" ")
             info, name = rest.split("\t", 1)
@@ -695,19 +845,29 @@ class DisposableCopy:
                 continue
             names.add(name)
             blob, stage = info.split(" ")
-            if stage == "0" and plain_name(name) and os.path.lexists(os.path.join(self.top, name)):
+            if stage != "0" or not plain_name(name):
+                continue
+            if os.path.lexists(os.path.join(self.top, name)):
                 blobs[name] = blob
+            elif name in not_checked_out and mode in ("100644", "100755"):
+                sparse[name] = blob
+                if mode == "100755":
+                    executable.add(name)
         untracked = self._git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
         names.update(filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")))
         lfs = self._lfs_files(sorted(blobs))
-        for name in sorted(names - submodules - lfs):
+        for name in sorted(names - submodules - lfs - set(sparse)):
             self._copy_into_clone(name)
         for name in sorted(submodules):
             self._copy_into_clone(name, submodule=True)
-        if lfs:
-            self._write_blobs({name: blobs[name] for name in lfs})
-            self.notes.append(f"{len(lfs)} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
+        written = self._write_blobs({name: blobs[name] for name in lfs}) if lfs else 0
+        if written:
+            self.notes.append(f"{written} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
                               "index), not with their content.")
+        written = self._write_blobs(sparse, executable) if sparse else 0
+        if written:
+            self.notes.append(f"{written} file(s) outside the sparse checkout (not in the project folder) were copied "
+                              "from git's index, as committed or staged, without line-ending conversion or filters.")
 
     def _lfs_files(self, names):
         """The names (tracked files) that Git LFS handles (attribute filter=lfs).
@@ -721,13 +881,15 @@ class DisposableCopy:
         fields = answer.decode("utf-8", "surrogateescape").split("\0")
         return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] == "lfs"}
 
-    def _write_blobs(self, blobs):
+    def _write_blobs(self, blobs, executable=()):
         """Writes each blob (name: object id) of the user's repository into the clone as file name.
 
         git cat-file --batch writes the objects as they are stored; it runs no filter. A blob that
-        is missing is replaced by the user's file.
+        is missing is replaced by the user's file. The files named in executable get execute
+        permission. Returns the number of blobs written.
         """
         order = sorted(blobs)
+        written = 0
         answer = self._git(self.top, "cat-file", "--batch",
                            input_bytes="".join(blobs[name] + "\n" for name in order).encode("ascii")).stdout
         position = 0
@@ -739,41 +901,90 @@ class DisposableCopy:
                 self._copy_into_clone(name)
                 continue
             size = int(header[2])
-            target = os.path.join(self.repository, name)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "wb") as stream:
-                stream.write(answer[position:position + size])
+            content = answer[position:position + size]
             position += size + 1  # the content is followed by a line break
+            target = self._target(name)
+            if target is not None and self._create_file(name, target, content=content):
+                written += 1
+                if name in executable:
+                    os.chmod(target, os.stat(target).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return written
+
+    def _target(self, name):
+        """The path of name in the clone if something may be created there, otherwise None.
+
+        None, with a note, if name is no plain path inside the repository (see plain_name: git
+        lists the names of the index as they are, and the index of a project from someone else may
+        name "../x", an absolute path or a file in .git), or if its folder in the clone lies
+        outside the clone or in its .git. That happens if a folder above it is a link copied from
+        the user's files: e.g. the user replaced the tracked folder "assets" by a link to a folder
+        elsewhere, and git lists both the link "assets" and the tracked files "assets/...".
+        Writing through the link would change the user's files outside the copy. None without a
+        note if something is there already.
+        """
+        if not plain_name(name):
+            self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
+            return None
+        target = os.path.join(self.repository, name.rstrip("/"))
+        repository = os.path.realpath(self.repository)
+        folder = os.path.realpath(os.path.dirname(target))  # links resolved, also Windows' short names
+        relative = os.path.relpath(folder, repository) if is_inside(folder, repository) else None
+        if relative is None or os.path.normcase(relative.split(os.sep)[0]) == os.path.normcase(".git"):
+            self.notes.append(f"'{name}' was not copied: a link in the copy leads its folder outside the copy "
+                              "(or into its .git), and writing through it could change other files.")
+            return None
+        if os.path.lexists(target):
+            return None
+        return target
+
+    def _create_file(self, name, target, source=None, content=None):
+        """Creates the new file target (see _target) with the content of the file source or content.
+
+        The file is created exclusively: if something appeared at target meanwhile (e.g. a link),
+        nothing is written through it, and a note says so. Returns whether the file was written.
+        """
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(target, flags, 0o666)
+        except FileExistsError:
+            self.notes.append(f"'{name}' was not copied: something appeared in its place in the copy.")
+            return False
+        with os.fdopen(descriptor, "wb") as stream:
+            if source is None:
+                stream.write(content)
+            else:
+                with open(source, "rb") as original:
+                    shutil.copyfileobj(original, stream)
+        if source is not None:
+            shutil.copystat(source, target)  # times and permissions, as shutil.copy2
+        return True
 
     def _copy_into_clone(self, name, submodule=False):
         """Copies the file, link or folder name (relative to the repository) into the clone.
 
         A folder is an untracked nested repository (git lists it, not its files) or a submodule:
-        it is copied without its .git. A link is copied as a link, also if its target is missing.
-        A name that is no plain path inside the repository is not copied: git lists the names of
-        the index as they are, and the index of a project from someone else may name "../x", an
-        absolute path or a file in .git, which would be read or written outside the copy.
+        it is copied without its .git and without junctions (see copy_folder). A link is copied as
+        a link, also if its target is missing. Nothing is copied where _target refuses.
         """
-        if not plain_name(name):
-            self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
+        target = self._target(name)
+        if target is None:
             return
         source = os.path.join(self.top, name.rstrip("/"))
-        target = os.path.join(self.repository, name.rstrip("/"))
-        if os.path.lexists(target):
-            return
         if os.path.islink(source):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
                 os.symlink(os.readlink(source), target, target_is_directory=os.path.isdir(source))
             except OSError as error:  # e.g. no right to create links on Windows
                 self.notes.append(f"The link '{name}' was not copied: {error}")
+        elif is_junction(source):
+            self.notes.append(f"The junction '{name}' was not copied: it leads to another folder, which is not copied.")
         elif os.path.isdir(source):
             if submodule and not os.listdir(source):
                 self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
-            shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
+            copy_folder(source, target, self.notes, shown=name.rstrip("/"))
         elif os.path.exists(source):
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy2(source, target)
+            self._create_file(name, target, source=source)
         elif submodule:
             self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
 
@@ -1167,6 +1378,11 @@ def normalize_probes(raw_probes):
     """Checks the probes argument and returns a list of dicts with file, line and expressions."""
     if not isinstance(raw_probes, list) or not raw_probes:
         raise ProbeError("probes must be a non-empty list of {file, line, expressions}.")
+    # The expressions run as code; SEE shows them all, and a long list could hide one of them far
+    # below what the user reads.
+    if len(raw_probes) > MAX_PROBES:
+        raise ProbeError(f"At most {MAX_PROBES} probes per run (got {len(raw_probes)}), so that the user can read all "
+                         "of them in SEE's dialog. Probe fewer lines.")
     probes = []
     for raw in raw_probes:
         if not isinstance(raw, dict) or not raw.get("file") or not isinstance(raw.get("line"), int):
@@ -1174,6 +1390,10 @@ def normalize_probes(raw_probes):
         expressions = raw.get("expressions") or []
         if not isinstance(expressions, list) or not all(isinstance(e, str) and e.strip() for e in expressions):
             raise ProbeError(f"expressions of the probe at {raw['file']}:{raw['line']} must be a list of strings.")
+        if len(expressions) > MAX_EXPRESSIONS or any(len(e) > MAX_EXPRESSION_LENGTH for e in expressions):
+            raise ProbeError(f"The probe at {raw['file']}:{raw['line']} has too many or too long expressions: at most "
+                             f"{MAX_EXPRESSIONS} expressions of at most {MAX_EXPRESSION_LENGTH} characters each, so "
+                             "that the user can read them in SEE's dialog.")
         language = LANGUAGES.get(os.path.splitext(raw["file"])[1].lower())
         if language is None:
             raise ProbeError(f"Cannot probe '{raw['file']}': only {', '.join(sorted(LANGUAGES))} files are supported.")
@@ -1222,9 +1442,10 @@ def instrument_copy(copy, probes, marker=MARKER):
         with open(path, "rb") as stream:
             data = stream.read()
         text, encoding = decode_source(data)
-        if entries[0][1]["language"] == "csharp":
-            for _, probe in entries:
+        for _, probe in entries:
+            if probe["language"] == "csharp":
                 probe["_conditions"] = csharp_conditions(text, probe["line"])
+            probe["_unreached"] = unreached_hint(text, probe["line"], probe["language"])
         try:
             text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"],
                               marker)
@@ -1400,10 +1621,16 @@ def run_probes(arguments, see):
         probe["hits"] = count
         del probe["language"]
         conditions = probe.pop("_conditions", None)
+        hint = probe.pop("_unreached", None)
+        notes = []
         if count == 0 and conditions:
             shown = ", inside ".join(f"'{directive}' (line {line})" for directive, line in reversed(conditions))
-            probe["note"] = (f"Line {probe['line']} is inside {shown}: if that condition is false in this build, "
-                             "the line is not compiled and the probe cannot be reached.")
+            notes.append(f"Line {probe['line']} is inside {shown}: if that condition is false in this build, "
+                         "the line is not compiled and the probe cannot be reached.")
+        if count == 0 and hint:
+            notes.append(hint)
+        if notes:
+            probe["note"] = " ".join(notes)
     path, see_message = show_in_see(see, project_root, probes, hits, arguments.get("show_path", True)) \
         if hits else ([], "SEE not used: no hits.")
 
@@ -1477,8 +1704,8 @@ TOOL = {
         "do not retry the same command. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
-        "if, else or loop, the expression body after a C# '=>', a C# case/default label and a line at or before a "
-        "Python docstring are rejected, because a probe there would change the program or never run. Supports C# (.cs) and "
+        "if, else or loop, the expression body after a C# '=>', a C# case/default label, a line at or before a "
+        "Python docstring and a Python line inside a statement that spans several lines are rejected, because a probe there would change the program or never run. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
         "from an inserted line: move the probe)."
@@ -1505,6 +1732,7 @@ TOOL = {
                                     "whose graph contains the probed files (see status)."},
             "probes": {
                 "type": "array",
+                "description": f"At most {MAX_PROBES} probes.",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -1513,7 +1741,9 @@ TOOL = {
                                                 "a file name a city knows (e.g. 'Program.cs') is enough."},
                         "line": {"type": "integer", "description": "The values are logged before this line (1-based)."},
                         "expressions": {"type": "array", "items": {"type": "string"},
-                                        "description": "Expressions to log, e.g. [\"sum\", \"i\"]; may be empty."},
+                                        "description": "Expressions to log, e.g. [\"sum\", \"i\"]; may be empty; "
+                                                       f"at most {MAX_EXPRESSIONS}, each at most "
+                                                       f"{MAX_EXPRESSION_LENGTH} characters."},
                     },
                     "required": ["file", "line"],
                 },

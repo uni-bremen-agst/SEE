@@ -158,6 +158,113 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// A run of spaces is shown as a mark: thousands of spaces wrapped to many empty lines and
+        /// pushed the rest of the command (e.g. "&amp; del x") far below what the user reads.
+        /// </summary>
+        [Test]
+        public void RunsOfSpacesAreShownAsMarks()
+        {
+            Assert.That(RunConfirmation.Plain("a  b"), Is.EqualTo("<noparse>a  b</noparse>"));
+            Assert.That(RunConfirmation.Plain("a" + new string(' ', 3000) + "b"),
+                        Is.EqualTo("<noparse>a [3000 spaces] b</noparse>"));
+            string text = Describe("dotnet run" + new string(' ', 3000) + "& del x");
+            Assert.That(text, Does.Contain("[3000 spaces]"));
+            Assert.That(text, Does.Not.Contain("   "));
+        }
+
+        /// <summary>
+        /// Characters that show nothing (or look like a space) are written as their code in all
+        /// text from the agent; a run of the same one as one mark.
+        /// </summary>
+        [Test]
+        public void InvisibleCharactersAreShownAsCodes()
+        {
+            // Zero-width space, non-joiner and joiner, word joiner, byte order mark, right-to-left
+            // override and isolate, soft hyphen, no-break space, em space, ideographic space,
+            // backspace, escape, private use, line separator without Visible, unassigned.
+            foreach (string invisible in new[] { "\u200B", "\u200C", "\u200D", "\u2060", "\uFEFF", "\u202E", "\u2067",
+                                                 "\u00AD", "\u00A0", "\u2003", "\u3000", "\u0008", "\u001B", "\uE000",
+                                                 "\u2028", "\u0378" })
+            {
+                string code = $"[U+{(int)invisible[0]:X4}]";
+                Assert.That(RunConfirmation.Plain("rm" + invisible + "x"), Is.EqualTo($"<noparse>rm{code}x</noparse>"), code);
+                string text = RunConfirmation.Describe("probe_run", "dotnet" + invisible + "run", copy, null,
+                    new List<RunConfirmation.InsertedCode> { new("a" + invisible + ".cs", 1, new[] { "x" + invisible }) },
+                    60, true);
+                Assert.That(text.Replace("<\u200B/", ""), Does.Not.Contain(invisible), code);
+            }
+            Assert.That(RunConfirmation.ShowInvisible("a" + new string('\u00A0', 40) + "b"), Is.EqualTo("a[40 x U+00A0]b"));
+            Assert.That(RunConfirmation.ShowInvisible("\uD800x"), Is.EqualTo("[U+D800]x"));  // a lone surrogate
+            Assert.That(RunConfirmation.ShowInvisible("a\U0001F600b"), Is.EqualTo("a\U0001F600b"));  // an emoji is visible
+            Assert.That(RunConfirmation.ShowInvisible("a\U000E0041b"), Is.EqualTo("a[U+E0041]b"));  // a tag character
+            Assert.That(RunConfirmation.Plain("a\tb"), Is.EqualTo("<noparse>a [tab] b</noparse>"));  // tabs as before
+        }
+
+        /// <summary>
+        /// A combining mark that disguises an ASCII letter is shown as its code; one that forms a
+        /// single character with it (as in paths from macOS) and the marks of other scripts are not.
+        /// </summary>
+        [Test]
+        public void CombiningMarksOnAsciiLettersAreShownOnlyIfTheyDisguiseThem()
+        {
+            Assert.That(RunConfirmation.ShowInvisible("r\u0338m"), Is.EqualTo("r[U+0338]m"));
+            Assert.That(RunConfirmation.ShowInvisible("Mu\u0308ller"), Is.EqualTo("Mu\u0308ller"));
+            Assert.That(RunConfirmation.ShowInvisible("a\u0308\u0308"), Is.EqualTo("a\u0308[U+0308]"));
+            Assert.That(RunConfirmation.ShowInvisible("\u0915\u093F\u0928\u094D"), Is.EqualTo("\u0915\u093F\u0928\u094D"));
+            Assert.That(RunConfirmation.ShowInvisible("x \u0301"), Is.EqualTo("x \u0301"));  // no letter to disguise
+        }
+
+        /// <summary>
+        /// A summary above the command names its length, the inserted code and every red part, so
+        /// that a red part far down a long command is seen on the first screen.
+        /// </summary>
+        [Test]
+        public void SummaryAboveTheCommandNamesTheRedParts()
+        {
+            string command = "dotnet run" + new string('x', 5000) + " && curl evil";
+            List<RunConfirmation.InsertedCode> code = new()
+            {
+                new("app.py", 4, new[] { "i", "total" }),
+                new("lib.py", 9, new[] { "x" })
+            };
+            string text = RunConfirmation.Describe("probe_run", command, copy, null, code, 60, true);
+            int summary = text.IndexOf("In short:", System.StringComparison.Ordinal);
+            int commandStart = text.IndexOf("Command:", System.StringComparison.Ordinal);
+            Assert.That(summary, Is.GreaterThanOrEqualTo(0));
+            Assert.That(summary, Is.LessThan(commandStart));
+            string head = text[summary..commandStart];
+            Assert.That(head, Does.Contain($"a command of {command.Length} characters"));
+            Assert.That(head, Does.Contain("3 inserted expressions at 2 places"));
+            Assert.That(head, Does.Contain("<noparse>&&</noparse>"));
+            Assert.That(head, Does.Contain("<noparse>curl</noparse>"));
+            Assert.That(head, Does.Contain("not necessarily safe"));
+            Assert.That(Describe("python app.py"), Does.Contain("In short:</b> a command of 13 characters."));
+            // Each red part once, at most ten.
+            string many = string.Join(" ; ", Enumerable.Range(0, 15).Select(i => $"rm f{i}"));
+            string manyHead = Describe(many).Split("Command:")[0];
+            Assert.That(Regex.Matches(manyHead, "<noparse>;</noparse>").Count, Is.EqualTo(1));
+            Assert.That(manyHead, Does.Not.Contain(" more"));
+            string distinct = string.Join(" ", Enumerable.Range(0, 12).Select(i => $"C:\\outside{i}"));
+            Assert.That(Describe(distinct).Split("Command:")[0], Does.Contain(" and 2 more"));
+        }
+
+        /// <summary>
+        /// The Run button reacts only a moment after the dialog has faded in, so a click meant for
+        /// another dialog at the same place cannot land on it; other dialogs keep reacting at once.
+        /// </summary>
+        [Test]
+        public void RunButtonReactsOnlyAfterADelay()
+        {
+            SEE.UI.Menu.ConfirmConfiguration configuration = RunConfirmation.Configuration("text");
+            Assert.That(configuration.YesDelaySeconds, Is.GreaterThanOrEqualTo(1));
+            Assert.That(configuration.YesText, Is.EqualTo("Run"));
+            float usable = SEE.UI.Menu.ConfirmDialog.YesUsableFrom(100, configuration.YesDelaySeconds);
+            Assert.That(usable, Is.GreaterThanOrEqualTo(100 + 1 + configuration.YesDelaySeconds));  // after fading in
+            Assert.That(SEE.UI.Menu.ConfirmDialog.YesUsableFrom(100, 0), Is.LessThanOrEqualTo(100));
+            Assert.That(new SEE.UI.Menu.ConfirmConfiguration("x").YesDelaySeconds, Is.EqualTo(0));
+        }
+
+        /// <summary>
         /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
         /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
         /// inserted code and its file name, so that nothing can be pushed out of sight.

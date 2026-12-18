@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -291,6 +292,43 @@ class InstrumentTest(unittest.TestCase):
                 self.assertIn("@@SEE-PROBE@@", probe.instrument(source, [(line, 0, [])], "python").splitlines()[line - 1])
 
 
+    def test_python_line_inside_a_statement_is_rejected(self):
+        # Python statements need no terminator: before a closing bracket, the print call became one more
+        # element or argument, e.g. [1, 2, None], without any error.
+        source = ("values = [\n    1,\n    2,\n]\n"           # 1-4
+                  "total = sum(\n    values,\n)\n"             # 5-7
+                  "pair = (\n    1,\n    # comment\n\n    2,\n)\n"  # 8-13
+                  "x = 1 + \\\n    2\n"                       # 14-15
+                  "if (x >\n        2):\n    y = 3\n")          # 16-18
+        for line, start in [(2, 1), (3, 1), (4, 1), (6, 5), (7, 5), (10, 8), (11, 8), (13, 8), (15, 14), (17, 16)]:
+            with self.subTest(line=line):
+                self.assert_rejected(source, line, "python", f"continues the statement that starts on line {start}")
+        for line in (1, 5, 8, 14, 16, 18):
+            with self.subTest(line=line):
+                result = probe.instrument(source, [(line, 0, [])], "python")
+                self.assertIn("@@SEE-PROBE@@", result.splitlines()[line - 1])
+                compile(result, "probe", "exec")
+        # A probe in a function body after a multi-line call is fine.
+        self.assertIn("@@SEE-PROBE@@", probe.instrument("def f():\n    g(\n        1)\n    return 2\n",
+                                                         [(4, 0, [])], "python").splitlines()[3])
+
+    def test_hint_for_lines_that_only_a_jump_reaches(self):
+        cs = ("void M(int k)\n{\n    goto done;\n    A();\ndone:\n    B();\n"   # 1-6
+              "    if (k > 0)\n        return;\n    C();\n    return;\n    D();\n}\n")  # 7-12
+        self.assertIn("comes right after the 'goto' on line 3", probe.unreached_hint(cs, 4, "csharp"))
+        self.assertIn("label 'done'", probe.unreached_hint(cs, 5, "csharp"))
+        self.assertIsNone(probe.unreached_hint(cs, 6, "csharp"))  # after the label
+        self.assertIsNone(probe.unreached_hint(cs, 9, "csharp"))  # the return is the body of an if
+        self.assertIn("'return' on line 10", probe.unreached_hint(cs, 11, "csharp"))
+        switch = "switch (k)\n{\n    case 1:\n        A();\n        break;\n    default:\n        B();\n        break;\n}\n"
+        self.assertIsNone(probe.unreached_hint(switch, 7, "csharp"))  # default is no statement label
+        py = ("def f(x):\n    if x:\n        return 1\n    y = 2\n    return (\n        y)\n    z = 3\n"
+              "for i in range(3):\n    continue\n    w = 4\n")
+        self.assertIsNone(probe.unreached_hint(py, 4, "python"))  # the return belongs to the if
+        self.assertIn("'return' on line 5", probe.unreached_hint(py, 7, "python"))
+        self.assertIn("'continue' on line 9", probe.unreached_hint(py, 10, "python"))
+        self.assertIsNone(probe.unreached_hint(py, 2, "python"))
+
 class ParseTest(unittest.TestCase):
     """Reading the marker lines."""
 
@@ -476,18 +514,37 @@ class RunTest(unittest.TestCase):
         finally:
             copy.close()
 
-    def test_index_entries_outside_the_repository_are_not_copied(self):
-        # The index of a project from someone else may name paths outside the repository or in .git;
-        # git lists them as they are. They must neither be read nor written outside the copy.
+    def test_files_outside_a_sparse_checkout_come_from_the_index(self):
+        # git sparse-checkout removes the other files from the folder; the copy lacked them without a word.
+        run_git = self.make_repository()
+        os.makedirs(os.path.join(self.folder, "other"))
+        with open(os.path.join(self.folder, "other", "lib.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("VALUE = 7\n")
+        with open(os.path.join(self.folder, "other", "run.sh"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("echo hi\n")
+        os.chmod(os.path.join(self.folder, "other", "run.sh"), 0o755)  # else git keeps it as a changed file
+        run_git("add", "other")
+        run_git("update-index", "--chmod=+x", "other/run.sh")  # on Windows, where git ignores the mode
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "other")
+        run_git("sparse-checkout", "set", "--no-cone", "/app.py")
+        self.assertFalse(os.path.exists(os.path.join(self.folder, "other", "lib.py")))  # older git keeps the folder
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            with open(os.path.join(copy.root, "other", "lib.py"), encoding="utf-8", newline="") as stream:
+                self.assertEqual(stream.read(), "VALUE = 7\n")
+            if os.name != "nt":
+                self.assertTrue(os.stat(os.path.join(copy.root, "other", "run.sh")).st_mode & stat.S_IXUSR)
+            self.assertTrue(any("2 file(s) outside the sparse checkout" in note for note in copy.notes), copy.notes)
+        finally:
+            copy.close()
+
+    def write_index(self, names, blob):
+        """Replaces the index of the repository in self.folder by one with the given names (bytes),
+        each a regular file with the given blob. git itself refuses such names, but the index of a
+        project from someone else may contain anything."""
         import hashlib
         import struct
-        self.make_repository()
-        with open(os.path.join(self.folder, "payload.txt"), "w", encoding="utf-8") as stream:
-            stream.write("evil\n")
-        os.makedirs(os.path.join(self.folder, ".git", "x"), exist_ok=True)
-        names = [b"../payload.txt", b"../../see-probe-escape.txt", b".git/config", b".GIT/x/y", b"app.py"]
-        blob = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "app.py"], check=True,
-                              capture_output=True).stdout.strip().decode()
         entries = b""
         for name in sorted(names):
             entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes.fromhex(blob)
@@ -496,6 +553,18 @@ class RunTest(unittest.TestCase):
         data = b"DIRC" + struct.pack(">II", 2, len(names)) + entries
         with open(os.path.join(self.folder, ".git", "index"), "wb") as stream:
             stream.write(data + hashlib.sha1(data).digest())
+
+    def test_index_entries_outside_the_repository_are_not_copied(self):
+        # The index of a project from someone else may name paths outside the repository or in .git;
+        # git lists them as they are. They must neither be read nor written outside the copy.
+        self.make_repository()
+        with open(os.path.join(self.folder, "payload.txt"), "w", encoding="utf-8") as stream:
+            stream.write("evil\n")
+        os.makedirs(os.path.join(self.folder, ".git", "x"), exist_ok=True)
+        names = [b"../payload.txt", b"../../see-probe-escape.txt", b".git/config", b".GIT/x/y", b"app.py"]
+        blob = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "app.py"], check=True,
+                              capture_output=True).stdout.strip().decode()
+        self.write_index(names, blob)
         listed = subprocess.run(["git", "-C", self.folder, "ls-files"], capture_output=True, text=True).stdout
         self.assertIn("../payload.txt", listed)  # git really lists such names
 
@@ -509,6 +578,141 @@ class RunTest(unittest.TestCase):
             with open(os.path.join(repository, ".git", "config"), encoding="utf-8") as stream:
                 self.assertNotIn("evil", stream.read())
             self.assertEqual(len([n for n in copy.notes if "no path inside the repository" in n]), 4, copy.notes)
+        finally:
+            copy.close()
+
+    def symlink_or_skip(self, target, link):
+        """Makes link a symbolic link to the folder target, or skips the test if links cannot be made."""
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"needs a real symbolic link, which this user cannot create ({error}); on Windows "
+                          "that takes Developer Mode or administrator rights, and a junction is no substitute: "
+                          "git follows junctions, so the copy gets real folders for them")
+
+    def commit_lfs_file(self, run_git, name, content):
+        """Commits the file name with content, with an attribute that makes Git LFS handle it."""
+        os.makedirs(os.path.dirname(os.path.join(self.folder, name)) or self.folder, exist_ok=True)
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+        with open(os.path.join(self.folder, name), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+        run_git("-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false", "add", ".gitattributes", name)
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "lfs")
+
+    def test_lfs_file_under_a_linked_folder_is_not_written_through_the_link(self):
+        # The user replaced the tracked folder "assets" by a link to a folder elsewhere (common for large
+        # assets). git lists the link "assets" as untracked and still lists the tracked "assets/big.bin";
+        # writing the LFS pointer into the copy's "assets/big.bin" went through the copied link and
+        # overwrote the user's real file, before the user was asked anything.
+        run_git = self.make_repository()
+        self.commit_lfs_file(run_git, "assets/big.bin", "version https://git-lfs.github.com/spec/v1\nsize 4\n")
+        elsewhere = tempfile.mkdtemp(prefix="see-probe-assets-")
+        self.addCleanup(probe.remove_tree, elsewhere)
+        with open(os.path.join(elsewhere, "big.bin"), "w", encoding="utf-8") as stream:
+            stream.write("PRECIOUS")
+        shutil.rmtree(os.path.join(self.folder, "assets"))
+        self.symlink_or_skip(elsewhere, os.path.join(self.folder, "assets"))
+        copy = probe.DisposableCopy(self.folder)
+        copy.close()
+        with open(os.path.join(elsewhere, "big.bin"), encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), "PRECIOUS", "the user's file was overwritten through the link")
+        self.assertEqual(copy.kind, "git clone")
+        self.assertTrue(any("'assets/big.bin' was not copied: a link" in note for note in copy.notes), copy.notes)
+
+    def test_relative_link_leading_out_of_the_copy_does_not_break_or_leave_the_copy(self):
+        # A relative link to a folder beside the repository (a common monorepo layout) leads elsewhere from
+        # inside the copy: there it pointed into the temporary folder, and making the copy failed with
+        # FileExistsError (or wrote files beside the copy if such a folder existed there).
+        run_git = self.make_repository()
+        os.makedirs(os.path.join(self.folder, "shared"))
+        with open(os.path.join(self.folder, "shared", "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 1\n")
+        run_git("add", "shared/lib.py")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "shared")
+        beside = tempfile.mkdtemp(prefix="see-probe-beside-")
+        self.addCleanup(probe.remove_tree, beside)
+        with open(os.path.join(beside, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 2\n")
+        shutil.rmtree(os.path.join(self.folder, "shared"))
+        self.symlink_or_skip(os.path.relpath(beside, self.folder), os.path.join(self.folder, "shared"))
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            self.assertTrue(os.path.islink(os.path.join(copy.root, "shared")))
+            self.assertTrue(any("'shared/lib.py' was not copied: a link" in note for note in copy.notes), copy.notes)
+            # From the copy, the link leads to this folder beside the clone; nothing may be written there.
+            self.assertFalse(os.path.exists(os.path.join(copy.temp, os.path.basename(beside))))
+        finally:
+            copy.close()
+
+    def test_windows_spellings_of_git_are_no_plain_names(self):
+        # Windows resolves all of these to .git (git refuses them in an index with core.protectNTFS).
+        for name in [".git./config", ".git /config", ".GIT../x", "git~1/config", "GIT~1/hooks/pre-commit",
+                     "a/.git:/x", ".git::$INDEX_ALLOCATION/config", ".. /x", "a/. /b"]:
+            with self.subTest(name=name):
+                self.assertFalse(probe.plain_name(name))
+        for name in ["app.py", ".gitignore", ".github/workflows/ci.yml", "src/git~2.txt", "a.b/c"]:
+            with self.subTest(name=name):
+                self.assertTrue(probe.plain_name(name))
+        self.assertEqual(probe.plain_name("a:b"), os.name != "nt")  # an alternate data stream on Windows
+
+    @unittest.skipUnless(os.name == "nt", "only Windows resolves '.git.' and 'GIT~1' to .git")
+    def test_index_entries_spelling_git_on_windows_do_not_reach_the_clones_git(self):
+        # Written as LFS files (the attribute matches), these names replaced the clone's .git/config with
+        # one whose fsmonitor would run when the allowed command calls git in the copy.
+        self.make_repository()
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8") as stream:
+            stream.write("config filter=lfs -text\n*.cfg filter=lfs -text\n")
+        evil = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "--stdin"], check=True,
+                              capture_output=True, input=b'[core]\n\tfsmonitor = "echo evil"\n').stdout.strip().decode()
+        names = [b".git./config", b".git /x.cfg", b"GIT~1/y.cfg", b".git::$INDEX_ALLOCATION/z.cfg"]
+        self.write_index(names, evil)
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            git_folder = os.path.join(copy.temp, "repo", ".git")
+            with open(os.path.join(git_folder, "config"), encoding="utf-8") as stream:
+                self.assertNotIn("evil", stream.read())
+            for written in ("x.cfg", "y.cfg", "z.cfg"):
+                self.assertFalse(os.path.exists(os.path.join(git_folder, written)), written)
+            self.assertEqual(len([n for n in copy.notes if "no path inside the repository" in n]), 4, copy.notes)
+        finally:
+            copy.close()
+
+    @unittest.skipUnless(os.name == "nt", "short names (8.3) exist only on Windows")
+    def test_a_short_name_of_the_clones_git_is_refused_even_past_plain_name(self):
+        # The second line of defence: the folder is resolved, so any alias of .git is refused.
+        self.make_repository()
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            if os.path.realpath(os.path.join(copy.repository, "GIT~1")) != os.path.realpath(
+                    os.path.join(copy.repository, ".git")):
+                self.skipTest("short names (8.3) are switched off on this volume")
+            with unittest.mock.patch.object(probe, "plain_name", return_value=True):
+                self.assertIsNone(copy._target("GIT~1/hooks/post-checkout"))
+            self.assertTrue(any("or into its .git" in note for note in copy.notes), copy.notes)
+        finally:
+            copy.close()
+
+    @unittest.skipUnless(os.name == "nt", "junctions exist only on Windows")
+    def test_junctions_are_not_followed_when_folders_are_copied(self):
+        # shutil.copytree follows junctions (os.path.islink is false for them): it copied whatever they lead
+        # to, maybe a big folder elsewhere, or the project itself, which never ends.
+        import _winapi
+        elsewhere = tempfile.mkdtemp(prefix="see-probe-elsewhere-")
+        self.addCleanup(probe.remove_tree, elsewhere)
+        with open(os.path.join(elsewhere, "huge.dat"), "w", encoding="utf-8") as stream:
+            stream.write("big")
+        _winapi.CreateJunction(elsewhere, os.path.join(self.folder, "linked"))
+        _winapi.CreateJunction(self.folder, os.path.join(self.folder, "loop"))
+        copy = probe.DisposableCopy(self.folder)  # no git: a directory copy
+        try:
+            self.assertEqual(copy.kind, "directory copy")
+            self.assertTrue(os.path.exists(os.path.join(copy.root, "app.py")))
+            self.assertFalse(os.path.lexists(os.path.join(copy.root, "linked")))
+            self.assertFalse(os.path.lexists(os.path.join(copy.root, "loop")))
+            self.assertEqual(len([n for n in copy.notes if n.startswith("The junction")]), 2, copy.notes)
         finally:
             copy.close()
 
@@ -606,6 +810,16 @@ class RunTest(unittest.TestCase):
         self.assertIn("'#if NEVER' (line 3)", answer["probes"][0]["note"])
         self.assertNotIn("note", answer["probes"][1])
         self.assertNotIn("_conditions", answer["probes"][0])
+
+    def test_unreached_probe_after_a_jump_says_why(self):
+        with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("def f():\n    return 1\n    x = 2\n\n\nprint(f())\n")
+        answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["1"]}]),
+                                  confirms_only)
+        self.assertIn("no probe was reached", answer["message"])
+        self.assertIn("See the note", answer["message"])
+        self.assertIn("right after the 'return' on line 2", answer["probes"][0]["note"])
+        self.assertNotIn("_unreached", answer["probes"][0])
 
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),
@@ -733,6 +947,21 @@ class RunTest(unittest.TestCase):
             copy.close()
         with open(os.path.join(outside, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
+
+    def test_probes_are_limited_so_that_the_dialog_can_show_them_all(self):
+        # A harmful expression could hide as probe 500 behind harmless ones, far below what the user reads.
+        many = [{"file": "app.py", "line": 4, "expressions": ["i"]}] * (probe.MAX_PROBES + 1)
+        for probes, words in [(many, "At most 20 probes"),
+                              ([{"file": "app.py", "line": 4, "expressions": ["i"] * 11}], "too many or too long"),
+                              ([{"file": "app.py", "line": 4, "expressions": ["i" + " " * 200]}], "too many or too long")]:
+            with self.subTest(words=words):
+                see = FakeSee()
+                answer = json.loads(probe.run_tool(self.arguments(probes=probes), see)[1])
+                self.assertFalse(answer["ok"])
+                self.assertIn(words, answer["message"])
+                self.assertEqual(see.calls, [])  # nothing was shown or run
+        limits = [{"file": "app.py", "line": 4, "expressions": ["i"] * probe.MAX_EXPRESSIONS}] * probe.MAX_PROBES
+        self.assertEqual(len(probe.normalize_probes(limits)), probe.MAX_PROBES)
 
     def test_invalid_numbers_are_reported(self):
         for name, value in [("max_hits", "many"), ("timeout_s", 0), ("max_hits", [5]), ("timeout_s", True)]:
