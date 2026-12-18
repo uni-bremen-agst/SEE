@@ -1,13 +1,14 @@
 using Antlr4.Runtime.Misc;
 using Antlr4.Runtime.Tree;
+using static CypherParser;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using static CypherParser;
+using System.Text;
 
 using UnityEngine;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     public class CypherVisitor : CypherParserBaseVisitor<ASTNode>
     {
@@ -616,10 +617,9 @@ namespace Cypher
 
             // SEE only supports one property
             var postfixes = context.postFix();
-            string pName = ""; // working
+            StringBuilder pName = new();
             if (postfixes.Count() >= 1) // vorher != 1
             {
-                // working
                 foreach (var postfix in postfixes)
                 {
                     if (postfix is not PropertyPostfixContext)
@@ -628,28 +628,14 @@ namespace Cypher
                             "Only property postfixes are supported (no index or range).");
                     }
 
-                    pName += postfix.GetText();
+                    pName.Append(postfix.GetText());
                 }
-
-
-                //throw new NotSupportedException("Only one postfix is supported.");
             }
-
-            /*
-            // avoid index and ranges as see has none
-            var pf = postfixes[0];
-            if (!(pf is PropertyPostfixContext propCtx))
-            {
-                throw new NotSupportedException("Only property postfixes are supported (no index or range).");
-            }
-            */
-
-            //string propertyName = propCtx.property().GetText();
             var propertyNode = new ExpressionASTNode
             {
                 Operator = "propertyAccess",
                 leftNode = (ExpressionASTNode)VisitExpression1(context.expression1()),
-                Value = pName //propertyName // working
+                Value = pName.ToString()
             };
 
             return propertyNode;

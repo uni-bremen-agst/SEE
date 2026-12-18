@@ -1,9 +1,10 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
+
 using SEE.Graphs;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// Pairs Variables with GraphElements according to MATCH Pattern.

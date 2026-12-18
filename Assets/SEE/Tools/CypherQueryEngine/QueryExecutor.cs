@@ -1,41 +1,38 @@
-using System.Collections.Generic;
-using System.Linq;
 using System;
-using SEE.Graphs;
-using UnityEngine;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using UnityEngine;
 
+using SEE.Graphs;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// Main Class for the Engine
     /// Basically we take a List of all Edges or Nodes of a Graph and filter it with MATCH, WHERE and RETURN Functions.
-    ///
     /// </summary>
     public class QueryExecutor
     {
         /// <summary>
         /// MATCH Pattern used in ExecuteQuery()
         /// </summary>
-        Pattern pattern;
+        private Pattern pattern;
 
         /// <summary>
         /// WHERE Condition used in ExecuteQuery()
         /// </summary>
-        Condition? condition = null;
+        private Condition? condition = null;
 
         /// <summary>
         /// RETURN Requests used in ExecuteQuery()
         /// </summary>
-        ReturnRequest returns;
+        private ReturnRequest returns;
 
         /// <summary>
         /// Simple check if WHERE Condition is not null
         /// </summary>
-        Boolean whereExists = false;
-
-
+        private bool whereExists = false;
         #region MATCH
         // MATCH //////////////////////////////////////////////////////////
         /// <summary>
@@ -43,47 +40,48 @@ namespace Cypher
         /// May filter List according to Type and/or Pattern form.
         /// </summary>
         /// <param name="graph">Graph to search in</param>
-        /// <param name="pattern">Uses Pattern to search</param>
+        /// <param name="searchPattern">Uses Pattern to search</param>
         /// <returns>List<MatchResult> to gather found pairings for each node/edge in graph</returns>
-        public List<MatchResult> FindPattern(Graph graph, Pattern pattern)
+        public List<MatchResult> FindPattern(Graph graph, Pattern searchPattern)
         {
-            if (pattern.Goal == null)
+            if (searchPattern.Goal == null)
             {
-                return FindNodes(graph, pattern);
+                return FindNodes(graph, searchPattern);
             }
             List<MatchResult> found = new();
             foreach (Edge edge in graph.Edges())
             {
                 // Nur gültige Edges zulassen
-                if (!string.IsNullOrEmpty(pattern.Start.Type) &&
-                    pattern.Start.Type != edge.Source.Type)
-                {continue;}
-
-                if (!string.IsNullOrEmpty(pattern.Relation?.Type) &&
-                    pattern.Relation.Type != edge.Type)
-                {continue;}
-
-                if (!string.IsNullOrEmpty(pattern.Goal.Type) &&
-                    pattern.Goal.Type != edge.Target.Type)
-                {continue;}
-
+                if (!string.IsNullOrEmpty(searchPattern.Start.Type) &&
+                    searchPattern.Start.Type != edge.Source.Type)
+                {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(searchPattern.Relation?.Type) &&
+                    searchPattern.Relation.Type != edge.Type)
+                {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(searchPattern.Goal.Type) &&
+                    searchPattern.Goal.Type != edge.Target.Type)
+                {
+                    continue;
+                }
                 // Variablenzuordnung
                 Dictionary<string, GraphElement> variables = new();
-                if (!string.IsNullOrEmpty(pattern.Start.Variable))
+                if (!string.IsNullOrEmpty(searchPattern.Start.Variable))
                 {
-                    variables.Add(pattern.Start.Variable, edge.Source);
+                    variables.Add(searchPattern.Start.Variable, edge.Source);
                 }
-                if (!string.IsNullOrEmpty(pattern.Relation?.Variable))
+                if (!string.IsNullOrEmpty(searchPattern.Relation?.Variable))
                 {
-                    variables.Add(pattern.Relation.Variable, edge);
+                    variables.Add(searchPattern.Relation.Variable, edge);
                 }
-                if (!string.IsNullOrEmpty(pattern.Goal.Variable))
+                if (!string.IsNullOrEmpty(searchPattern.Goal.Variable))
                 {
-                    variables.Add(pattern.Goal.Variable, edge.Target);
+                    variables.Add(searchPattern.Goal.Variable, edge.Target);
                 }
-
                 found.Add(new MatchResult(variables));
-
             }
             return found;
         }
@@ -91,21 +89,24 @@ namespace Cypher
         /// <summary>
         /// Extension for FindPattern()
         /// </summary>
-        public List<MatchResult> FindNodes(Graph graph, Pattern pattern)
+        /// <param name="graph">Graph to search in</param>
+        /// <param name="searchPattern">Uses Pattern to search</param>
+        /// <returns>List<MatchResult> to gather found pairings for each node in graph</returns>
+        public List<MatchResult> FindNodes(Graph graph, Pattern searchPattern)
         {
             List<MatchResult> found = new();
             foreach (Node node in graph.Nodes())
             {
-                if (!string.IsNullOrEmpty(pattern.Start.Type) &&
-                    pattern.Start.Type != node.Type)
-                    {continue;}
-
-                Dictionary<string, GraphElement> variables = new();
-                if (!string.IsNullOrEmpty(pattern.Start.Variable))
+                if (!string.IsNullOrEmpty(searchPattern.Start.Type) &&
+                    searchPattern.Start.Type != node.Type)
                 {
-                    variables.Add(pattern.Start.Variable, node);
+                    continue;
                 }
-
+                Dictionary<string, GraphElement> variables = new();
+                if (!string.IsNullOrEmpty(searchPattern.Start.Variable))
+                {
+                    variables.Add(searchPattern.Start.Variable, node);
+                }
                 found.Add(new MatchResult(variables));
             }
             return found;
@@ -130,14 +131,14 @@ namespace Cypher
         /// Constructs a table based on parameters.
         /// </summary>
         /// <param name="matches">Determines the Rows of the table</param>
-        /// <param name="returns">Determines the Columns of the table</param>
+        /// <param name="returnRequest">Determines the Columns of the table</param>
         /// <returns>QueryResult table</returns>
-        public QueryResult ExecuteReturn(List<MatchResult> matches, ReturnRequest returns)
+        public QueryResult ExecuteReturn(List<MatchResult> matches, ReturnRequest returnRequest)
         {
             // Build Table for n:m
             // Build Columns
             List<string> columns = new();
-            foreach (ReturnColumn rs in returns.Requests)
+            foreach (ReturnColumn rs in returnRequest.Requests)
             {
                 if (string.IsNullOrEmpty(rs.Property))
                 {
@@ -155,7 +156,7 @@ namespace Cypher
             foreach (MatchResult match in matches)
             {
                 List<object> row = new();
-                foreach (ReturnColumn rs in returns.Requests)
+                foreach (ReturnColumn rs in returnRequest.Requests)
                 {
                     object cell = new();
                     if (string.IsNullOrEmpty(rs.Property))
@@ -171,24 +172,28 @@ namespace Cypher
                     {
                         cell = propertyValue;
                     }
-
                     row.Add(cell);
                 }
                 rows.Add(row);
             }
             QueryResult qr = new QueryResult(columns, rows);
-            qr.graphElementsInTable = gElem;
+            qr.GraphElementsInTable = gElem;
             return qr;
         }
         #endregion
-
         #region Exceptions
         // Throw Exceptions ///////////////////////////////////////////////////////
-        public void CompareReturnVariableWithPattern(Pattern pattern, ReturnRequest returns)
+        /// <summary>
+        /// Checks if all Variables used in RETURN exist in MATCH.
+        /// </summary>
+        /// <param name="searchPattern">MATCH Pattern to compare Variables</param>
+        /// <param name="returnRequest">RETURN Request to compare Variables</param>
+        /// <exception cref="Exception">When RETURN has a Variable which was not defined in MATCH</exception>
+        public void CompareReturnVariableWithPattern(Pattern searchPattern, ReturnRequest returnRequest)
         {
-            foreach (ReturnColumn column in returns.Requests)
+            foreach (ReturnColumn column in returnRequest.Requests)
             {
-                if (column.Variable != pattern.Start.Variable && column.Variable != pattern.Goal?.Variable && column.Variable != pattern.Relation?.Variable)
+                if (column.Variable != searchPattern.Start.Variable && column.Variable != searchPattern.Goal?.Variable && column.Variable != searchPattern.Relation?.Variable)
                 {
                     throw new Exception(
                         $"RETURN Variable '{column.Variable}' NOT in MATCH");
@@ -196,46 +201,57 @@ namespace Cypher
             }
         }
 
+        /// <summary>
+        /// Checks if all Variables used in WHERE exist in MATCH.
+        /// </summary>
+        /// <param name="searchPattern">MATCH Pattern to compare Variables</param>
+        /// <param name="currentCondition">WHERE Condition to compare Variables</param>
+        /// <exception cref="Exception">When WHERE has a Variable which was not defined in MATCH</exception>
         public void CompareConditionVariableWithPattern(
-            Pattern pattern, Condition condition)
+            Pattern searchPattern, Condition currentCondition)
         {
             // check if condition has variable
-            if (!string.IsNullOrEmpty(condition.Variable) &&
-                condition.Variable != pattern.Start.Variable &&
-                condition.Variable != pattern.Goal?.Variable &&
-                condition.Variable != pattern.Relation?.Variable)
+            if (!string.IsNullOrEmpty(currentCondition.Variable) &&
+                currentCondition.Variable != searchPattern.Start.Variable &&
+                currentCondition.Variable != searchPattern.Goal?.Variable &&
+                currentCondition.Variable != searchPattern.Relation?.Variable)
             {
                 throw new Exception(
-                    $"WHERE Variable '{condition.Variable}' NOT in MATCH");
+                    $"WHERE Variable '{currentCondition.Variable}' NOT in MATCH");
             }
 
-
             // Linken Teilbaum prüfen
-            if (condition.Left != null)
+            if (currentCondition.Left != null)
             {
-                CompareConditionVariableWithPattern(pattern, condition.Left);
+                CompareConditionVariableWithPattern(searchPattern, currentCondition.Left);
             }
 
             // Rechten Teilbaum prüfen
-            if (condition.Right != null)
+            if (currentCondition.Right != null)
             {
-                CompareConditionVariableWithPattern(pattern, condition.Right);
+                CompareConditionVariableWithPattern(searchPattern, currentCondition.Right);
             }
         }
 
-        public void CompareVariablesInPattern(Pattern pattern)
+        /// <summary>
+        /// Checks if a Variable is used more than once in MATCH Pattern.
+        /// Also checks for not supported form of the Pattern.
+        /// </summary>
+        /// <param name="searchPattern">MATCH Pattern to check</param>
+        /// <exception cref="Exception">MATCH Pattern is not supported or contains multiples of the same Variable</exception>
+        public void CompareVariablesInPattern(Pattern searchPattern)
         {
             // check if a variable in pattern is used more than once
-            if ((pattern.Start.Variable == pattern.Goal?.Variable && !string.IsNullOrEmpty(pattern.Goal?.Variable)) ||
-                (pattern.Start.Variable == pattern.Relation?.Variable && !string.IsNullOrEmpty(pattern.Relation?.Variable)) ||
-                (pattern.Goal?.Variable == pattern.Relation?.Variable && !string.IsNullOrEmpty(pattern.Goal?.Variable)))
+            if ((searchPattern.Start.Variable == searchPattern.Goal?.Variable && !string.IsNullOrEmpty(searchPattern.Goal?.Variable)) ||
+                (searchPattern.Start.Variable == searchPattern.Relation?.Variable && !string.IsNullOrEmpty(searchPattern.Relation?.Variable)) ||
+                (searchPattern.Goal?.Variable == searchPattern.Relation?.Variable && !string.IsNullOrEmpty(searchPattern.Goal?.Variable)))
             {
                 throw new Exception(
                     "MATCH Variable defined more than once");
             }
             // check if patternform is not accepted
-            if ((pattern.Goal == null && pattern.Relation != null) ||
-                (pattern.Goal != null && pattern.Relation == null))
+            if ((searchPattern.Goal == null && searchPattern.Relation != null) ||
+                (searchPattern.Goal != null && searchPattern.Relation == null))
             {
                 throw new Exception(
                     "Not supported MATCH Form");
@@ -248,15 +264,15 @@ namespace Cypher
         /// Contains Engine steps before graph is needed.
         /// InputQuery -> Parser -> ASTTree -> ConvertAST -> ThrowExceptions
         /// </summary>
-        /// <param name="query">User Input</param>
+        /// <param name="query">User-Input</param>
         public void PrepareExecute(string query)
         {
-            Cypher.ParseTree pt = new Cypher.ParseTree(query);
-            Cypher.ASTRoot root = pt.GetTypedTree();
+            ParseTree pt = new ParseTree(query);
+            ASTRoot root = pt.GetTypedTree();
             // ASTRoot Evaluation ////////////////////////////////
-            Cypher.MatchASTNode parsePattern = root.Match;
-            Cypher.ExpressionASTNode? parseCondition = root.Match.Where;
-            Cypher.ReturnASTNode parseReturns = root.Return;
+            MatchASTNode parsePattern = root.Match;
+            ExpressionASTNode? parseCondition = root.Match.Where;
+            ReturnASTNode parseReturns = root.Return;
             // check if where exists
             whereExists = parseCondition is not null;
             // Convert from Parser ///////////////////////////////
@@ -279,7 +295,7 @@ namespace Cypher
             CompareVariablesInPattern(pattern);
         }
         /// <summary>
-        /// Gathers QueryResult tables for each Graph in graphs
+        /// Gathers QueryResult tables for each graph in graphs
         /// Applies MATCH, WHERE and RETURN functions.
         /// </summary>
         /// <param name="graphs">Graphs to search in</param>
@@ -300,7 +316,7 @@ namespace Cypher
                 }
                 // RETURN
                 qr = ExecuteReturn(foundPatterns, returns);
-                qr.graphName = graph.Name;
+                qr.GraphName = graph.Name;
                 result.Add(qr);
             }
             return result;
@@ -308,6 +324,8 @@ namespace Cypher
         /// <summary>
         /// Combines PrepareExecute() and ExecuteQuery() in one function.
         /// </summary>
+        /// <param name="graphs">Used for ExecuteQuery()</param>
+        /// <param name="query">Used for PrepareExecute()</param>
         public List<QueryResult> FullExecute(List<Graph> graphs, string query)
         {
             PrepareExecute(query);

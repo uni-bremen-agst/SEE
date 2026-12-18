@@ -1,8 +1,9 @@
 
 using NUnit.Framework;
-using Cypher;
 using System.Collections.Generic;
+
 using SEE.Graphs;
+using SEE.Tools.CypherQueryEngine;
 
 namespace SEE.Utils
 {
@@ -256,7 +257,7 @@ namespace SEE.Utils
             Assert.AreEqual("n", result.Columns[0]);
             Assert.AreEqual(1, result.Rows.Count);
             Assert.AreSame(node, result.Rows[0][0]);
-            Assert.IsTrue(result.graphElementsInTable.Contains(node));
+            Assert.IsTrue(result.GraphElementsInTable.Contains(node));
         }
         [Test]
         public void ExecuteReturn_Property_ReturnsPropertyValue()

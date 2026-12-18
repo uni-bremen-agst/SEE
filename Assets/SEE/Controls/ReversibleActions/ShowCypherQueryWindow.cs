@@ -20,7 +20,6 @@ namespace SEE.Controls.Actions
         {
             if (SEEInput.OpenCypherQuerysView())
             {
-
                 WindowSpace manager = WindowSpaceManager.WindowSpaceOfLocalPlayer;
 
                 if (manager.Windows.OfType<CypherQueryWindow>().FirstOrDefault() is { } cypherqueryWindow)

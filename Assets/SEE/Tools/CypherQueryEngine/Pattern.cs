@@ -1,11 +1,12 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
-    /// Describes the given MATCH Pattern from the User-Input.
+    /// Describes the given MATCH Pattern from the parsed User-Input.
+    /// It is essentially an easy to use Datastructure made from the Parser Output.
     /// Could be replaced with MatchASTNode directly from Parser.
     /// </summary>
     public class Pattern
@@ -21,7 +22,13 @@ namespace Cypher
             Goal = goal;
         }
     }
-
+    /// <summary>
+    /// A node in Cypher can have the following form:
+    /// ()
+    /// (Variable)
+    /// (Variable:Type)
+    /// This class allows construction of all of them for the Pattern.
+    /// </summary>
     public class PatternNode
     {
         public string? Variable { get; set; }
@@ -34,6 +41,13 @@ namespace Cypher
         }
     }
 
+    /// <summary>
+    /// An edge in Cypher can have the following form:
+    /// --[]--
+    /// --[Variable]--
+    /// --[Variable:Type]--
+    /// This class allows construction of all of them for the Pattern.
+    /// </summary>
     public class PatternEdge
     {
         public string? Variable { get; set; }

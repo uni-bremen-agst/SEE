@@ -1,11 +1,11 @@
-using System.Numerics;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
+using System.Numerics;
 
 using UnityEngine;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// Converts the Output of the Parser (ASTTree) into usable input for the Main Engine (QueryExecutor).
@@ -15,7 +15,7 @@ namespace Cypher
         /// <summary>
         /// Converts from Parser NodeASTNode to PatternNode.
         /// </summary>
-        public static PatternNode ConvertNode(Cypher.NodeASTNode node)
+        public static PatternNode ConvertNode(NodeASTNode node)
         {
             string? v = node.Variable;
             string? l = node.Label;
@@ -25,7 +25,7 @@ namespace Cypher
         /// <summary>
         /// Converts from Parser EdgeASTNode to PatternEdge.
         /// </summary>
-        public static PatternEdge ConvertEdge(Cypher.EdgeASTNode edge)
+        public static PatternEdge ConvertEdge(EdgeASTNode edge)
         {
             string? v = edge.Variable;
             string? l = edge.Label;
@@ -37,14 +37,14 @@ namespace Cypher
         /// Converts from Parser MatchASTNode to a usable MATCH Pattern.
         /// </summary>
         /// <exception cref="NotSupportedException"></exception>
-        public static Pattern ConvertPattern(Cypher.MatchASTNode match)
+        public static Pattern ConvertPattern(MatchASTNode match)
         {
             if (match.PatternList.Count != 1)
             {
                 throw new NotSupportedException(
                     "Only one MATCH pattern is currently supported.");
             }
-            Cypher.PatternASTNode p = match.PatternList[0];
+            PatternASTNode p = match.PatternList[0];
 
             PatternNode? start = null;
             PatternNode? goal = null;
@@ -54,19 +54,19 @@ namespace Cypher
             // Startnode
             // Goalnode
             // Edgenode
-            foreach (Cypher.AttributableASTNode node in p.Pattern)
+            foreach (AttributableASTNode node in p.Pattern)
             {
                 switch (node)
                 {
-                    case Cypher.NodeASTNode n when start == null:
+                    case NodeASTNode n when start == null:
                         start = ConvertNode(n);
                         break;
 
-                    case Cypher.NodeASTNode n when goal == null:
+                    case NodeASTNode n when goal == null:
                         goal = ConvertNode(n);
                         break;
 
-                    case Cypher.EdgeASTNode e when relation == null:
+                    case EdgeASTNode e when relation == null:
                         relation = ConvertEdge(e);
                         break;
 
@@ -87,7 +87,7 @@ namespace Cypher
         /// ExpressionASTNode and Condition are both nested trees.
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
-        public static Condition ConvertCondition(Cypher.ExpressionASTNode expr)
+        public static Condition ConvertCondition(ExpressionASTNode expr)
         {
             // Vergleich oder logischer Operator
             if (expr.Operator != null)
@@ -148,10 +148,10 @@ namespace Cypher
         /// <summary>
         /// Converts from Parser ReturnASTNode to a usable RETURN ReturnRequest.
         /// </summary>
-        public static ReturnRequest ConvertReturn(Cypher.ReturnASTNode ret)
+        public static ReturnRequest ConvertReturn(ReturnASTNode ret)
         {
             List<ReturnColumn> columns = new();
-            foreach (Cypher.ReturnItemASTNode item in ret.ReturnItems)
+            foreach (ReturnItemASTNode item in ret.ReturnItems)
             {
                 columns.Add(ConvertReturnColumn(item));
             }
@@ -163,9 +163,9 @@ namespace Cypher
         /// </summary>
         /// <exception cref="NotSupportedException"></exception>
         /// <exception cref="InvalidOperationException"></exception>
-        public static ReturnColumn ConvertReturnColumn(Cypher.ReturnItemASTNode item)
+        public static ReturnColumn ConvertReturnColumn(ReturnItemASTNode item)
         {
-            Cypher.ExpressionASTNode expr = item.Expression;
+            ExpressionASTNode expr = item.Expression;
             if (expr.Operator == null)
             {
                 // RETURN variable

@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
+
 using SEE.Graphs;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// The abstract node type every concrete node.

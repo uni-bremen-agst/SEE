@@ -1,10 +1,10 @@
 using Antlr4.Runtime;
+using static Antlr4.Runtime.Atn.SemanticContext;
 using Antlr4.Runtime.Tree;
 using System;
 using System.Diagnostics;
-using static Antlr4.Runtime.Atn.SemanticContext;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     public class ParseTree
     {

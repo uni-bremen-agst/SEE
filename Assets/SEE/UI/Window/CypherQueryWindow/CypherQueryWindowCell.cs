@@ -1,25 +1,20 @@
-//using Michsky.UI.ModernUIPack;
-using SEE.Utils;
-using SEE.Controls;
-using SEE.Graphs;
-using SEE.GraphElementRefs;
-
+using HighlightPlus;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UnityEngine;
-using SEE;
-using SEE.Game.City;
-using SEE.Game;
-using SEE.Extensions;
-
-//using SEE.GO;
-
 using TMPro;
+using UnityEngine;
 using UnityEngine.UI;
-using Cypher;
 
-using HighlightPlus;
+using SEE;
+using SEE.Controls;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.Graphs;
+using SEE.GraphElementRefs;
+using SEE.Tools.CypherQueryEngine;
+using SEE.Utils;
 
 namespace SEE.UI.Window.CypherQueryWindow
 {

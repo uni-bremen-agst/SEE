@@ -1,13 +1,13 @@
-using System.Security.AccessControl;
-using System.Xml;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
+using System.Security.AccessControl;
+using System.Xml;
 using UnityEngine;
 
 using SEE.Graphs;
 
-namespace Cypher
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// WHERE Condition

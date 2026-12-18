@@ -1,27 +1,22 @@
-
-//using Michsky.UI.ModernUIPack;
-using SEE.Utils;
-using SEE.Controls;
-using SEE.Graphs;
-using SEE.GraphElementRefs;
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using TMPro;
 using UnityEngine;
-using SEE;
-using SEE.Game.City;
-using SEE.Game;
-using SEE.Extensions;
+using UnityEngine.UI;
 
+using SEE;
+using SEE.Controls;
 using SEE.Controls.KeyActions;
 using SEE.Controls.Players;
-
-//using SEE.GO;
-
-using TMPro;
-using UnityEngine.UI;
-using Cypher;
+using SEE.Extensions;
+using SEE.Game;
+using SEE.Game.City;
+using SEE.Graphs;
+using SEE.GraphElementRefs;
+using SEE.Tools.CypherQueryEngine;
+using SEE.Utils;
 
 namespace SEE.UI.Window.CypherQueryWindow
 {
@@ -35,7 +30,7 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// List that stores all QueryResults of ExecuteQuery().
         /// Is needed for the output and its visualisation.
         /// </summary>
-        private List<Cypher.QueryResult> allQueryResults = new();
+        private List<QueryResult> allQueryResults = new();
 
         /// <summary>
         /// List that stores all graphs in the current scene.
@@ -47,14 +42,14 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// List that contains all GraphElements in allQueryResults.
         /// Used for highlight and dehighlight.
         /// </summary>
-        HashSet<GraphElement> foundGraphElementList = new();
+        private HashSet<GraphElement> foundGraphElementList = new();
 
         /// <summary>
         /// Pairs foundGraphElementList with References to GameObjects
         /// </summary>
-        Dictionary<GraphElement, GraphElementRef> refs = new();
+        private Dictionary<GraphElement, GraphElementRef> refs = new();
 
-        String helpText =
+        private String helpText =
             "Help:\n" +
             "Jede Abfrage braucht eine MATCH und RETURN Klausel.\n"+
             "-- MATCH Beispiele: --\n"+
@@ -207,9 +202,11 @@ namespace SEE.UI.Window.CypherQueryWindow
             foreach (SEECity city in cities)
             {
                 Graph graph = city.LoadedGraph;
-                if (graph is null) {continue;}
+                if (graph is null)
+                {
+                    continue;
+                }
                 allLoadedGraphs.Add(graph);
-
                 foreach (NodeRef nodeRef in city.GetComponentsInChildren<NodeRef>())
                 {
                     if (nodeRef.Value is not null) {refs[nodeRef.Value] = nodeRef;}
@@ -229,10 +226,10 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
 
             // ENGINE
-            allQueryResults = new Cypher.QueryExecutor().FullExecute(allLoadedGraphs, queryInput.text);
+            allQueryResults = new QueryExecutor().FullExecute(allLoadedGraphs, queryInput.text);
 
             // RESULT OUTPUT
-            foreach (Cypher.QueryResult qr in allQueryResults)
+            foreach (QueryResult qr in allQueryResults)
             {
                 List<CypherQueryWindowRow> allGeneratedRows = new();
                 CypherQueryWindowRow row;
@@ -250,20 +247,16 @@ namespace SEE.UI.Window.CypherQueryWindow
                 {
                     SetRowWidths(maxWidths, generatedRow);
                 }
-
             }
-
             // HIGHLIGHT
-
             // Gather GraphElement Lists
-
             foundGraphElementList = new();
             foreach (QueryResult qr in allQueryResults)
             {
-                foundGraphElementList.UnionWith(qr.graphElementsInTable);
+                foundGraphElementList.UnionWith(qr.GraphElementsInTable);
             }
+            StringBuilder result = new();
 
-            String result = "";
             // Highlight all GraphElements in List
             int highlight_counter = 0;
             foreach (GraphElement element in foundGraphElementList)
@@ -272,34 +265,30 @@ namespace SEE.UI.Window.CypherQueryWindow
                 {
                     GameObject g = r.gameObject;
                     // highlight g
-
-                    //g.SetHighlight(true);
                     g.EnableGlowOutline();
                     highlight_counter += 1;
                 }
                 else
                 {
                     //write No Unity object for highlighting found
-                    result += $"{element.ToShortString()}: Failed to highlight.\n";
+                    result.AppendLine($"{element.ToShortString()}: Failed to highlight.");
                 }
             }
-            result += $"{highlight_counter} Objects successfully highlighted.\n";
-            //
-            outputText.text = result;
-
+            result.AppendLine($"{highlight_counter} Objects successfully highlighted.");
+            outputText.text = result.ToString();
         }
 
         private List<float> getMaxWidths(List<CypherQueryWindowRow> rows)
         {
             List<float> maxWidths = new();
             int countColumn = 0;
-            while (countColumn < rows[0].cells.Count())
+            while (countColumn < rows[0].Cells.Count())
             {
                 float maxWidth = 0;
                 int countRow = 0;
                 while (countRow < rows.Count())
                 {
-                    float pref = rows[countRow].cells[countColumn].PreferredWidth;
+                    float pref = rows[countRow].Cells[countColumn].PreferredWidth;
                     if (maxWidth < pref){maxWidth = pref;}
                     countRow += 1;
                 }
@@ -312,18 +301,17 @@ namespace SEE.UI.Window.CypherQueryWindow
         private void SetRowWidths(List<float> maxWidths, CypherQueryWindowRow row)
         {
             int i = 0;
-            while (i < row.cells.Count())
+            while (i < row.Cells.Count())
             {
-                row.cells[i].SetWidth(maxWidths[i] + 10);
+                row.Cells[i].SetWidth(maxWidths[i] + 10);
                 i += 1;
             }
         }
 
-
         /// <summary>
         /// Adds the header of a query result.
         /// </summary>
-        private CypherQueryWindowRow AddResultHeader(Cypher.QueryResult qr)
+        private CypherQueryWindowRow AddResultHeader(QueryResult qr)
         {
             GameObject titleObject = PrefabInstantiator.InstantiatePrefab(
                 resultTitlePrefab,
@@ -332,7 +320,7 @@ namespace SEE.UI.Window.CypherQueryWindow
             );
 
             TMP_Text title = titleObject.MustGetComponent<TMP_Text>();
-            title.text = "Graph Name: " + qr.graphName;
+            title.text = "Graph Name: " + qr.GraphName;
 
             return AddHeaderRow(qr.Columns);
         }
@@ -414,18 +402,11 @@ namespace SEE.UI.Window.CypherQueryWindow
 
             // reset Window Text
             outputText.text = helpText;
-
         }
-
         #region BaseWindow
         public override void RebuildLayout()
         {
             // Nothing needs to be done.
-        }
-
-        public override WindowValues ToValueObject()
-        {
-            return new WindowValues(Title, gameObject.name);
         }
 
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
@@ -437,9 +418,7 @@ namespace SEE.UI.Window.CypherQueryWindow
         {
             Title = valueObject.Title;
         }
-
         #endregion
-
         #region TestGraph
         /// <summary>
         /// Constructs a Graph that is mainly used for testing.
@@ -497,13 +476,9 @@ namespace SEE.UI.Window.CypherQueryWindow
             graph.AddEdge(n2, n3, "use");
 
             graph.AddEdge(n3, n1, "call");
-
             result.Add(graph);
 
-
-
             graph = new("TESTPATH", "Test Graph 2");
-
             Node n4 = new()
             {
                 ID = "n4",
