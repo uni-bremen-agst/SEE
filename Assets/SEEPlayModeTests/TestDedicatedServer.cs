@@ -21,6 +21,10 @@ using SEE.Extensions;
 using SEE.Game.Drawable.MindMap;
 using SEE.Game.Drawable.StickyNote;
 using SEE.Game.Drawable.Text;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using SEE.Game.Drawable.ActionHelpers;
 
 namespace SEE.Net
 {
@@ -560,6 +564,185 @@ namespace SEE.Net
                 holder.OrderInLayer = previousOrder;
                 ValueHolder.MaxOrderInLayer = previousMaxOrder;
             }
+        }
+
+        /// <summary>
+        /// Verifies that a web image downloaded after synchronization is only visible on its associated page.
+        /// Replays the serialized actions of a joining client and delays the HTTP response until the page
+        /// state has been applied. The HTTP server is confined to the local machine.
+        /// </summary>
+        /// <returns>An enumerator waiting for server startup, image removal and download completion.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator TestWebImagePageSynchronization()
+        {
+            yield return AssertServerReady();
+            GameObject surface = GameObject.FindGameObjectsWithTag(Tags.Drawable)
+                .FirstOrDefault(candidate => candidate.GetComponent<DrawableHolder>() != null
+                    && !GameFinder.IsStickyNote(candidate)
+                    && DrawableConfigManager.GetDrawableConfig(candidate).GetAllDrawableTypes().Count == 0);
+            Assert.That(surface != null, Is.True, "No empty initialized whiteboard was found.");
+            DrawableHolder holder = surface.GetComponent<DrawableHolder>();
+            int previousPage = holder.CurrentPage;
+            int previousPageCount = holder.MaxPageSize;
+            int previousOrder = holder.OrderInLayer;
+            int previousMaxOrder = ValueHolder.MaxOrderInLayer;
+            string id = ValueHolder.ImagePrefix + System.Guid.NewGuid().ToString("N");
+            string fileName = id + ".png";
+            string imagePath = ValueHolder.ImagePath + fileName;
+            Assert.That(File.Exists(imagePath), Is.False);
+            Texture2D texture = new(2, 2, TextureFormat.RGBA32, false);
+            TcpListener listener = new(IPAddress.Loopback, 0);
+            TcpClient client = null;
+            DownloadImage download = null;
+
+            try
+            {
+                Color32[] pixels =
+                {
+                    new(255, 0, 0, 255), new(0, 255, 0, 255), new(0, 0, 255, 255), new(255, 255, 255, 255)
+                };
+                texture.SetPixels32(pixels);
+                texture.Apply();
+                byte[] data = texture.EncodeToPNG();
+
+                listener.Start();
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                string url = $"http://127.0.0.1:{port}/image.png";
+                holder.MaxPageSize = 3;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 1, true);
+                ImageConf config = new()
+                {
+                    ID = id,
+                    Path = fileName,
+                    URL = url,
+                    FileData = data,
+                    Position = Vector3.zero,
+                    EulerAngles = Vector3.zero,
+                    Scale = Vector3.one,
+                    OrderInLayer = 1,
+                    AssociatedPage = 0,
+                    ImageColor = Color.white
+                };
+                GameObject image = GameImage.RePlaceImage(surface, config);
+                // The original image creation action stores the URL separately.
+                image.GetComponent<ImageValueHolder>().URL = url;
+                Assert.That(image.activeSelf, Is.False);
+                AbstractNetAction[] actions = DrawableSynchronizer.CreateSurfaceActions(surface)
+                    .Select(action => ActionSerializer.Deserialize(ActionSerializer.Serialize(action))).ToArray();
+                Assert.That(actions.Length, Is.EqualTo(2));
+                Assert.That(actions[0], Is.TypeOf<AddImageNetAction>());
+                Assert.That(actions[1], Is.TypeOf<SynchronizeSurface>());
+                AddImageNetAction imageAction = (AddImageNetAction)actions[0];
+                Assert.That(imageAction.Web, Is.True);
+                Assert.That(imageAction.Conf.FileData, Is.Empty);
+
+                DestroyTestImage(image);
+                yield return null;
+                Assert.That(GameFinder.FindAttachedOrLocalDescendant(surface, id), Is.Null);
+                File.Delete(imagePath);
+                Assert.That(File.Exists(imageAction.Conf.Path), Is.False);
+
+                holder.MaxPageSize = 1;
+                GameDrawablePageManager.ChangeCurrentPage(surface, 0, true);
+                imageAction.ExecuteOnClient();
+                download = surface.GetComponent<DownloadImage>();
+                Assert.That(download != null, Is.True, "The image restoration did not start a download.");
+                Assert.That(download.GetTexture(), Is.Null);
+
+                actions[1].ExecuteOnClient();
+                Assert.That(holder.CurrentPage, Is.EqualTo(1));
+                Assert.That(holder.MaxPageSize, Is.EqualTo(3));
+                Assert.That(GameFinder.FindAttachedOrLocalDescendant(surface, id), Is.Null);
+
+                // Do not respond to the image request until synchronization has applied the page state.
+                float deadline = Time.realtimeSinceStartup + 10f;
+                while (Time.realtimeSinceStartup < deadline && !listener.Pending())
+                {
+                    yield return null;
+                }
+                Assert.That(listener.Pending(), Is.True, "The local HTTP server did not receive a connection.");
+                client = listener.AcceptTcpClient();
+                NetworkStream stream = client.GetStream();
+                yield return RespondToImageRequest(stream, data);
+
+                deadline = Time.realtimeSinceStartup + 10f;
+                image = GameFinder.FindAttachedOrLocalDescendant(surface, id);
+                while (Time.realtimeSinceStartup < deadline && image == null)
+                {
+                    yield return null;
+                    image = GameFinder.FindAttachedOrLocalDescendant(surface, id);
+                }
+                Assert.That(image != null, Is.True, "The downloaded web image was not restored.");
+                ImageConf restored = ImageConf.GetImageConf(image);
+                Assert.That(restored.AssociatedPage, Is.Zero);
+                Assert.That(restored.FileData, Is.Not.Empty);
+                Assert.That(File.ReadAllBytes(imagePath), Is.EqualTo(restored.FileData));
+                Sprite sprite = image.GetComponent<UnityEngine.UI.Image>().sprite;
+                Assert.That(sprite != null, Is.True);
+                Assert.That(sprite.texture.width, Is.EqualTo(2));
+                Assert.That(sprite.texture.height, Is.EqualTo(2));
+                Assert.That(sprite.texture.GetPixels32(), Is.EqualTo(pixels));
+                Assert.That(holder.CurrentPage, Is.EqualTo(1));
+                Assert.That(holder.MaxPageSize, Is.EqualTo(3));
+                Assert.That(image.activeSelf, Is.False, "The web image is visible on the wrong page.");
+
+                GameDrawablePageManager.ChangeCurrentPage(surface, 0);
+                Assert.That(image.activeSelf, Is.True);
+                GameDrawablePageManager.ChangeCurrentPage(surface, 2);
+                Assert.That(image.activeSelf, Is.False);
+            }
+            finally
+            {
+                if (download != null)
+                {
+                    Object.Destroy(download);
+                }
+                client?.Dispose();
+                listener.Stop();
+                DestroyTestImage(GameFinder.FindAttachedOrLocalDescendant(surface, id));
+                Object.Destroy(texture);
+                File.Delete(imagePath);
+                holder.MaxPageSize = previousPageCount;
+                holder.CurrentPage = previousPage;
+                holder.OrderInLayer = previousOrder;
+                ValueHolder.MaxOrderInLayer = previousMaxOrder;
+            }
+        }
+
+        /// <summary>
+        /// Waits for the local HTTP image request and sends the PNG response.
+        /// Does not block the Unity main thread while waiting for request data.
+        /// </summary>
+        /// <param name="stream">The network stream of the accepted local client connection.</param>
+        /// <param name="data">The PNG image data to send in the response.</param>
+        /// <returns>An enumerator waiting for the HTTP request headers.</returns>
+        private static IEnumerator RespondToImageRequest(NetworkStream stream, byte[] data)
+        {
+            byte[] buffer = new byte[4096];
+            StringBuilder request = new();
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline && !request.ToString().Contains("\r\n\r\n"))
+            {
+                if (stream.DataAvailable)
+                {
+                    int count = stream.Read(buffer, 0, buffer.Length);
+                    request.Append(Encoding.ASCII.GetString(buffer, 0, count));
+                }
+                else
+                {
+                    yield return null;
+                }
+            }
+
+            Assert.That(request.ToString(), Does.StartWith("GET /image.png HTTP/"));
+            Assert.That(request.ToString(), Does.Contain("\r\n\r\n"), "The HTTP request is incomplete.");
+            string header =
+                $"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {data.Length}\r\n"
+                + "Connection: close\r\n\r\n";
+            byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+            stream.WriteTimeout = 1000;
+            stream.Write(headerBytes, 0, headerBytes.Length);
+            stream.Write(data, 0, data.Length);
         }
 
         /// <summary>
