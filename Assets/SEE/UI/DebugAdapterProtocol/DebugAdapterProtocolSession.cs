@@ -391,13 +391,24 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <returns>Whether the creation was successful.</returns>
         private bool CreateAdapterProcess()
         {
+            string executable = Adapter.AdapterExecutablePath();
+            if (executable == null)
+            {
+                string missing = $"The debug adapter '{Adapter.AdapterFileName}' was found neither in "
+                                 + $"{Adapter.AdapterWorkingDirectory} nor on PATH.";
+                ConsoleWindow.AddMessage(missing + "\n", "Adapter", "Error");
+                Debug.LogWarning(missing);
+                return false;
+            }
+            string workingDirectory = Adapter.AdapterProcessDirectory(executable);
             adapterProcess = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = Adapter.AdapterFileName,
+                    // The full path: Mono does not look for a bare name in the working directory.
+                    FileName = executable,
                     Arguments = Adapter.AdapterArguments,
-                    WorkingDirectory = Adapter.AdapterWorkingDirectory,
+                    WorkingDirectory = workingDirectory,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardInput = true,
@@ -424,7 +435,7 @@ namespace SEE.UI.DebugAdapterProtocol
             try
             {
                 // working directory needs to be set manually so that executables can be found at relative paths
-                Directory.SetCurrentDirectory(Adapter.AdapterWorkingDirectory);
+                Directory.SetCurrentDirectory(workingDirectory);
                 if (!adapterProcess.Start())
                 {
                     adapterProcess = null;

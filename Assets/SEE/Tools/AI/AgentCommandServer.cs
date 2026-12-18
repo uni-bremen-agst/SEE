@@ -351,10 +351,15 @@ namespace SEE.Tools.AI
                     // The request timed out and was answered with a failure; do not run it now.
                     continue;
                 }
+                // These wait for the user; the request thread waits until the answer is set.
                 if ((string)pending.Request["tool"] == "confirm_run")
                 {
-                    // Waits for the user; the request thread waits until the answer is set.
                     ConfirmRunAsync(pending).Forget();
+                    continue;
+                }
+                if ((string)pending.Request["tool"] == "debug_start")
+                {
+                    DebugStartAsync(pending).Forget();
                     continue;
                 }
                 try
@@ -434,6 +439,47 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// The command <c>debug_start</c>: starts a debug session once the user has allowed it
+        /// (see <see cref="AgentDebugger.StartAsync"/>) and sets the answer of <paramref name="pending"/>.
+        /// </summary>
+        /// <param name="pending">The command, already claimed by the main thread.</param>
+        private async UniTaskVoid DebugStartAsync(PendingCommand pending)
+        {
+            try
+            {
+                JObject args = pending.Request["args"] as JObject ?? new();
+                JObject response = await Debugger.StartAsync(StringArgument(args, "adapter"), StringArgument(args, "program"),
+                                                             StringArgument(args, "cwd"), StringListArgument(args, "args"),
+                                                             BoolArgument(args, "stop_at_entry") ?? false);
+                bool started = (bool?)response["ok"] ?? false;
+                string message = (string)response["message"] ?? "";
+                Debug.Log($"[{nameof(AgentCommandServer)}] debug_start {args.ToString(Newtonsoft.Json.Formatting.None)} -> "
+                          + $"{(started ? "OK" : "FAILED")}: {message}\n");
+                if (ShowNotifications)
+                {
+                    if (started)
+                    {
+                        ShowNotification.Info("Agent: debug_start", message, log: false);
+                    }
+                    else
+                    {
+                        ShowNotification.Warn("Agent: debug_start failed", message, log: false);
+                    }
+                }
+                pending.Response = response;
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                pending.Response = Error($"debug_start failed, the program was not started: {e.Message}");
+            }
+            finally
+            {
+                pending.Done.Set();
+            }
+        }
+
+        /// <summary>
         /// Reads the <c>probes</c> argument of <c>confirm_run</c>: a list of
         /// <c>{file, line, expressions}</c>; a missing argument is an empty list.
         /// </summary>
@@ -497,6 +543,7 @@ namespace SEE.Tools.AI
                 "debug_status" => Debugger.Status(BoolArgument(args, "focus") ?? false),
                 "set_breakpoint" => Debugger.SetBreakpoint(StringArgument(args, "file"), IntArgument(args, "line"), add: true),
                 "remove_breakpoint" => Debugger.SetBreakpoint(StringArgument(args, "file"), IntArgument(args, "line"), add: false),
+                "debug_install_adapter" => Debugger.InstallAdapter(),
                 "debug_continue" => Debugger.Continue(),
                 "debug_step" => Debugger.Step(StringArgument(args, "kind")),
                 "debug_stack" => Debugger.Stack(IntArgument(args, "limit") ?? 20),

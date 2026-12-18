@@ -15,13 +15,15 @@ namespace SEE.Tools.AI
 {
     /// <summary>
     /// Asks the user in SEE whether a program that an AI agent wants to start may run, for the
-    /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>).
+    /// <c>confirm_run</c> command of <see cref="AgentCommandServer"/> (used by <c>probe_run</c>)
+    /// and for <c>debug_start</c>.
     ///
     /// The dialog shows the exact command, its working directory and all code the agent inserts
     /// into the program (the expressions of <c>probe_run</c>, with file and line), completely and,
     /// if needed, in a scroll view. It always warns that the program runs with the user's rights
     /// and can change any of the user's files. Parts of the command that often reach outside the
-    /// working directory are also shown in red (e.g. paths outside the working directory, "..",
+    /// working directory are also shown in red (e.g. paths outside the working directory and the
+    /// trusted paths, which for <c>debug_start</c> are the debugged program and its project, "..",
     /// environment variables, escape characters, git, shells, package managers, interpreters
     /// running inline code, and the operators that chain commands). The red marks are only a
     /// hint and cannot be complete: the user decides on the whole command.
@@ -158,10 +160,14 @@ namespace SEE.Tools.AI
         /// <param name="insertedCode">The code the agent inserts into the program, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer, including the time spent waiting
         /// for another dialog to close; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
+        /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
+        /// <param name="settings">Further settings the program is started with (e.g. environment
+        /// variables), as name and value, or null.</param>
         /// <returns>The answer.</returns>
         internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
                                                        string copyOf, IReadOnlyList<InsertedCode> insertedCode,
-                                                       int timeoutSeconds)
+                                                       int timeoutSeconds, IReadOnlyCollection<string> trusted = null,
+                                                       IReadOnlyList<(string name, string value)> settings = null)
         {
             timeoutSeconds = Math.Clamp(timeoutSeconds, 1, MaxTimeoutSeconds);
             using CancellationTokenSource stop = new();
@@ -196,7 +202,8 @@ namespace SEE.Tools.AI
                         }
                     }
                     ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(Configuration(
-                        Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows)),
+                        Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows,
+                                 trusted, settings)),
                         either.Token);
                     if (result == ConfirmResult.Confirmed)
                     {
@@ -239,6 +246,37 @@ namespace SEE.Tools.AI
             }
         }
 
+        /// <summary>
+        /// Lets <see cref="StopAll"/> cancel <paramref name="source"/> as well, until the result is
+        /// disposed: for another consent dialog that the agent asked for (e.g. the installation of the
+        /// debug adapter). Meanwhile <see cref="IsAsking"/> is true. Used on the main thread only.
+        /// </summary>
+        /// <param name="source">Cancels the other dialog.</param>
+        /// <returns>Ends the registration when disposed.</returns>
+        internal static IDisposable StopWith(CancellationTokenSource source)
+        {
+            open.Add(source);
+            return new Registration(() => open.Remove(source));
+        }
+
+        /// <summary>Runs an action once, when disposed.</summary>
+        private sealed class Registration : IDisposable
+        {
+            /// <summary>The action, or null once it has run.</summary>
+            private Action action;
+
+            /// <summary>Constructor.</summary>
+            /// <param name="action">The action to run when disposed.</param>
+            internal Registration(Action action) => this.action = action;
+
+            /// <summary>Runs the action unless it has run already.</summary>
+            public void Dispose()
+            {
+                action?.Invoke();
+                action = null;
+            }
+        }
+
         /// <summary>Whether SEE runs on Windows, where "/x" is usually an option and not a path.</summary>
         private static bool IsWindows => Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer;
 
@@ -250,24 +288,37 @@ namespace SEE.Tools.AI
         /// <param name="insertedCode">The code the agent inserts into the program, or null.</param>
         /// <param name="timeoutSeconds">The time limit for an answer.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
+        /// <param name="settings">Further settings the program is started with, as name and value, or null.</param>
         /// <returns>The rich text.</returns>
         internal static string Describe(string requestedBy, string command, string workingDirectory, string copyOf,
-                                        IReadOnlyList<InsertedCode> insertedCode, int timeoutSeconds, bool windows)
+                                        IReadOnlyList<InsertedCode> insertedCode, int timeoutSeconds, bool windows,
+                                        IReadOnlyCollection<string> trusted = null,
+                                        IReadOnlyList<(string name, string value)> settings = null)
         {
             bool hasCode = insertedCode != null && insertedCode.Any(code => code.Expressions.Count > 0);
             StringBuilder text = new();
             text.Append("The AI agent (").Append(Plain(requestedBy)).Append(") wants to run ")
                 .Append(hasCode ? "this command and the probes it inserts" : "this command").Append(".\n")
                 .Append($"<color={warningColor}><b>They run with your user rights: they can read, change or delete "
-                        + "any of your files, not only the copy, and use the network. Click Run only if you "
-                        + "understand all of it.</b></color>\n\n");
-            string highlighted = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts);
-            text.Append(Summary(command, insertedCode, redParts)).Append("\n\n")
+                        + "any of your files" + (string.IsNullOrEmpty(copyOf) ? "" : ", not only the copy,")
+                        + " and use the network. Click Run only if you understand all of it.</b></color>\n\n");
+            string highlighted = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts, trusted);
+            text.Append(Summary(command, insertedCode, redParts, copyOf)).Append("\n\n")
                 .Append("Command:\n<b>").Append(highlighted)
                 .Append("</b>\n\nin ").Append(Plain(Visible(workingDirectory ?? "")));
             if (!string.IsNullOrEmpty(copyOf))
             {
                 text.Append("\n(a disposable copy of ").Append(Plain(Visible(copyOf))).Append(')');
+            }
+            if (settings is { Count: > 0 })
+            {
+                text.Append("\n\nwith these settings:");
+                foreach ((string name, string value) in settings)
+                {
+                    text.Append("\n    ").Append(Plain(Visible(name))).Append(": <b>").Append(Plain(Visible(value ?? "")))
+                        .Append("</b>");
+                }
             }
             if (hasCode)
             {
@@ -299,8 +350,10 @@ namespace SEE.Tools.AI
         /// <param name="command">The command.</param>
         /// <param name="insertedCode">The inserted code, or null.</param>
         /// <param name="redParts">The red parts of the command (see <see cref="HighlightRedParts"/>).</param>
+        /// <param name="copyOf">The project folder the command's folder is a copy of, or null.</param>
         /// <returns>The rich text of the summary.</returns>
-        internal static string Summary(string command, IReadOnlyList<InsertedCode> insertedCode, IReadOnlyList<string> redParts)
+        internal static string Summary(string command, IReadOnlyList<InsertedCode> insertedCode,
+                                       IReadOnlyList<string> redParts, string copyOf = null)
         {
             int length = (command ?? "").Length;
             StringBuilder text = new($"<b>In short:</b> a command of {length} character{(length == 1 ? "" : "s")}");
@@ -322,8 +375,9 @@ namespace SEE.Tools.AI
                 {
                     text.Append($" and {distinct.Count - maxListedRedParts} more");
                 }
-                text.Append($". <color={riskColor}>Red</color> marks parts that often reach outside the copy; parts "
-                            + "that are not red are not necessarily safe.");
+                text.Append($". <color={riskColor}>Red</color> marks parts that often reach outside "
+                            + (string.IsNullOrEmpty(copyOf) ? "its folder" : "the copy")
+                            + "; parts that are not red are not necessarily safe.");
             }
             return text.ToString();
         }
@@ -381,10 +435,12 @@ namespace SEE.Tools.AI
         /// <param name="workingDirectory">The folder the command runs in; paths inside it are not risky.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <param name="risky">Whether any part is red.</param>
+        /// <param name="trusted">Further files and folders whose paths are not risky, or null.</param>
         /// <returns>The rich text; everything but the color tags is shown literally.</returns>
-        internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky)
+        internal static string Highlight(string command, string workingDirectory, bool windows, out bool risky,
+                                         IReadOnlyCollection<string> trusted = null)
         {
-            string result = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts);
+            string result = HighlightRedParts(command, workingDirectory, windows, out List<string> redParts, trusted);
             risky = redParts.Count > 0;
             return result;
         }
@@ -396,10 +452,16 @@ namespace SEE.Tools.AI
         /// <param name="workingDirectory">The folder the command runs in; paths inside it are not risky.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <param name="redParts">The parts shown in red, in their order, as shown (e.g. "[line break]").</param>
+        /// <param name="trusted">Further files and folders whose paths are not risky, or null.</param>
         /// <returns>The rich text; everything but the color tags is shown literally.</returns>
         internal static string HighlightRedParts(string command, string workingDirectory, bool windows,
-                                                 out List<string> redParts)
+                                                 out List<string> redParts, IReadOnlyCollection<string> trusted = null)
         {
+            List<string> safe = new() { workingDirectory };
+            if (trusted != null)
+            {
+                safe.AddRange(trusted);
+            }
             StringBuilder result = new();
             StringBuilder plain = new();
             redParts = new List<string>();
@@ -415,7 +477,7 @@ namespace SEE.Tools.AI
                 }
                 else if (match.Groups["word"].Success)
                 {
-                    isRisky = IsRiskyWord(match.Value, workingDirectory, windows)
+                    isRisky = IsRiskyWord(match.Value, safe, windows)
                         || (program == null && riskyPrograms.Contains(ProgramName(match.Value)))
                         || (program != null && interpreters.Contains(program) && inlineCodeOptions.Contains(match.Value));
                     program ??= ProgramName(match.Value);
@@ -456,13 +518,14 @@ namespace SEE.Tools.AI
         /// <summary>
         /// Whether <paramref name="word"/> (a part of a command without blanks, quotes or
         /// operators) is a risky program, contains an escape character or an environment variable,
-        /// or is a path that may lead outside <paramref name="workingDirectory"/>.
+        /// or is a path that may lead outside <paramref name="safe"/>.
         /// </summary>
         /// <param name="word">The word.</param>
-        /// <param name="workingDirectory">The folder the command runs in.</param>
+        /// <param name="safe">The folder the command runs in and the trusted files and folders;
+        /// null entries are ignored.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <returns>Whether the word is risky.</returns>
-        internal static bool IsRiskyWord(string word, string workingDirectory, bool windows)
+        internal static bool IsRiskyWord(string word, IReadOnlyCollection<string> safe, bool windows)
         {
             // A risky program also as an argument (e.g. of cmd /c); a path such as src/format is
             // checked as a path only, unless it is the command's program (see Highlight).
@@ -491,7 +554,7 @@ namespace SEE.Tools.AI
                 : new[] { word };
             foreach (string candidate in candidates)
             {
-                if (IsAbsolutePath(candidate, windows) && !IsInside(candidate, workingDirectory, windows))
+                if (IsAbsolutePath(candidate, windows) && !safe.Any(folder => IsInside(candidate, folder, windows)))
                 {
                     return true;
                 }

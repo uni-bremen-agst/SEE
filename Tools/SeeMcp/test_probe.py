@@ -384,6 +384,24 @@ class ParseTest(unittest.TestCase):
         collector.add_line("@@SEE-PROBE@@\t1")
         self.assertEqual((collector.total, list(collector.tail)), (0, []))
 
+    def test_last_hits_after_the_first_ones(self):
+        collector = probe.OutputCollector(self.PROBES, 3)
+        for n in range(1, 21):
+            collector.add_line(f"@@SEE-PROBE@@\t0\t{n}\t0")
+            self.assertEqual(collector.limit_reached.is_set(), n >= 3)
+        self.assertEqual([h["values"]["i"] for h in collector.hits], ["1", "2", "3"])
+        last = collector.last_hits()
+        self.assertEqual(len(last), probe.LAST_HITS)
+        self.assertEqual([h["seq"] for h in last], list(range(21 - probe.LAST_HITS, 21)))
+        self.assertEqual(last[-1], {"seq": 20, "file": "a.py", "line": 4, "values": {"i": "20", "total": "0"}})
+
+    def test_no_last_hits_below_the_limit(self):
+        hits, total, _ = probe.parse_hits("@@SEE-PROBE@@\t1\n" * 3, self.PROBES, 3)
+        collector = probe.OutputCollector(self.PROBES, 3)
+        for _ in range(3):
+            collector.add_line("@@SEE-PROBE@@\t1")
+        self.assertEqual((collector.last_hits(), collector.limit_reached.is_set()), ([], True))
+
     def test_collapse(self):
         self.assertEqual(probe.collapse(["a", "a", None, "b", "b", "a"]), ["a", "b", "a"])
 
@@ -396,6 +414,10 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
             stream.write(PROGRAM)
         self.command = f'"{sys.executable}" app.py'
+
+    def python(self, script):
+        """The command that runs script with Python on this runner."""
+        return f'"{sys.executable}" {script}'
 
     def tearDown(self):
         probe.remove_tree(self.folder)
@@ -811,8 +833,42 @@ class RunTest(unittest.TestCase):
         answer = probe.run_probes(self.arguments(command=f'"{sys.executable}" hot.py', max_hits=5,
                                                  probes=[{"file": "hot.py", "line": 2, "expressions": ["i"]}]), confirms_only)
         self.assertTrue(answer["ok"], answer["message"])
-        self.assertEqual((answer["hits_total"], len(answer["hits"])), (200000, 5))
+        self.assertEqual(len(answer["hits"]), 5)
         self.assertEqual(answer["hits"][-1]["values"], {"i": "4"})
+        self.assertGreaterEqual(answer["hits_total"], 5)
+        if answer["stopped_at_hit_limit"]:  # unless the loop ended before the kill took effect
+            self.assertIn("hit limit", answer["message"])
+
+    def test_hanging_program_is_stopped_at_the_hit_limit(self):
+        # Like the Vigenère demo: two calls end, the third loops forever.
+        with open(os.path.join(self.folder, "hang.py"), "w", encoding="utf-8") as stream:
+            stream.write(textwrap.dedent("""\
+                def extend(key, length):
+                    built = key
+                    while len(built) < length:
+                        built += key
+                    return built
+
+
+                for key in ["LEMON", "A", ""]:
+                    print(key, extend(key, 12))
+                print("done")
+                """))
+        started = time.monotonic()
+        answer = probe.run_probes(self.arguments(command=self.python("hang.py"), timeout_s=60, max_hits=20,
+                                                 probes=[{"file": "hang.py", "line": 4,
+                                                          "expressions": ["key", "len(built)"]}]), confirms_only)
+        self.assertLess(time.monotonic() - started, 30)  # not the timeout of 60 s
+        self.assertTrue(answer["ok"], answer["message"])
+        self.assertTrue(answer["stopped_at_hit_limit"])
+        self.assertFalse(answer["timed_out"])
+        self.assertIsNone(answer["exit_code"])
+        self.assertIn("hit limit max_hits=20", answer["message"])
+        self.assertEqual(len(answer["hits"]), 20)
+        # The first hits are the two calls that end; the last ones show where it hangs.
+        self.assertEqual(answer["hits"][0]["values"], {"key": "'LEMON'", "len(built)": "5"})
+        self.assertEqual(answer["last_hits"][-1]["values"], {"key": "''", "len(built)": "0"})
+        self.assertNotIn("done", answer["output_tail"])
 
     def test_timeout(self):
         with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
@@ -942,7 +998,7 @@ class RunTest(unittest.TestCase):
         confirmations = [args for tool, args in see.calls if tool == "confirm_run"]
         self.assertEqual(len(confirmations), 1)
         asked = confirmations[0]
-        self.assertEqual(asked["command"], self.command)
+        self.assertEqual(asked["command"], self.arguments()["command"])
         self.assertEqual(asked["copy_of"], os.path.abspath(self.folder))
         self.assertTrue(os.path.basename(os.path.dirname(asked["working_directory"])).startswith("see-probe-"))
         self.assertEqual(asked["timeout_s"], probe.CONFIRM_TIMEOUT_S)
@@ -1068,9 +1124,10 @@ class RunTest(unittest.TestCase):
     def test_stop_all_kills_the_running_command_and_blocks_new_ones(self):
         with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
             stream.write("import time\nprint('start')\ntime.sleep(60)\n")
-        arguments = self.arguments(command=f'"{sys.executable}" slow.py', timeout_s=100,
+        arguments = self.arguments(command=self.python("slow.py"), timeout_s=100,
                                    probes=[{"file": "slow.py", "line": 3, "expressions": []}])
-        threading.Timer(2, probe.stop_all).start()
+        timer = threading.Timer(2, probe.stop_all)
+        timer.start()
         try:
             started = time.monotonic()
             answer = probe.run_probes(arguments, confirms_only)
@@ -1081,6 +1138,8 @@ class RunTest(unittest.TestCase):
             self.assertTrue(is_error)
             self.assertIn("not run", json.loads(text)["message"])
         finally:
+            timer.cancel()
+            timer.join()  # it must not set the flag after it was cleared
             probe._stopped.clear()
 
     def test_mcp_server_stops_the_probe_when_its_client_is_gone(self):
@@ -1172,11 +1231,15 @@ class RunTest(unittest.TestCase):
             os.symlink(os.path.join(self.folder, "missing.txt"), os.path.join(self.folder, "dangling"))
         except OSError:
             pass  # no right to create links (Windows without developer mode); the rest still counts
-        command = self.command + " && " + f'"{sys.executable}" -c "import sys; sys.path.insert(0, \'vendor\'); import lib; print(lib.VALUE)"'
-        answer = probe.run_probes(self.arguments(command=command), confirms_only)
+        with open(os.path.join(self.folder, "main.py"), "w", encoding="utf-8") as stream:
+            stream.write("import sys\nsys.path.insert(0, 'vendor')\nimport lib\nvalue = lib.VALUE\nprint(value)\n")
+        command = self.arguments()["command"].replace("app.py", "main.py")  # also right for the Docker runner
+        answer = probe.run_probes(self.arguments(command=command,
+                                                 probes=[{"file": "main.py", "line": 5, "expressions": ["value"]}]),
+                                  confirms_only)
         self.assertTrue(answer["ok"], answer)
         self.assertEqual(answer["copy"], "git clone")
-        self.assertEqual(answer["exit_code"], 0, answer.get("output_tail"))
+        self.assertEqual([h["values"] for h in answer["hits"]], [{"value": "7"}])
 
     def test_repository_without_commit_is_copied_as_a_folder(self):
         subprocess.run(["git", "-C", self.folder, "init", "-q"], check=True, capture_output=True)
@@ -1223,6 +1286,108 @@ class RunTest(unittest.TestCase):
         is_error, text = probe.run_tool(self.arguments(probes=[{"file": "../other.py", "line": 1}]), no_see)
         self.assertTrue(is_error)
         self.assertIn("not inside the project folder", json.loads(text)["message"])
+
+
+DOCKER_IMAGE = "python:3.12-alpine"
+"""Image for the Docker tests; they are skipped unless Docker runs and the image is pulled."""
+
+
+def docker_ready():
+    """Whether Docker runs and DOCKER_IMAGE is on this computer."""
+    try:
+        probe.DockerRunner(DOCKER_IMAGE).check()
+        return True
+    except (probe.ProbeError, OSError, subprocess.TimeoutExpired):
+        return False
+
+
+class DockerRunnerTest(unittest.TestCase):
+    """The arguments of docker run; needs no Docker."""
+
+    def test_container_is_isolated(self):
+        runner = probe.DockerRunner("python:3.12-alpine")
+        arguments = runner.arguments("python app.py", "copy-folder")
+        self.assertEqual(arguments[:3], ["docker", "run", "--rm"])
+        self.assertEqual(arguments[arguments.index("--network") + 1], "none")
+        self.assertEqual(arguments[arguments.index("--pull") + 1], "never")
+        self.assertEqual(arguments[arguments.index("--cap-drop") + 1], "ALL")
+        volumes = [arguments[i + 1] for i, a in enumerate(arguments) if a in ("--volume", "-v", "--mount")]
+        self.assertEqual(volumes, [os.path.abspath("copy-folder") + ":/work"])  # only the copy
+        self.assertEqual(arguments[-5:], ["--entrypoint", "/bin/sh", "python:3.12-alpine", "-c", "python app.py"])
+
+    def test_image_is_required_and_not_an_option(self):
+        for image in (None, "", "--privileged"):
+            with self.subTest(image=image), self.assertRaises(probe.ProbeError):
+                probe.DockerRunner(image)
+
+    def test_unknown_runner(self):
+        with self.assertRaises(probe.ProbeError):
+            probe.make_runner({"runner": "vm"})
+
+    def test_missing_docker_is_reported(self):
+        with self.assertRaises(probe.ProbeError) as raised:
+            probe.DockerRunner("python:3.12-alpine", docker="no-such-docker-binary").check()
+        self.assertIn("Docker is not available", str(raised.exception))
+
+
+@unittest.skipUnless(docker_ready(), f"Docker is not running or {DOCKER_IMAGE} is not pulled")
+class DockerRunTest(RunTest):
+    """probe_run with runner docker on real containers."""
+
+    def arguments(self, **changes):
+        arguments = super().arguments(command="python app.py", runner="docker", image=DOCKER_IMAGE)
+        arguments.update(changes)
+        return arguments
+
+    def test_directory_copy_finds_the_bug_and_leaves_the_project_unchanged(self):
+        answer = probe.run_probes(self.arguments(), FakeSee())
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["runner"], "docker")
+        self.assertEqual([h["values"].get("i") for h in answer["hits"]], ["1", "2", None])
+        with open(os.path.join(self.folder, "app.py"), encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), PROGRAM)
+
+    def test_container_has_no_network(self):
+        with open(os.path.join(self.folder, "net.py"), "w", encoding="utf-8") as stream:
+            stream.write("import socket\ntry:\n    socket.create_connection(('1.1.1.1', 53), timeout=3)\n"
+                         "    reached = True\nexcept OSError:\n    reached = False\nprint(reached)\n")
+        answer = probe.run_probes(self.arguments(command="python net.py",
+                                                 probes=[{"file": "net.py", "line": 7, "expressions": ["reached"]}]),
+                                  confirms_only)
+        self.assertEqual([h["values"] for h in answer["hits"]], [{"reached": "False"}])
+
+    def test_container_sees_only_the_copy(self):
+        with open(os.path.join(self.folder, "look.py"), "w", encoding="utf-8") as stream:
+            stream.write("import os\nfound = sorted(os.listdir('.'))\nprint(found)\n")
+        answer = probe.run_probes(self.arguments(command="python look.py",
+                                                 probes=[{"file": "look.py", "line": 3, "expressions": ["os.getcwd()"]}]),
+                                  confirms_only)
+        self.assertEqual(answer["hits"][0]["values"], {"os.getcwd()": "'/work'"})
+
+    def test_timeout(self):
+        with open(os.path.join(self.folder, "slow.py"), "w", encoding="utf-8") as stream:
+            stream.write("import time\nprint('start')\ntime.sleep(60)\n")
+        runner_arguments = self.arguments(command="python slow.py", timeout_s=5,
+                                          probes=[{"file": "slow.py", "line": 3, "expressions": []}])
+        answer = probe.run_probes(runner_arguments, confirms_only)
+        self.assertTrue(answer["timed_out"])
+        self.assertEqual(answer["hits_total"], 1)
+        running = subprocess.run(["docker", "ps", "--all", "--filter", "name=see-probe-", "--format", "{{.Names}}"],
+                                 capture_output=True, text=True).stdout
+        self.assertEqual(running.strip(), "")  # the container was removed
+
+    def test_missing_image(self):
+        is_error, text = probe.run_tool(self.arguments(image="see-probe-test/no-such-image:1"), no_see)
+        self.assertTrue(is_error)
+        self.assertIn("is not on this computer", json.loads(text)["message"])
+
+    def python(self, script):
+        return f"python {script}"
+
+    # Covered by RunTest; they do not depend on the runner.
+    test_git_worktree_includes_uncommitted_changes = None
+    test_hot_loop_counts_all_hits_but_keeps_max_hits = None
+    test_link_leading_out_of_the_copy_is_rejected = None
 
 
 if __name__ == "__main__":

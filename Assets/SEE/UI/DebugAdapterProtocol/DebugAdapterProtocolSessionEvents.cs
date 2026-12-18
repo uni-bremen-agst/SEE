@@ -28,7 +28,8 @@ namespace SEE.UI.DebugAdapterProtocol
                 adapterHost.SendRequest(new SetBreakpointsRequest
                 {
                     Source = new Source { Path = path, Name = path },
-                    Breakpoints = DebugBreakpointManager.Breakpoints[path].Values.ToList(),
+                    Breakpoints = DebugBreakpointManager.Breakpoints.TryGetValue(path, out Dictionary<int, SourceBreakpoint> lines)
+                        ? lines.Values.ToList() : new List<SourceBreakpoint>(),
                 }, _ => { });
             });
         }
@@ -157,6 +158,7 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="outputEvent">The event.</param>
         private void OnOutputEvent(OutputEvent outputEvent)
         {
+            string output = outputEvent.Output;
             string channel = outputEvent.Category switch
             {
                 OutputEvent.CategoryValue.Console => "Adapter",
@@ -187,9 +189,9 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 if (level == "Error")
                 {
-                    Debug.LogWarning(outputEvent.Output);
+                    Debug.LogWarning(output);
                 }
-                ConsoleWindow.AddMessage(outputEvent.Output, channel, level);
+                ConsoleWindow.AddMessage(output, channel, level);
             }
         }
 

@@ -200,6 +200,16 @@ namespace SEE.UI.Notification
             // Setup notification
             if (ManagedNotification.TryGetComponentOrLog(out manager))
             {
+                // Show texts as they are: TextMeshPro would otherwise turn a backslash followed by
+                // n or t (e.g. in the path C:\SEE\Adapters\netcoredbg) into a line break or tab.
+                // Real line breaks in the texts are not affected.
+                foreach (TextMeshProUGUI text in new[] { manager.titleObj, manager.descriptionObj })
+                {
+                    if (text != null)
+                    {
+                        text.parseCtrlCharacters = false;
+                    }
+                }
                 manager.title = Title;
                 manager.description = Text;
                 manager.icon = Icon;

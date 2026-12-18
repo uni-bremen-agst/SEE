@@ -1,11 +1,14 @@
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System.Collections.Generic;
+using Cysharp.Threading.Tasks;
 using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages;
 using Newtonsoft.Json.Linq;
+using SEE.Game.City;
 using SEE.Graphs;
 using SEE.UI.DebugAdapterProtocol;
+using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using StackFrame = Microsoft.VisualStudio.Shared.VSCodeDebugProtocol.Messages.StackFrame;
 
 namespace SEE.Tools.AI
@@ -47,6 +50,7 @@ namespace SEE.Tools.AI
             {
                 ["ok"] = true,
                 ["session"] = session != null,
+                ["adapter"] = AdapterState(),
                 ["breakpoints"] = new JArray(DebugAdapterProtocolSession.AllBreakpoints()
                                                  .Select(b => new JObject { ["file"] = b.path, ["line"] = b.line }))
             };
@@ -165,6 +169,204 @@ namespace SEE.Tools.AI
                     : " It is sent to the debug adapter when a debug session starts.";
             }
             return new() { ["ok"] = true, ["message"] = message, ["file"] = path, ["line"] = line.Value };
+        }
+
+        /// <summary>
+        /// Fills the launch configuration of the .NET debug adapter (netcoredbg) and starts a
+        /// debug session, like the user would with the launch dialog and the Run button.
+        /// The program is started only after the user has allowed it in SEE's dialog (see
+        /// <see cref="RunConfirmation"/>), which shows the program, its arguments, its working
+        /// directory and the settings of the launch configuration that are sent as well (the
+        /// preLaunchTask and the environment variables). Returns once the session is created; it initializes during the next frames.
+        /// Must run on the main thread.
+        /// </summary>
+        /// <param name="adapterName">Name of the debug adapter; only "Netcore" (the default) can be
+        /// configured by the agent.</param>
+        /// <param name="program">The program's dll: absolute, or relative to <paramref name="cwd"/>.</param>
+        /// <param name="cwd">Working directory of the program; default: the folder of the program.</param>
+        /// <param name="arguments">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        /// <returns>The JSON answer.</returns>
+        internal async UniTask<JObject> StartAsync(string adapterName, string program, string cwd,
+                                                   IList<string> arguments, bool stopAtEntry)
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (!string.IsNullOrWhiteSpace(adapterName)
+                && !string.Equals(adapterName.Trim(), adapter.Name, System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"Only the '{adapter.Name}' adapter (netcoredbg, for .NET programs) can be "
+                                                + "started by the agent; ask the user to start other adapters with SEE's Run button.");
+            }
+            if (DebugAdapterProtocolManager.ActiveSession != null)
+            {
+                return AgentCommandServer.Error("A debug session is already running; use debug_status.");
+            }
+            if (string.IsNullOrWhiteSpace(program))
+            {
+                return AgentCommandServer.Error("debug_start needs program: the dll of the built .NET program "
+                                                + "(e.g. bin/Debug/net8.0/App.dll).");
+            }
+            if (!string.IsNullOrWhiteSpace(cwd) && !Path.IsPathRooted(cwd))
+            {
+                return AgentCommandServer.Error($"cwd must be an absolute path, got '{cwd}'.");
+            }
+            if (!Path.IsPathRooted(program) && string.IsNullOrWhiteSpace(cwd))
+            {
+                return AgentCommandServer.Error("program must be absolute unless cwd is given.");
+            }
+            string programPath;
+            string workingDirectory;
+            try
+            {
+                programPath = Path.GetFullPath(Path.IsPathRooted(program) || string.IsNullOrWhiteSpace(cwd)
+                                                   ? program : Path.Combine(cwd, program));
+                workingDirectory = Path.GetFullPath(string.IsNullOrWhiteSpace(cwd) ? Path.GetDirectoryName(programPath) : cwd);
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException or PathTooLongException)
+            {
+                return AgentCommandServer.Error($"Invalid path: {e.Message}");
+            }
+            if (!File.Exists(programPath))
+            {
+                return AgentCommandServer.Error($"Program not found: {programPath}. Build the project first.");
+            }
+            if (!programPath.EndsWith(".dll", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentCommandServer.Error($"netcoredbg launches the program's .dll, not '{Path.GetFileName(programPath)}'.");
+            }
+            if (!Directory.Exists(workingDirectory))
+            {
+                return AgentCommandServer.Error($"Working directory not found: {workingDirectory}");
+            }
+            if (!DebugAdapterInstaller.IsInstalled(adapter))
+            {
+                return AgentCommandServer.Error($"The debug adapter netcoredbg is found neither in {adapter.AdapterWorkingDirectory} nor on PATH. "
+                                                + "Call debug_install_adapter; SEE then asks the user for consent.");
+            }
+
+            // The program and the project of its city are what the user debugs: red there would be
+            // shown for every debug_start and so mean nothing.
+            AbstractSEECity programCity = CityContaining(programPath);
+            List<string> trusted = new() { programPath };
+            if (programCity != null)
+            {
+                trusted.Add(SourceLocator.SourceDirectoryOf(programCity));
+            }
+            RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
+                "debug_start: the debugger netcoredbg starts this .NET program",
+                CommandLine(programPath, arguments), workingDirectory, null, null, RunConfirmation.DefaultTimeoutSeconds,
+                trusted, adapter.KeptLaunchSettings());
+            if (answer != RunConfirmation.Answer.Run)
+            {
+                (string name, string reason) = answer switch
+                {
+                    RunConfirmation.Answer.Cancelled => ("cancelled", "The user cancelled in SEE, so the program was not "
+                                                                      + "started. Do not start it again unless the user asks."),
+                    RunConfirmation.Answer.NoAnswer => ("no_answer", "The user did not answer SEE's dialog in time, so "
+                                                                     + "the program was not started."),
+                    _ => ("stopped", "The question was stopped while SEE asked the user; the program was not started.")
+                };
+                JObject refused = AgentCommandServer.Error(reason);
+                refused["run"] = false;
+                refused["answer"] = name;
+                return refused;
+            }
+            // The user may have started a session with the Run button while the dialog was open.
+            if (DebugAdapterProtocolManager.ActiveSession != null)
+            {
+                return AgentCommandServer.Error("A debug session was started while SEE asked the user; use debug_status.");
+            }
+
+            adapter.ConfigureLaunch(programPath, workingDirectory, arguments, stopAtEntry);
+            AbstractSEECity city = CityContaining(programPath) ?? CityContaining(workingDirectory);
+            if (!DebugAdapterProtocolManager.TryStart(adapter, city, out string problem))
+            {
+                return AgentCommandServer.Error(problem);
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"Debug session starting for {programPath}"
+                              + (stopAtEntry ? " (stops at entry)" : "")
+                              + ". Breakpoints already set are sent to it. Call debug_status to see when it stops.",
+                ["program"] = programPath,
+                ["cwd"] = workingDirectory,
+                ["city"] = city != null ? city.name : null
+            };
+        }
+
+        /// <summary>
+        /// Asks the user in SEE whether to install the .NET debug adapter netcoredbg (pinned
+        /// version, SHA256-checked) and installs it if they agree. Returns at once.
+        /// </summary>
+        /// <returns>The JSON answer; the outcome is reported by <see cref="Status"/>.</returns>
+        internal JObject InstallAdapter()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            if (DebugAdapterInstaller.IsInstalled(adapter))
+            {
+                return new() { ["ok"] = true, ["message"] = $"netcoredbg is already installed: {adapter.AdapterExecutablePath()}." };
+            }
+            if (!DebugAdapterInstaller.IsBusy)
+            {
+                DebugAdapterInstaller.AskAndInstallAsync(adapter, "The AI agent (Ask SEE)", byAgent: true).Forget();
+            }
+            return new()
+            {
+                ["ok"] = true,
+                ["message"] = $"SEE asks the user whether to install netcoredbg {DebugAdapterPackage.Version}. "
+                              + "Nothing is installed without their consent. Call debug_status to see the outcome "
+                              + "(adapter.install_state).",
+                ["install_state"] = DebugAdapterInstaller.State.ToString()
+            };
+        }
+
+        /// <summary>Whether the .NET debug adapter is installed and how its installation stands.</summary>
+        /// <returns>JSON with installed, folder, install_state and install_message.</returns>
+        private static JObject AdapterState()
+        {
+            NetCoreDebugAdapter adapter = DebugAdapterProtocolManager.NetCoreAdapter;
+            return new()
+            {
+                ["name"] = adapter.Name,
+                ["installed"] = DebugAdapterInstaller.IsInstalled(adapter),
+                ["folder"] = adapter.AdapterWorkingDirectory,
+                ["install_state"] = DebugAdapterInstaller.State.ToString(),
+                ["install_message"] = DebugAdapterInstaller.Message
+            };
+        }
+
+        /// <summary>
+        /// The program and its arguments as one line for the confirmation dialog; arguments with
+        /// blanks or quotes are quoted, so the user sees where each one ends.
+        /// </summary>
+        /// <param name="programPath">The program.</param>
+        /// <param name="arguments">The arguments, or null.</param>
+        /// <returns>The line.</returns>
+        internal static string CommandLine(string programPath, IList<string> arguments)
+        {
+            return string.Join(" ", new[] { programPath }.Concat(arguments ?? new List<string>()).Select(Quote));
+
+            static string Quote(string part) =>
+                part.Length > 0 && !part.Any(c => char.IsWhiteSpace(c) || c == '"')
+                    ? part
+                    : "\"" + part.Replace("\"", "\\\"") + "\"";
+        }
+
+        /// <summary>The city whose source code directory contains <paramref name="path"/>, or null.</summary>
+        /// <param name="path">An absolute path.</param>
+        /// <returns>The city with the longest such directory.</returns>
+        private static AbstractSEECity CityContaining(string path)
+        {
+            string normalized = path.Replace('\\', '/').TrimEnd('/') + "/";
+            return UnityEngine.Object.FindObjectsByType<AbstractSEECity>(UnityEngine.FindObjectsSortMode.None)
+                              .Select(c => (city: c, directory: SourceLocator.SourceDirectoryOf(c)))
+                              .Where(c => c.directory != null)
+                              .Select(c => (c.city, directory: c.directory.Replace('\\', '/').TrimEnd('/') + "/"))
+                              .Where(c => normalized.StartsWith(c.directory, System.StringComparison.OrdinalIgnoreCase))
+                              .OrderByDescending(c => c.directory.Length)
+                              .Select(c => c.city)
+                              .FirstOrDefault();
         }
 
         /// <summary>Lets the paused debuggee continue; returns immediately.</summary>

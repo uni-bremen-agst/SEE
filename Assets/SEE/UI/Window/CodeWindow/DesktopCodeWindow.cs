@@ -515,7 +515,7 @@ namespace SEE.UI.Window.CodeWindow
         /// <param name="path">The file path.</param>
         /// <param name="line">The source code line.</param>
         /// <param name="color">The new color.</param>
-        private void SetBreakpointColor(string path, int line, Color color)
+        private void SetBreakpointColor(string path, int line, UnityEngine.Color color)
         {
             // Same file also if case or separators differ (see DebugBreakpointManager.PathComparer).
             if (FilePath == null || !DebugBreakpointManager.SamePath(path, FilePath))

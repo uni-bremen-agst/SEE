@@ -389,6 +389,10 @@ namespace SEE.UI.Window.ConsoleWindow
             char icon = channel?.Icon ?? '\u003f';
 
             TextMeshProUGUI textMesh = item.transform.Find("Foreground/Text").gameObject.MustGetComponent<TextMeshProUGUI>();
+            // Show the text as it is: TextMeshPro would otherwise turn a backslash followed by n or t
+            // (e.g. in the path C:\SEE\Adapters\netcoredbg) into a line break or tab (#1087).
+            // Real line breaks in the text are not affected. Set before the text, which it changes.
+            textMesh.parseCtrlCharacters = false;
             textMesh.text = message.Text;
             textMesh.color = color.IdealTextColor();
 

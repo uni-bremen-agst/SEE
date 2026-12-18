@@ -58,9 +58,14 @@ For runtime questions about the loaded project, take the project folder from sta
 SEE repo the CLI runs in), infer how to build and run it from the files there (build scripts,
 .csproj, package.json, Makefile, pyproject.toml), then use probe_run. If you omit root,
 probe_run uses the source directory of the city containing the probed file.
-Report only the values and order that probe_run returned.
+Report only the values and order that probe_run returned. probe_run stops the program once
+max_hits hits were seen, so a program that hangs in a probed loop answers quickly; last_hits then
+shows where it was. For a project you do not trust, or when
+the user asks for isolation, pass runner "docker" with an image that fits the project
+(e.g. mcr.microsoft.com/dotnet/sdk:8.0); the command then runs in /bin/sh without network.
 
-If the user debugs in SEE (they press Run in SEE's debugger), use set_breakpoint, debug_continue,
+To debug a built .NET program, set breakpoints, then start it with debug_start (or the user presses
+Run in SEE's debugger); then use set_breakpoint, debug_continue,
 debug_step and then debug_status (focus: true) to show where the program stopped; read values
 with debug_stack and debug_variables. Continue and step return at once: always check debug_status.
 
@@ -202,7 +207,7 @@ TOOLS = [
         "name": "debug_status",
         "description": "State of SEE's debugger: whether a debug session runs, whether the program is stopped, "
                        "why, and where (function, file:line, node and focus_id); plus all breakpoints. "
-                       "Use after debug_continue/debug_step. The user starts sessions with SEE's Run button.",
+                       "Use after debug_start/debug_continue/debug_step.",
         "inputSchema": {
             "type": "object",
             "properties": {"focus": {"type": "boolean", "description": "Also focus the building of the stop location."}},
@@ -218,6 +223,40 @@ TOOLS = [
         "name": "remove_breakpoint",
         "description": "Remove a breakpoint from SEE's debugger.",
         "inputSchema": {"type": "object", "properties": BREAKPOINT, "required": ["file", "line"]},
+    },
+    {
+        "name": "debug_start",
+        "description": "Start a debug session of a built .NET program in SEE's debugger (netcoredbg), instead of "
+                       "asking the user to fill the launch configuration and press Run. SEE first shows the user "
+                       "the program, its arguments and working directory; it starts only if the user presses Run "
+                       f"(within {probe.CONFIRM_TIMEOUT_S} s), and then runs with the user's rights. If the user "
+                       "declines, do not retry. Set breakpoints first; they are sent when the session starts. "
+                       "Returns once the session is starting; then call debug_status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "program": {"type": "string",
+                            "description": "The program's dll, absolute or relative to cwd, "
+                                           "e.g. bin/Debug/net8.0/App.dll. Build the project first."},
+                "cwd": {"type": "string",
+                        "description": "Absolute working directory of the program (default: the dll's folder)."},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Program arguments."},
+                "stop_at_entry": {"type": "boolean",
+                                  "description": "Stop at the first line of the program (default false)."},
+                "adapter": {"type": "string", "enum": ["Netcore"],
+                            "description": "Debug adapter (default Netcore; the only one the agent can start)."},
+            },
+            "required": ["program"],
+        },
+    },
+    {
+        "name": "debug_install_adapter",
+        "description": "If the .NET debug adapter netcoredbg is missing (debug_start or debug_status says so), ask the "
+                       "user in SEE to install it (a pinned, SHA256-checked release from GitHub). Nothing is "
+                       "installed without the user's consent. Returns at once; debug_status shows the outcome "
+                       "in adapter.install_state (Installed, Declined, Failed); Declined also if the user did not "
+                       "answer within 120 s, and install_message says which.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "debug_continue",
@@ -263,7 +302,9 @@ def log(message):
 REQUEST_TIMEOUT_S = 20
 """How long to wait for SEE's answer to a command."""
 CONFIRM_REQUEST_TIMEOUT_S = probe.CONFIRM_TIMEOUT_S + 30
-"""How long to wait for the answer to confirm_run: the user's time plus SEE's own waiting."""
+"""How long to wait for the answer to a command that asks the user first: their time plus SEE's own waiting."""
+ASKING_TOOLS = ("confirm_run", "debug_start")
+"""Commands whose answer waits until the user has answered a dialog in SEE."""
 
 
 def call_see(tool, args):
@@ -273,7 +314,7 @@ def call_see(tool, args):
         SEE_URL, data=body, method="POST",
         headers={"Content-Type": "application/json", "X-SEE-Agent": "1"},
     )
-    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool == "confirm_run" else REQUEST_TIMEOUT_S
+    timeout = CONFIRM_REQUEST_TIMEOUT_S if tool in ASKING_TOOLS else REQUEST_TIMEOUT_S
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = response.read().decode("utf-8")

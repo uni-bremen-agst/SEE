@@ -1,3 +1,4 @@
+using Cysharp.Threading.Tasks;
 using Michsky.MUIP;
 using SEE.Game;
 using SEE.Game.City;
@@ -148,12 +149,52 @@ namespace SEE.UI.DebugAdapterProtocol
         /// </summary>
         public static void Run()
         {
+            if (adapter is NetCoreDebugAdapter netCore && !DebugAdapterInstaller.IsInstalled(netCore))
+            {
+                // Offers to install it; the user presses Run again afterwards.
+                DebugAdapterInstaller.AskAndInstallAsync(netCore, "The debugger").Forget();
+                return;
+            }
             if (session == null)
             {
                 session = Canvas.AddComponent<DebugAdapterProtocolSession>();
                 session.Adapter = adapter;
                 session.City = city;
             }
+        }
+
+        /// <summary>The .NET debug adapter (netcoredbg), which the AI agent can configure.</summary>
+        internal static NetCoreDebugAdapter NetCoreAdapter => adapters.OfType<NetCoreDebugAdapter>().First();
+
+        /// <summary>
+        /// Starts a debug session with <paramref name="debugAdapter"/> like the Run button, for
+        /// code outside the UI (the AI agent). The adapter becomes the selected one.
+        /// </summary>
+        /// <param name="debugAdapter">The adapter, with its launch configuration set.</param>
+        /// <param name="codeCity">The city in which the code position is highlighted; null keeps
+        /// the selected city.</param>
+        /// <param name="problem">Why no session was started, or null.</param>
+        /// <returns>Whether a session was started; it initializes during the next frames.</returns>
+        internal static bool TryStart(DebugAdapter.DebugAdapter debugAdapter, AbstractSEECity codeCity, out string problem)
+        {
+            if (ActiveSession != null)
+            {
+                problem = "A debug session is already running.";
+                return false;
+            }
+            if (Canvas == null)
+            {
+                problem = "SEE's UI is not ready yet (no UI canvas).";
+                return false;
+            }
+            adapter = debugAdapter;
+            if (codeCity != null)
+            {
+                city = codeCity;
+            }
+            Run();
+            problem = null;
+            return true;
         }
 
         /// <summary>

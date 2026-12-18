@@ -42,6 +42,59 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
         /// The arguments passed to the adapter executable.
         /// </summary>
         public abstract string AdapterArguments { get; set; }
+
+        /// <summary>
+        /// The full path of the adapter executable: <see cref="AdapterFileName"/> itself if it is
+        /// absolute, otherwise the file of that name in <see cref="AdapterWorkingDirectory"/>, or
+        /// else the first match on PATH (e.g. a netcoredbg the user installed elsewhere).
+        /// </summary>
+        /// <remarks>
+        /// A process is started with this full path: with a bare file name, Unity's Mono does not
+        /// look into the working directory and reports that the file was not found.
+        /// </remarks>
+        /// <returns>The full path, or null if the executable was not found.</returns>
+        public string AdapterExecutablePath()
+        {
+            string name = AdapterFileName?.Trim().Trim('"');
+            if (string.IsNullOrEmpty(name))
+            {
+                return null;
+            }
+            if (Path.IsPathRooted(name))
+            {
+                return File.Exists(name) ? name : null;
+            }
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(AdapterWorkingDirectory))
+                {
+                    string local = Path.GetFullPath(Path.Combine(AdapterWorkingDirectory, name));
+                    if (File.Exists(local))
+                    {
+                        return local;
+                    }
+                }
+            }
+            catch (System.Exception e) when (e is System.ArgumentException or System.NotSupportedException
+                                                 or PathTooLongException)
+            {
+                // An invalid working directory; PATH may still have the program.
+            }
+            string path = System.Environment.GetEnvironmentVariable("PATH") ?? "";
+            return SEE.Tools.AI.ExecutableLocator.Find(
+                name, path.Split(new[] { Path.PathSeparator }, System.StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        /// <summary>
+        /// The working directory for the adapter process: <see cref="AdapterWorkingDirectory"/> if it
+        /// exists, otherwise the folder of <paramref name="executable"/> (an adapter found on PATH).
+        /// </summary>
+        /// <param name="executable">The result of <see cref="AdapterExecutablePath"/>.</param>
+        /// <returns>An existing directory.</returns>
+        public string AdapterProcessDirectory(string executable) =>
+            !string.IsNullOrWhiteSpace(AdapterWorkingDirectory) && Directory.Exists(AdapterWorkingDirectory)
+                ? AdapterWorkingDirectory
+                : Path.GetDirectoryName(executable);
         #endregion
 
         #region Adapter Methods

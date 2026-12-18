@@ -11,6 +11,7 @@ using UnityEngine;
 using Debug = UnityEngine.Debug;
 using SEE.Controls.KeyActions;
 using SEE.Game.City;
+using SEE.UI.DebugAdapterProtocol;
 using SEE.Utils;
 
 namespace SEE.Tools.AI
@@ -29,6 +30,8 @@ namespace SEE.Tools.AI
     /// chooses. It runs that command only after the user has confirmed it in a dialog in SEE
     /// (see <see cref="RunConfirmation"/>), and then with the user's rights: its working
     /// directory is a disposable copy, but the command itself can reach any file the user can.
+    /// <c>debug_start</c> likewise starts a .NET program under the debugger only after the user
+    /// has allowed it in SEE.
     /// Claude may read the repository and the source code directories of the loaded cities.
     /// Follow-up questions continue the same conversation until "New conversation" is pressed.
     ///
@@ -73,7 +76,8 @@ namespace SEE.Tools.AI
             + "the closest match. For a path, give show_path the start and the end and report the "
             + "path it returns; never invent a dependency or a step. For questions about what happens "
             + "at runtime (which code runs, in which order, with which values), use probe_run as the "
-            + "see instructions describe; if the user debugs in SEE, use the debug tools. "
+            + "see instructions describe; if the user debugs in SEE or asks to debug a built .NET "
+            + "program, use the debug tools (debug_start starts a session). "
             + "Match the length of your reply "
             + "to the question: for 'where is' questions, at most four short sentences that name the file and line; for 'how', "
             + "'why' or 'explain' questions, explain clearly in up to about fifteen sentences or a "
@@ -94,8 +98,10 @@ namespace SEE.Tools.AI
             // The debugger: only the session the user started in SEE.
             "debug_status", "debug_stack", "debug_variables", "set_breakpoint", "remove_breakpoint",
             "debug_continue", "debug_step",
-            // Starts a program, but only after the user has confirmed the exact command in SEE.
-            "probe_run"
+            // Start a program, but only after the user has confirmed the exact command in SEE.
+            "probe_run", "debug_start",
+            // Installs netcoredbg, but only after the user has agreed in SEE.
+            "debug_install_adapter"
         };
 
         /// <summary>Name of the question text field, for keyboard focus.</summary>
@@ -874,10 +880,12 @@ namespace SEE.Tools.AI
 
         /// <summary>
         /// Whether SEE shows a dialog the user must answer: the confirmation of a command
-        /// (<see cref="RunConfirmation"/>).
+        /// (<see cref="RunConfirmation"/>) or the consent to install netcoredbg.
         /// </summary>
         /// <returns>Whether such a dialog is open.</returns>
-        private static bool SeeDialogIsOpen() => RunConfirmation.IsAsking;
+        private static bool SeeDialogIsOpen() =>
+            RunConfirmation.IsAsking
+            || DebugAdapterInstaller.State == DebugAdapterInstaller.InstallState.AwaitingConsent;
 
         /// <summary>
         /// Draws only a small strip in the top-left corner while SEE's dialog is open. The box is

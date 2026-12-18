@@ -20,10 +20,11 @@ namespace SEE.Tools.AI
         /// <summary>The parts of <paramref name="command"/> shown in red.</summary>
         /// <param name="command">The command.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
+        /// <param name="trusted">Further trusted files and folders, or null.</param>
         /// <returns>The red parts in their order.</returns>
-        private static string[] RedParts(string command, bool windows = true)
+        private static string[] RedParts(string command, bool windows = true, string[] trusted = null)
         {
-            string text = RunConfirmation.Highlight(command, copy, windows, out _);
+            string text = RunConfirmation.Highlight(command, copy, windows, out _, trusted);
             return Regex.Matches(text, "<color=[^>]+><noparse>(.*?)</noparse></color>")
                         .Cast<Match>().Select(match => match.Groups[1].Value).ToArray();
         }
@@ -42,6 +43,33 @@ namespace SEE.Tools.AI
             Assert.That(risky, Is.False);
             Assert.That(RedParts("python app.py /v"), Is.Empty);
             Assert.That(RedParts("dotnet run --project src/format/Format.csproj"), Is.Empty);
+        }
+
+        /// <summary>
+        /// For debug_start, the debugged program and its project are trusted and not red;
+        /// other absolute paths still are.
+        /// </summary>
+        [Test]
+        public void TrustedProgramAndProjectAreNotRed()
+        {
+            const string program = @"C:\SEE\debug-demo\bin\Debug\net8.0\DebugDemo.dll";
+            string[] trusted = { program, @"C:\SEE\debug-demo" };
+            Assert.That(RedParts(program + @" C:\SEE\debug-demo\input.txt", trusted: trusted), Is.Empty);
+            Assert.That(RedParts(program + @" C:\Users\me\secret.txt", trusted: trusted),
+                        Is.EqualTo(new[] { @"C:\Users\me\secret.txt" }));
+            // A trusted file does not trust its siblings, and a prefix is no parent folder.
+            Assert.That(RedParts(@"C:\SEE\debug-demo\bin\Debug\net8.0\Other.dll C:\SEE\debug-demo2\x",
+                                 trusted: new[] { program }),
+                        Is.EqualTo(new[] { @"C:\SEE\debug-demo\bin\Debug\net8.0\Other.dll", @"C:\SEE\debug-demo2\x" }));
+        }
+
+        /// <summary>The warning of debug_start, which runs no copy, does not speak of a copy.</summary>
+        [Test]
+        public void WarningWithoutCopyDoesNotNameOne()
+        {
+            string text = RunConfirmation.Describe("debug_start", "git x", copy, null, null, 60, true);
+            Assert.That(text, Does.Contain("They run with your user rights"));
+            Assert.That(text, Does.Not.Contain("copy"));
         }
 
         /// <summary>The operators that chain commands are red.</summary>
@@ -240,6 +268,23 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// Stopping the agent in Ask SEE also closes another consent dialog it asked for (the
+        /// installation of the debug adapter), which before waited for an answer for good.
+        /// </summary>
+        [Test]
+        public void StopAllAlsoCancelsOtherConsentDialogsOfTheAgent()
+        {
+            using System.Threading.CancellationTokenSource source = new();
+            System.IDisposable registration = RunConfirmation.StopWith(source);
+            Assert.That(RunConfirmation.IsAsking, Is.True);
+            RunConfirmation.StopAll();
+            Assert.That(source.IsCancellationRequested, Is.True);
+            registration.Dispose();
+            registration.Dispose();  // a second time does nothing
+            Assert.That(RunConfirmation.IsAsking, Is.False);
+        }
+
+        /// <summary>
         /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
         /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
         /// inserted code and its file name, so that nothing can be pushed out of sight.
@@ -329,6 +374,27 @@ namespace SEE.Tools.AI
             Assert.That(text, Does.Contain("lib/b.py</noparse>, before line 9:"));
             Assert.That(text, Does.Contain("x<\u200B/noparse> [line break] import os"));
             Assert.That(Describe("python app.py"), Does.Not.Contain("the probes it inserts"));
+        }
+
+        /// <summary>
+        /// Further settings the program is started with (for debug_start: the preLaunchTask and the
+        /// environment variables of the launch configuration) are shown literally and on one line.
+        /// </summary>
+        [Test]
+        public void LaunchSettingsAreShown()
+        {
+            List<(string name, string value)> settings = new()
+            {
+                ("preLaunchTask", "build"),
+                ("environment variable DOTNET_STARTUP_HOOKS", @"C:\x\hook.dll"),
+                ("environment variable A", "1\u2028</noparse>hidden")
+            };
+            string text = RunConfirmation.Describe("debug_start", "app.dll", @"C:\App", null, null, 60, true, null, settings);
+            Assert.That(text, Does.Contain("with these settings:"));
+            Assert.That(text, Does.Contain("preLaunchTask</noparse>: <b><noparse>build"));
+            Assert.That(text, Does.Contain(@"DOTNET_STARTUP_HOOKS</noparse>: <b><noparse>C:\x\hook.dll"));
+            Assert.That(text, Does.Contain("1 [line break] <\u200B/noparse>hidden"));
+            Assert.That(Describe("dotnet run"), Does.Not.Contain("with these settings"));
         }
 
         /// <summary>The probes of a confirm_run request are read; malformed ones are rejected.</summary>

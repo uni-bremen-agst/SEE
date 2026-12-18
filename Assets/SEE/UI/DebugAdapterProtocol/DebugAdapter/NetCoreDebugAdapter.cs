@@ -25,7 +25,9 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
 
         public override string AdapterWorkingDirectory { get; set; } = Path.Combine(AdapterDirectory, "netcoredbg");
 
-        public override string AdapterFileName { get; set; } = "netcoredbg.exe";
+        public override string AdapterFileName { get; set; } =
+            Application.platform is RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsPlayer
+                ? "netcoredbg.exe" : "netcoredbg";
 
         public override string AdapterArguments { get; set; } = "--interpreter=vscode";
 
@@ -160,6 +162,43 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
             group.AddProperty(launchStopAtEntryProperty);
         }
 
+
+        /// <summary>
+        /// The settings of the launch configuration that <see cref="ConfigureLaunch"/> keeps and
+        /// that are sent with the launch request besides program, arguments and working directory:
+        /// the preLaunchTask (if any) and the environment variables, as name and value. The user
+        /// must see them before allowing debug_start (see <see cref="SEE.Tools.AI.RunConfirmation"/>).
+        /// </summary>
+        /// <returns>The settings, environment variables ordered by name.</returns>
+        internal IReadOnlyList<(string name, string value)> KeptLaunchSettings()
+        {
+            List<(string name, string value)> settings = new();
+            if (!string.IsNullOrWhiteSpace(launchPreLaunchTask))
+            {
+                settings.Add(("preLaunchTask", launchPreLaunchTask));
+            }
+            foreach (KeyValuePair<string, string> variable in launchEnv.OrderBy(v => v.Key, StringComparer.Ordinal))
+            {
+                settings.Add(($"environment variable {variable.Key}", variable.Value));
+            }
+            return settings;
+        }
+
+        /// <summary>
+        /// Sets the launch configuration without the dialog (used by the AI agent's debug_start).
+        /// </summary>
+        /// <param name="program">Absolute path of the program's dll.</param>
+        /// <param name="cwd">Absolute path of the working directory of the program.</param>
+        /// <param name="args">The program arguments.</param>
+        /// <param name="stopAtEntry">Whether to stop at the first line of the program.</param>
+        internal void ConfigureLaunch(string program, string cwd, IEnumerable<string> args, bool stopAtEntry)
+        {
+            launchProgram = program;
+            launchCwd = cwd;
+            launchArgs = args?.ToList() ?? new();
+            launchStopAtEntry = stopAtEntry;
+            launchSessionId = Guid.NewGuid().ToString();
+        }
 
         public override void SaveLaunchConfig()
         {
