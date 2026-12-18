@@ -408,6 +408,123 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that disconnecting a client releases its exclusive hover while preserving
+        /// hovers still registered by other clients and the local world hover target.
+        /// Repeated disconnects must be harmless.
+        /// </summary>
+        /// <returns>An enumerator waiting for network and node initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DisconnectReleasesHoveredNodes()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1));
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Disconnect Hover Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            Graph graph = new("DisconnectHoverGraph");
+            FieldInfo loadedGraph =
+                typeof(SEECity).GetField("loadedGraph", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(loadedGraph, Is.Not.Null);
+            loadedGraph.SetValue(city, graph);
+            cityObject.AddComponent<CityCursor>();
+
+            string prefix = "DisconnectHover-" + System.Guid.NewGuid().ToString("N");
+            InteractableGraphElement local = CreateWorldHoverTestNode(graph, prefix + "-Local", out elementObject);
+            InteractableGraphElement exclusive = CreateWorldHoverTestNode(graph, prefix + "-Exclusive", out _);
+            InteractableGraphElement shared = CreateWorldHoverTestNode(graph, prefix + "-Shared", out _);
+            yield return null;
+
+            const ulong disconnectedClient = ulong.MaxValue - 1;
+            const ulong remainingClient = ulong.MaxValue - 2;
+            ulong localClient = manager.LocalClientId;
+            MethodInfo disconnect = typeof(Network).GetMethod(
+                "OnClientDisconnectCallbackForServer", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(disconnect, Is.Not.Null);
+
+            try
+            {
+                local.SetHoverFlag(HoverFlag.World, true, true);
+
+                SetHoverNetAction exclusiveHover = new(exclusive, (uint)HoverFlag.World)
+                {
+                    Requester = disconnectedClient
+                };
+                SetHoverNetAction sharedHover = new(shared, (uint)HoverFlag.World)
+                {
+                    Requester = disconnectedClient
+                };
+                SetHoverNetAction remainingHover = new(shared, (uint)HoverFlag.World)
+                {
+                    Requester = remainingClient
+                };
+
+                ReplayInteractionAction(exclusiveHover);
+                ReplayInteractionAction(sharedHover);
+                exclusiveHover.ExecuteOnServer();
+                sharedHover.ExecuteOnServer();
+                remainingHover.ExecuteOnServer();
+
+                Assert.That(SetHoverNetAction.HoveredObjects[disconnectedClient], Does.Contain(exclusive));
+                Assert.That(SetHoverNetAction.HoveredObjects[disconnectedClient], Does.Contain(shared));
+                Assert.That(SetHoverNetAction.HoveredObjects[remainingClient], Does.Contain(shared));
+                Assert.That(exclusive.IsHovered, Is.True);
+                Assert.That(shared.IsHovered, Is.True);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local));
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                yield return null;
+
+                Assert.That(SetHoverNetAction.HoveredObjects.ContainsKey(disconnectedClient), Is.False,
+                            "The disconnected client retained its server-side hover registration.");
+                Assert.That(exclusive.IsHovered, Is.False, "The disconnected client left its exclusive hover active.");
+                Assert.That(InteractableObject.HoveredObjects.Contains(exclusive), Is.False);
+                Assert.That(shared.IsHovered, Is.True, "The remaining client's hover was released.");
+                Assert.That(SetHoverNetAction.HoveredObjects[remainingClient], Does.Contain(shared));
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local));
+                Assert.That(SetHoverNetAction.HoveredObjects[localClient], Does.Contain(local));
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                Assert.That(shared.IsHovered, Is.True);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { remainingClient });
+                yield return null;
+
+                Assert.That(SetHoverNetAction.HoveredObjects.ContainsKey(remainingClient), Is.False,
+                            "The last client retained its server-side hover registration.");
+                Assert.That(shared.IsHovered, Is.False, "The last client's hover was not released.");
+                Assert.That(InteractableObject.HoveredObjects.Contains(shared), Is.False);
+                Assert.That(InteractableObject.HoveredObjectWithWorldFlag, Is.SameAs(local));
+                Assert.That(SetHoverNetAction.HoveredObjects[localClient], Does.Contain(local));
+            }
+            finally
+            {
+                SetHoverNetAction.HoveredObjects.Remove(disconnectedClient);
+                SetHoverNetAction.HoveredObjects.Remove(remainingClient);
+                if (exclusive != null && exclusive.IsHovered)
+                {
+                    exclusive.SetHoverFlags(0, false);
+                }
+                if (shared != null && shared.IsHovered)
+                {
+                    shared.SetHoverFlags(0, false);
+                }
+                if (local != null && ReferenceEquals(InteractableObject.HoveredObjectWithWorldFlag, local))
+                {
+                    local.SetHoverFlag(HoverFlag.World, false, true);
+                }
+            }
+        }
+
+        /// <summary>
         /// Verifies that shutting down the network clears server-side hover, selection, and grab registrations.
         /// Sends real network actions from the host without setting local interaction flags.
         /// </summary>

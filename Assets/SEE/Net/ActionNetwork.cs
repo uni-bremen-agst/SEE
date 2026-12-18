@@ -411,6 +411,44 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Releases the hovers of a disconnected client and informs the remaining clients.
+        /// Preserves objects still registered as hovered by another client.
+        /// No actions are sent once the network session is shutting down.
+        /// </summary>
+        /// <param name="clientId">The network ID of the disconnected client.</param>
+        internal void ReleaseClientHovers(ulong clientId)
+        {
+            if (!IsServer || sessionCancellation == null || !IsSessionActive(sessionCancellation.Token))
+            {
+                return;
+            }
+
+            if (!SetHoverNetAction.HoveredObjects.TryGetValue(clientId, out HashSet<InteractableObject> hovered))
+            {
+                return;
+            }
+
+            SetHoverNetAction.HoveredObjects.Remove(clientId);
+            foreach (InteractableObject interactable in hovered)
+            {
+                if (interactable == null || !ReferenceEquals(InteractableObject.Get(interactable.name), interactable)
+                    || SetHoverNetAction.HoveredObjects.Values.Any(objects => objects.Contains(interactable)))
+                {
+                    continue;
+                }
+
+                SetHoverNetAction release = new(interactable, 0) { Requester = ServerClientId };
+                ForwardToClients(ActionSerializer.Serialize(release), ServerClientId, null);
+
+                // Client RPCs are not executed on the host. Release its local state explicitly.
+                if (IsHost && interactable.IsHovered)
+                {
+                    interactable.SetHoverFlags(0, false);
+                }
+            }
+        }
+
+        /// <summary>
         /// Syncs the current state of the server with the connecting client.
         /// Ignores repeated requests while synchronization of the same client is in progress.
         /// </summary>
