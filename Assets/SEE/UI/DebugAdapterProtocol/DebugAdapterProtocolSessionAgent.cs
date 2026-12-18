@@ -50,6 +50,12 @@ namespace SEE.UI.DebugAdapterProtocol
         private int stopCount;
 
         /// <summary>
+        /// The value of <see cref="stopCount"/> when the last launch (or restart) request was sent;
+        /// tells <see cref="RecordStop"/> whether a stop is the first one since then.
+        /// </summary>
+        private volatile int stopsAtLaunch;
+
+        /// <summary>
         /// Records the answer to the launch (or restart) request. The program counts as running
         /// only if it has not stopped since the request was sent: the debug adapter may report a
         /// stop (e.g. at a breakpoint in the first line) before it answers the request.
@@ -245,19 +251,37 @@ namespace SEE.UI.DebugAdapterProtocol
         /// <param name="stoppedEvent">The stopped event.</param>
         private void RecordStop(StoppedEvent stoppedEvent)
         {
-            System.Threading.Interlocked.Increment(ref stopCount);
+            int stopsBefore = System.Threading.Interlocked.Increment(ref stopCount) - 1;
             launched = true;
             lastStopReason = stoppedEvent.Reason.ToString();
             // The thread that stopped, which need not be the first one (#1083).
             stoppedThreadId = stoppedEvent.ThreadId ?? noThread;
-            if (executionPending)
+            if (MustMarkRunningBeforeStop(executionPending, IsRunning, stopsBefore, stopsAtLaunch))
             {
-                // The stop is reported before the answer to the request. Without a continued
-                // event IsRunning is still false, so setting it to false would not fetch the
-                // state of the new stop; it is set to true first.
+                // Setting IsRunning to false would not fetch the state of the new stop if it is
+                // false already; it is set to true first.
                 IsRunning = true;
                 executionPending = false;
             }
+        }
+
+        /// <summary>
+        /// Whether <see cref="IsRunning"/> must be set to true before a stop is recorded, so that
+        /// setting it to false fetches the state of the stop. That is the case if the stop is
+        /// reported before the answer to a continue or step request (without a continued event),
+        /// or if it is the first stop since the launch (or restart) request and the debug adapter
+        /// reports it before its answer to that request (e.g. at a breakpoint in the first line).
+        /// </summary>
+        /// <param name="executionPending">Whether a continue or step request awaits its answer.</param>
+        /// <param name="running">The current value of <see cref="IsRunning"/>.</param>
+        /// <param name="stopsBefore">The number of stops reported before this one.</param>
+        /// <param name="stopsAtLaunch">The number of stops reported when the last launch (or
+        /// restart) request was sent.</param>
+        /// <returns>Whether <see cref="IsRunning"/> must be set to true first.</returns>
+        internal static bool MustMarkRunningBeforeStop(bool executionPending, bool running, int stopsBefore,
+                                                       int stopsAtLaunch)
+        {
+            return executionPending || (!running && stopsBefore == stopsAtLaunch);
         }
 
         /// <summary>Clears a pending execution request when the debuggee has ended.</summary>
