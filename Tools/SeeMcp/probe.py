@@ -391,7 +391,7 @@ def instrument(text, insertions, language, marker=MARKER):
 # Disposable copy
 # ---------------------------------------------------------------------------
 
-def git(directory, *args, hooks_dir, check=True):
+def git(directory, *args, hooks_dir, input_bytes=None, check=True):
     """Runs git in directory and returns its completed process (stdout as bytes).
 
     Hooks (core.hooksPath is hooks_dir, an empty folder) and fsmonitor are switched off: both are
@@ -400,10 +400,11 @@ def git(directory, *args, hooks_dir, check=True):
     anything, and the copy never needs them.
     """
     env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
-    # stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads, blocks
-    # starting the process on Windows.
+    # Without input, stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads,
+    # blocks starting the process on Windows.
     result = subprocess.run(["git", "-c", f"core.hooksPath={hooks_dir}", "-c", "core.fsmonitor=false",
-                             "-C", directory, *args], capture_output=True, env=env, stdin=subprocess.DEVNULL)
+                             "-C", directory, *args], input=input_bytes, capture_output=True, env=env,
+                            **({} if input_bytes is not None else {"stdin": subprocess.DEVNULL}))
     if check and result.returncode != 0:
         raise ProbeError(f"git {' '.join(args)} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result
@@ -550,6 +551,14 @@ def remove_entry(path):
         pass
 
 
+def plain_name(name):
+    """Whether name (as git lists it) is a path inside the repository and outside .git: relative,
+    without "." or ".." parts and without a part ".git"."""
+    parts = re.split(r"[\\/]", name.rstrip("/"))
+    return not (os.path.isabs(name) or os.path.splitdrive(name)[0]
+                or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts))
+
+
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
@@ -561,7 +570,8 @@ class DisposableCopy:
     user's .git, so tags, branches, configuration or stashes that the command writes stay in the
     copy. Otherwise (and for projects outside git) the folder is copied, and why is given in notes.
     Files that git ignores (e.g. restored packages, bin, obj) are not copied; the command must
-    restore or build them.
+    restore or build them. Files tracked by Git LFS are copied as the pointers in git's index, as
+    git checks them out without LFS, so that a repository with large assets is copied quickly.
     No hook, fsmonitor or filter of the user's repository runs while the copy is made: git runs
     with hooks and fsmonitor switched off, and nothing is checked out, so no smudge filter runs.
     Copies that a killed process could not delete are deleted when the next copy is made.
@@ -600,9 +610,9 @@ class DisposableCopy:
             self.close()
             raise
 
-    def _git(self, directory, *args, check=True):
+    def _git(self, directory, *args, input_bytes=None, check=True):
         """git with the hooks switched off (see git)."""
-        return git(directory, *args, hooks_dir=self.no_hooks, check=check)
+        return git(directory, *args, hooks_dir=self.no_hooks, input_bytes=input_bytes, check=check)
 
     def _why_no_clone(self):
         """Why a git clone cannot hold the project, or None if it can."""
@@ -636,17 +646,65 @@ class DisposableCopy:
         # submodules as they are checked out, and untracked ones that git does not ignore.
         index = self._git(self.top, "ls-files", "--stage", "-z").stdout
         submodules = set()
-        tracked = set()
+        names = set()
+        blobs = {}  # the blob in the index of each tracked file without merge conflict
         for entry in filter(None, index.decode("utf-8", "surrogateescape").split("\0")):
             mode, _, rest = entry.partition(" ")
-            name = rest.split("\t", 1)[1]
-            (submodules if mode == "160000" else tracked).add(name)
+            info, name = rest.split("\t", 1)
+            if mode == "160000":
+                submodules.add(name)
+                continue
+            names.add(name)
+            blob, stage = info.split(" ")
+            if stage == "0" and plain_name(name) and os.path.lexists(os.path.join(self.top, name)):
+                blobs[name] = blob
         untracked = self._git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
-        tracked.update(filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")))
-        for name in sorted(tracked - submodules):
+        names.update(filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")))
+        lfs = self._lfs_files(sorted(blobs))
+        for name in sorted(names - submodules - lfs):
             self._copy_into_clone(name)
         for name in sorted(submodules):
             self._copy_into_clone(name, submodule=True)
+        if lfs:
+            self._write_blobs({name: blobs[name] for name in lfs})
+            self.notes.append(f"{len(lfs)} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
+                              "index), not with their content.")
+
+    def _lfs_files(self, names):
+        """The names (tracked files) that Git LFS handles (attribute filter=lfs).
+
+        git check-attr only reads the .gitattributes files; it runs no filter.
+        """
+        if not names:
+            return set()
+        listed = "\0".join(names).encode("utf-8", "surrogateescape") + b"\0"
+        answer = self._git(self.top, "check-attr", "-z", "--stdin", "filter", input_bytes=listed).stdout
+        fields = answer.decode("utf-8", "surrogateescape").split("\0")
+        return {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] == "lfs"}
+
+    def _write_blobs(self, blobs):
+        """Writes each blob (name: object id) of the user's repository into the clone as file name.
+
+        git cat-file --batch writes the objects as they are stored; it runs no filter. A blob that
+        is missing is replaced by the user's file.
+        """
+        order = sorted(blobs)
+        answer = self._git(self.top, "cat-file", "--batch",
+                           input_bytes="".join(blobs[name] + "\n" for name in order).encode("ascii")).stdout
+        position = 0
+        for name in order:
+            header_end = answer.index(b"\n", position)
+            header = answer[position:header_end].split()
+            position = header_end + 1
+            if len(header) != 3 or header[1] != b"blob":
+                self._copy_into_clone(name)
+                continue
+            size = int(header[2])
+            target = os.path.join(self.repository, name)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as stream:
+                stream.write(answer[position:position + size])
+            position += size + 1  # the content is followed by a line break
 
     def _copy_into_clone(self, name, submodule=False):
         """Copies the file, link or folder name (relative to the repository) into the clone.
@@ -657,9 +715,7 @@ class DisposableCopy:
         the index as they are, and the index of a project from someone else may name "../x", an
         absolute path or a file in .git, which would be read or written outside the copy.
         """
-        parts = re.split(r"[\\/]", name.rstrip("/"))
-        if (os.path.isabs(name) or os.path.splitdrive(name)[0]
-                or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts)):
+        if not plain_name(name):
             self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
             return
         source = os.path.join(self.top, name.rstrip("/"))
