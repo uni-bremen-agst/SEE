@@ -1,6 +1,5 @@
 using LibGit2Sharp;
 using NUnit.Framework;
-using SEE.Graphs.Utils;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -8,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
+using static SEE.VCS.WorkingTreeRepository;
 
 namespace SEE.VCS
 {
@@ -27,8 +27,8 @@ namespace SEE.VCS
     /// </code>
     ///
     /// B is the base both branches start from; O and T each change it in
-    /// their own way. Unlike <see cref="ThrowawayRepository"/>, the repository
-    /// has a real working tree and index, so that it can be checked that the
+    /// their own way. The repository is a <see cref="WorkingTreeRepository"/>,
+    /// with a real working tree and index, so that it can be checked that the
     /// trial merge leaves them alone.
     /// </remarks>
     internal class TestTrialMerge
@@ -44,21 +44,14 @@ namespace SEE.VCS
         private const string theirs = "theirs";
 
         /// <summary>
-        /// The author and committer of every commit.
-        /// </summary>
-        private static readonly Signature developer =
-            new("Jan Muller", "muller@example.com",
-                new DateTimeOffset(2024, 4, 1, 12, 0, 0, TimeSpan.Zero));
-
-        /// <summary>
-        /// The directory of the repository of the current test.
-        /// </summary>
-        private string location;
-
-        /// <summary>
         /// The repository of the current test.
         /// </summary>
-        private Repository repo;
+        private WorkingTreeRepository repository;
+
+        /// <summary>
+        /// The git repository of <see cref="repository"/>.
+        /// </summary>
+        private Repository repo => repository.Repo;
 
         /// <summary>
         /// Creates an empty repository in a fresh directory of the temporary directory.
@@ -66,18 +59,7 @@ namespace SEE.VCS
         [SetUp]
         public void SetUp()
         {
-            location = Path.Combine(Path.GetTempPath(), "TestTrialMerge-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(location);
-            try
-            {
-                repo = new Repository(Repository.Init(location));
-            }
-            catch
-            {
-                // NUnit does not run TearDown when SetUp fails.
-                TearDown();
-                throw;
-            }
+            repository = new WorkingTreeRepository(nameof(TestTrialMerge));
         }
 
         /// <summary>
@@ -86,12 +68,8 @@ namespace SEE.VCS
         [TearDown]
         public void TearDown()
         {
-            repo?.Dispose();
-            repo = null;
-            if (Directory.Exists(location))
-            {
-                Filenames.DeleteReadOnlyDirectory(location);
-            }
+            repository?.Dispose();
+            repository = null;
         }
 
         /// <summary>
@@ -102,9 +80,9 @@ namespace SEE.VCS
         public void SameLineConflicts()
         {
             const string path = "src/Shared.cs";
-            BuildHistory(makeBase: () => Write(path, Lines(5)),
-                         changeOurs: () => Write(path, WithLine(Lines(5), 3, "ours")),
-                         changeTheirs: () => Write(path, WithLine(Lines(5), 3, "theirs")));
+            BuildHistory(makeBase: () => repository.Write(path, Lines(5)),
+                         changeOurs: () => repository.Write(path, WithLine(Lines(5), 3, "ours")),
+                         changeTheirs: () => repository.Write(path, WithLine(Lines(5), 3, "theirs")));
 
             TrialMerge result = RunTimed(ours, theirs);
 
@@ -120,11 +98,11 @@ namespace SEE.VCS
         {
             BuildHistory(makeBase: () =>
                          {
-                             Write("A.cs", Lines(5));
-                             Write("B.cs", Lines(5));
+                             repository.Write("A.cs", Lines(5));
+                             repository.Write("B.cs", Lines(5));
                          },
-                         changeOurs: () => Write("A.cs", WithLine(Lines(5), 3, "ours")),
-                         changeTheirs: () => Write("B.cs", WithLine(Lines(5), 3, "theirs")));
+                         changeOurs: () => repository.Write("A.cs", WithLine(Lines(5), 3, "ours")),
+                         changeTheirs: () => repository.Write("B.cs", WithLine(Lines(5), 3, "theirs")));
 
             TrialMerge result = RunTimed(ours, theirs);
 
@@ -140,9 +118,9 @@ namespace SEE.VCS
         public void DistantLinesDoNotConflict()
         {
             const string path = "Shared.cs";
-            BuildHistory(makeBase: () => Write(path, Lines(20)),
-                         changeOurs: () => Write(path, WithLine(Lines(20), 2, "ours")),
-                         changeTheirs: () => Write(path, WithLine(Lines(20), 18, "theirs")));
+            BuildHistory(makeBase: () => repository.Write(path, Lines(20)),
+                         changeOurs: () => repository.Write(path, WithLine(Lines(20), 2, "ours")),
+                         changeTheirs: () => repository.Write(path, WithLine(Lines(20), 18, "theirs")));
 
             TrialMerge result = RunTimed(ours, theirs);
 
@@ -165,22 +143,22 @@ namespace SEE.VCS
         {
             BuildHistory(makeBase: () =>
                          {
-                             Write("Shared.cs", Lines(20));
-                             Write("Conflict.cs", Lines(5));
+                             repository.Write("Shared.cs", Lines(20));
+                             repository.Write("Conflict.cs", Lines(5));
                          },
                          changeOurs: () =>
                          {
-                             Write("Shared.cs", WithLine(Lines(20), 2, "ours"));
-                             Write("Conflict.cs", WithLine(Lines(5), 1, "ours"));
+                             repository.Write("Shared.cs", WithLine(Lines(20), 2, "ours"));
+                             repository.Write("Conflict.cs", WithLine(Lines(5), 1, "ours"));
                          },
                          changeTheirs: () =>
                          {
-                             Write("Shared.cs", WithLine(Lines(20), 18, "theirs"));
-                             Write("Conflict.cs", WithLine(Lines(5), 1, "theirs"));
+                             repository.Write("Shared.cs", WithLine(Lines(20), 18, "theirs"));
+                             repository.Write("Conflict.cs", WithLine(Lines(5), 1, "theirs"));
                          });
-            WriteFile("Untracked.txt", "not tracked\n");
-            WriteFile("Shared.cs", WithLine(Lines(20), 10, "modified, not staged"));
-            Write("Staged.cs", "staged, not committed\n");
+            repository.WriteFile("Untracked.txt", "not tracked\n");
+            repository.WriteFile("Shared.cs", WithLine(Lines(20), 10, "modified, not staged"));
+            repository.Write("Staged.cs", "staged, not committed\n");
 
             string headBefore = DescribeHead();
             string indexBefore = DescribeIndex();
@@ -207,9 +185,9 @@ namespace SEE.VCS
         [Test]
         public void UnknownBranchIsReported()
         {
-            BuildHistory(makeBase: () => Write("A.cs", Lines(5)),
-                         changeOurs: () => Write("A.cs", WithLine(Lines(5), 1, "ours")),
-                         changeTheirs: () => Write("A.cs", WithLine(Lines(5), 5, "theirs")));
+            BuildHistory(makeBase: () => repository.Write("A.cs", Lines(5)),
+                         changeOurs: () => repository.Write("A.cs", WithLine(Lines(5), 1, "ours")),
+                         changeTheirs: () => repository.Write("A.cs", WithLine(Lines(5), 5, "theirs")));
 
             ArgumentException asTheirs
                 = Assert.Throws<ArgumentException>(() => TrialMerge.Run(repo, ours, "nonexistent"));
@@ -229,9 +207,9 @@ namespace SEE.VCS
         public void DeletedVersusModifiedConflicts()
         {
             const string path = "src/Shared.cs";
-            BuildHistory(makeBase: () => Write(path, Lines(5)),
+            BuildHistory(makeBase: () => repository.Write(path, Lines(5)),
                          changeOurs: () => Commands.Remove(repo, path),
-                         changeTheirs: () => Write(path, WithLine(Lines(5), 3, "theirs")));
+                         changeTheirs: () => repository.Write(path, WithLine(Lines(5), 3, "theirs")));
 
             TrialMerge deletedByOurs = RunTimed(ours, theirs);
             Assert.That(deletedByOurs.HasConflicts, Is.True);
@@ -243,38 +221,15 @@ namespace SEE.VCS
         }
 
         /// <summary>
-        /// Builds the history described in the remarks on this class: commits
-        /// what <paramref name="makeBase"/> stages as B, then O and T on the new
-        /// branches <see cref="ours"/> and <see cref="theirs"/>, and checks out
-        /// the branch of B again.
+        /// Builds the history described in the remarks on this class, with the
+        /// branches <see cref="ours"/> and <see cref="theirs"/>.
         /// </summary>
         /// <param name="makeBase">Stages the content of B.</param>
         /// <param name="changeOurs">Stages the changes O makes to B.</param>
         /// <param name="changeTheirs">Stages the changes T makes to B.</param>
         private void BuildHistory(Action makeBase, Action changeOurs, Action changeTheirs)
         {
-            makeBase();
-            Commit baseCommit = repo.Commit("Base", developer, developer);
-            // The name of the first branch depends on the configuration of git.
-            string mainBranch = repo.Head.FriendlyName;
-
-            CommitOnNewBranch(ours, baseCommit, changeOurs);
-            CommitOnNewBranch(theirs, baseCommit, changeTheirs);
-            Commands.Checkout(repo, mainBranch);
-        }
-
-        /// <summary>
-        /// Creates the branch <paramref name="name"/> at <paramref name="start"/>,
-        /// checks it out and commits what <paramref name="change"/> stages.
-        /// </summary>
-        /// <param name="name">The name of the branch.</param>
-        /// <param name="start">The commit the branch starts from.</param>
-        /// <param name="change">Stages the changes to be committed.</param>
-        private void CommitOnNewBranch(string name, Commit start, Action change)
-        {
-            Commands.Checkout(repo, repo.CreateBranch(name, start));
-            change();
-            repo.Commit("Change on " + name, developer, developer);
+            repository.BuildHistory(makeBase, ours, changeOurs, theirs, changeTheirs);
         }
 
         /// <summary>
@@ -292,63 +247,6 @@ namespace SEE.VCS
             Debug.Log($"Trial merge of {ourBranch} and {theirBranch} took "
                       + $"{stopwatch.Elapsed.TotalMilliseconds:F2} ms.\n");
             return result;
-        }
-
-        /// <summary>
-        /// Writes <paramref name="content"/> to the file <paramref name="path"/>
-        /// of the working tree and stages it.
-        /// </summary>
-        /// <param name="path">The path of the file, relative to the root of the
-        /// repository and separated by <c>/</c>.</param>
-        /// <param name="content">The content of the file.</param>
-        private void Write(string path, string content)
-        {
-            WriteFile(path, content);
-            Commands.Stage(repo, path);
-        }
-
-        /// <summary>
-        /// Writes <paramref name="content"/> to the file <paramref name="path"/>
-        /// of the working tree without staging it.
-        /// </summary>
-        /// <param name="path">The path of the file, relative to the root of the
-        /// repository and separated by <c>/</c>.</param>
-        /// <param name="content">The content of the file.</param>
-        private void WriteFile(string path, string content)
-        {
-            string fullPath = Path.Combine(location, path.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
-            File.WriteAllText(fullPath, content);
-        }
-
-        /// <summary>
-        /// A text of <paramref name="count"/> numbered lines.
-        /// </summary>
-        /// <param name="count">The number of lines.</param>
-        /// <returns>The text.</returns>
-        private static string Lines(int count)
-        {
-            StringBuilder text = new();
-            for (int i = 1; i <= count; i++)
-            {
-                text.Append("line ").Append(i).Append('\n');
-            }
-            return text.ToString();
-        }
-
-        /// <summary>
-        /// <paramref name="text"/> with its line <paramref name="lineNumber"/>
-        /// replaced by <paramref name="replacement"/>.
-        /// </summary>
-        /// <param name="text">The text, each line ended by <c>\n</c>.</param>
-        /// <param name="lineNumber">The number of the line to replace, counted from 1.</param>
-        /// <param name="replacement">The new line, without its end.</param>
-        /// <returns>The changed text.</returns>
-        private static string WithLine(string text, int lineNumber, string replacement)
-        {
-            string[] lines = text.Split('\n');
-            lines[lineNumber - 1] = replacement;
-            return string.Join("\n", lines);
         }
 
         /// <summary>
@@ -383,8 +281,8 @@ namespace SEE.VCS
         private string DescribeWorkingTree()
         {
             StringBuilder description = new();
-            string gitDirectory = Path.Combine(location, ".git") + Path.DirectorySeparatorChar;
-            List<string> files = Directory.EnumerateFiles(location, "*", SearchOption.AllDirectories)
+            string gitDirectory = Path.Combine(repository.Location, ".git") + Path.DirectorySeparatorChar;
+            List<string> files = Directory.EnumerateFiles(repository.Location, "*", SearchOption.AllDirectories)
                                           .Where(file => !file.StartsWith(gitDirectory, StringComparison.Ordinal))
                                           .OrderBy(file => file, StringComparer.Ordinal)
                                           .ToList();

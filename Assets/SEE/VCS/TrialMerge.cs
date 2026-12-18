@@ -17,6 +17,17 @@ namespace SEE.VCS
     /// libgit2 may write unreferenced objects into .git/objects, for instance
     /// the content of a file it has merged without conflict. No reference
     /// points at them, and git gc eventually removes them.
+    ///
+    /// Renames are detected (<see cref="MergeOptionsBase.FindRenames"/> is true
+    /// by default). Where one branch renames a file and modifies it and the
+    /// other modifies the same lines under the former name, the merge conflicts,
+    /// and the file is listed under both names, whichever branch renamed it:
+    /// libgit2 groups the conflicting entries of the index by path, so the
+    /// entry of the renaming side, under the new name, makes one conflict, and
+    /// the entries of the ancestor and of the other side, under the former
+    /// name, make another. The index records that both belong together in its
+    /// name entries (<see cref="ConflictCollection.Names"/>), which are not
+    /// read here. git merge-tree lists only the new name in that case.
     /// </remarks>
     public sealed class TrialMerge
     {
@@ -113,7 +124,8 @@ namespace SEE.VCS
         /// Where a file is deleted on one side and modified on the other, the
         /// entry of the side that deleted it is null, hence the first entry that
         /// is not null is taken. Where the file is renamed, the paths may differ;
-        /// ours is preferred.
+        /// ours is preferred. As stated in the remarks on this class, a renamed
+        /// file in conflict yields two conflicts, one under each name.
         /// </remarks>
         /// <param name="conflict">The conflict.</param>
         /// <returns>The path of the conflicting file.</returns>
