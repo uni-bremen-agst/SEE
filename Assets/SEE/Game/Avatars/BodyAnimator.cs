@@ -266,10 +266,18 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
-        /// Closes the MediaPipe graphs and disposes of the pose landmarker and
-        /// gesture recognizer ressources.
+        /// Disposes of all MediaPipe-related resources when the component is destroyed.
         /// </summary>
         private void OnDestroy()
+        {
+            DisposeMediaPipeResources();
+        }
+
+        /// <summary>
+        /// Closes the MediaPipe graphs, disposes of the pose landmarker and
+        /// gesture recognizer resources and texture frames.
+        /// </summary>
+        private void DisposeMediaPipeResources()
         {
             poseLandmarker?.Close();
             if (poseLandmarker != null)
@@ -282,6 +290,9 @@ namespace SEE.Game.Avatars
             {
                 ((IDisposable)gestureRecognizer).Dispose();
             }
+
+            currentTextureFrame?.Dispose();
+            nextTextureFrame?.Dispose();
         }
 
         /// <summary>
@@ -678,6 +689,8 @@ namespace SEE.Game.Avatars
                 stopwatch.Stop();
             }
             webCamTexture = newWebcam;
+
+            DisposeMediaPipeResources();
         }
 
         /// <summary>
