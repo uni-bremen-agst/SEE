@@ -449,6 +449,47 @@ namespace SEE.Net
         }
 
         /// <summary>
+        /// Releases the selections of a disconnected client and informs the remaining clients.
+        /// Preserves objects still registered as selected by another client.
+        /// Records each released selection for subsequent synchronization of new clients.
+        /// No actions are sent once the network session is shutting down.
+        /// </summary>
+        /// <param name="clientId">The network ID of the disconnected client.</param>
+        internal void ReleaseClientSelections(ulong clientId)
+        {
+            if (!IsServer || sessionCancellation == null || !IsSessionActive(sessionCancellation.Token))
+            {
+                return;
+            }
+
+            if (!SetSelectNetAction.SelectedObjects.TryGetValue(clientId, out HashSet<InteractableObject> selected))
+            {
+                return;
+            }
+
+            SetSelectNetAction.SelectedObjects.Remove(clientId);
+            foreach (InteractableObject interactable in selected)
+            {
+                if (interactable == null || !ReferenceEquals(InteractableObject.Get(interactable.name), interactable)
+                    || SetSelectNetAction.SelectedObjects.Values.Any(objects => objects.Contains(interactable)))
+                {
+                    continue;
+                }
+
+                SetSelectNetAction release = new(interactable, false) { Requester = ServerClientId };
+                string serializedRelease = ActionSerializer.Serialize(release);
+                Network.NetworkActionList.Add(serializedRelease);
+                ForwardToClients(serializedRelease, ServerClientId, null);
+
+                // Client RPCs are not executed on the host. Release its local state explicitly.
+                if (IsHost && interactable.IsSelected)
+                {
+                    interactable.SetSelect(false, false);
+                }
+            }
+        }
+
+        /// <summary>
         /// Syncs the current state of the server with the connecting client.
         /// Ignores repeated requests while synchronization of the same client is in progress.
         /// </summary>

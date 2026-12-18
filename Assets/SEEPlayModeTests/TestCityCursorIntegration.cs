@@ -525,6 +525,182 @@ namespace SEE.Gizmos
         }
 
         /// <summary>
+        /// Verifies that disconnecting the last client registered for a selected node releases its selection,
+        /// stops blinking and leaves no active selection when the stored network actions are replayed.
+        /// </summary>
+        /// <returns>An enumerator waiting for network and node initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator DisconnectReleasesSelectedNode()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            Assert.That(manager.ConnectedClients.Count, Is.EqualTo(1));
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Disconnect Selection Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            city.BaseAnimationDuration = 1f;
+            Graph graph = new("DisconnectSelectionGraph");
+            Node node = new() { ID = "DisconnectSelection-" + System.Guid.NewGuid().ToString("N") };
+            graph.AddNode(node);
+
+            elementObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            elementObject.name = node.ID;
+            elementObject.tag = Tags.Node;
+            elementObject.transform.SetParent(cityObject.transform, false);
+            elementObject.AddComponent<NodeRef>().Value = node;
+            Renderer renderer = elementObject.GetComponent<Renderer>();
+            renderer.material = MaterialsFactory.New(MaterialsFactory.ShaderType.OpaqueMetallic, Color.white);
+            Portal.SetPortal(elementObject, new Vector2(-5f, -5f), new Vector2(5f, 5f));
+            GraphElementIDMap.Add(elementObject);
+            InteractableGraphElement interactable = elementObject.AddComponent<InteractableGraphElement>();
+            yield return null;
+
+            const ulong disconnectedClient = ulong.MaxValue - 1;
+            const ulong remainingClient = ulong.MaxValue - 2;
+            MethodInfo disconnect = typeof(Network).GetMethod(
+                "OnClientDisconnectCallbackForServer", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(disconnect, Is.Not.Null);
+
+            try
+            {
+                SetSelectNetAction selected = new(interactable, true) { Requester = disconnectedClient };
+                SetSelectNetAction remainingSelection = new(interactable, true) { Requester = remainingClient };
+
+                // Simulate two remote requests through the actual host's server action processing.
+                selected.Execute();
+                remainingSelection.Execute();
+                deadline = Time.realtimeSinceStartup + 10f;
+                while (Time.realtimeSinceStartup < deadline
+                       && (!SetSelectNetAction.SelectedObjects.ContainsKey(disconnectedClient)
+                           || !SetSelectNetAction.SelectedObjects.ContainsKey(remainingClient)))
+                {
+                    yield return null;
+                }
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(disconnectedClient), Is.True);
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(remainingClient), Is.True);
+                Assert.That(SetSelectNetAction.SelectedObjects[disconnectedClient], Does.Contain(interactable));
+                Assert.That(SetSelectNetAction.SelectedObjects[remainingClient], Does.Contain(interactable));
+                Assert.That(Network.NetworkActionList, Does.Contain(ActionSerializer.Serialize(selected)));
+
+                // The host does not execute its own client RPCs.
+                ReplayInteractionAction(selected);
+                Assert.That(interactable.IsSelected, Is.True);
+                List<Tween> tweens = DOTween.TweensByTarget(renderer.material);
+                Assert.That(tweens, Is.Not.Null);
+                Tween blink = tweens.Find(tween => tween.IsActive() && tween.Loops() == -1);
+                Assert.That(blink, Is.Not.Null);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                yield return null;
+
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(disconnectedClient), Is.False,
+                            "The disconnected client retained its server-side selection registration.");
+                Assert.That(SetSelectNetAction.SelectedObjects[remainingClient], Does.Contain(interactable));
+                Assert.That(interactable.IsSelected, Is.True, "The remaining client's selection was released.");
+                Assert.That(blink.IsActive(), Is.True);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { disconnectedClient });
+                Assert.That(interactable.IsSelected, Is.True);
+
+                disconnect.Invoke(UserSetting.Instance.Network, new object[] { remainingClient });
+                yield return null;
+
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(remainingClient), Is.False);
+                Assert.That(interactable.IsSelected, Is.False, "The last client's selection was not released.");
+                Assert.That(InteractableObject.SelectedObjects.Contains(interactable), Is.False);
+                Assert.That(blink.IsActive(), Is.False, "The node continued blinking after disconnect.");
+
+                // Replay the relevant stored actions on the now unselected node as a late joiner would.
+                foreach (string serializedAction in Network.NetworkActionList)
+                {
+                    if (ActionSerializer.Deserialize(serializedAction) is SetSelectNetAction selection
+                        && selection.ID == node.ID)
+                    {
+                        selection.ExecuteOnClient();
+                    }
+                }
+                Assert.That(interactable.IsSelected, Is.False, "A late joiner received an obsolete selection.");
+                Assert.That(InteractableObject.SelectedObjects.Contains(interactable), Is.False);
+            }
+            finally
+            {
+                SetSelectNetAction.SelectedObjects.Remove(disconnectedClient);
+                SetSelectNetAction.SelectedObjects.Remove(remainingClient);
+                if (interactable != null && interactable.IsSelected)
+                {
+                    interactable.SetSelect(false, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a shared deselection clears every registration for the deselected node
+        /// without removing other selections belonging to those clients.
+        /// </summary>
+        /// <returns>An enumerator waiting for network and node initialization.</returns>
+        [UnityTest, IsolatedBackendDirectory]
+        public IEnumerator SharedDeselectionClearsServerRegistrations()
+        {
+            NetworkManager manager = NetworkManager.Singleton;
+            Assert.That(manager != null && manager.IsHost && manager.IsListening, Is.True);
+            float deadline = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < deadline
+                   && (Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned))
+            {
+                yield return null;
+            }
+            Assert.That(Network.ActionNetworkInst != null && Network.ActionNetworkInst.IsSpawned, Is.True);
+
+            cityObject = new GameObject("Shared Selection Registration Test City") { tag = Tags.CodeCity };
+            SEECity city = cityObject.AddComponent<SEECity>();
+            city.enabled = false;
+            Graph graph = new("SharedSelectionRegistrationGraph");
+            FieldInfo loadedGraph =
+                typeof(SEECity).GetField("loadedGraph", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(loadedGraph, Is.Not.Null);
+            loadedGraph.SetValue(city, graph);
+
+            string prefix = "SharedSelection-" + System.Guid.NewGuid().ToString("N");
+            InteractableGraphElement shared = CreateWorldHoverTestNode(graph, prefix + "-Shared", out elementObject);
+            InteractableGraphElement other = CreateWorldHoverTestNode(graph, prefix + "-Other", out _);
+            yield return null;
+
+            const ulong firstClient = ulong.MaxValue - 1;
+            const ulong secondClient = ulong.MaxValue - 2;
+            try
+            {
+                new SetSelectNetAction(shared, true) { Requester = firstClient }.Execute();
+                new SetSelectNetAction(shared, true) { Requester = secondClient }.Execute();
+                new SetSelectNetAction(other, true) { Requester = firstClient }.Execute();
+                yield return null;
+
+                Assert.That(SetSelectNetAction.SelectedObjects[firstClient], Does.Contain(shared));
+                Assert.That(SetSelectNetAction.SelectedObjects[firstClient], Does.Contain(other));
+                Assert.That(SetSelectNetAction.SelectedObjects[secondClient], Does.Contain(shared));
+
+                new SetSelectNetAction(shared, false) { Requester = secondClient }.Execute();
+                yield return null;
+
+                Assert.That(SetSelectNetAction.SelectedObjects.ContainsKey(secondClient), Is.False);
+                Assert.That(SetSelectNetAction.SelectedObjects[firstClient].Contains(shared), Is.False);
+                Assert.That(SetSelectNetAction.SelectedObjects[firstClient], Does.Contain(other));
+            }
+            finally
+            {
+                SetSelectNetAction.SelectedObjects.Remove(firstClient);
+                SetSelectNetAction.SelectedObjects.Remove(secondClient);
+            }
+        }
+
+        /// <summary>
         /// Verifies that shutting down the network clears server-side hover, selection, and grab registrations.
         /// Sends real network actions from the host without setting local interaction flags.
         /// </summary>

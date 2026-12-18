@@ -736,7 +736,7 @@ namespace SEE.Net
 
         /// <summary>
         /// Callback called when a client has disconnected from the server.
-        /// Releases the client's grabs and hovers in the active network session.
+        /// Releases the client's grabs, hovers, and selections in the active network session.
         /// Displays a notification on the host and logs the disconnection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
@@ -747,6 +747,7 @@ namespace SEE.Net
             {
                 actionNetwork.ReleaseClientGrabs(client);
                 actionNetwork.ReleaseClientHovers(client);
+                actionNetwork.ReleaseClientSelections(client);
             }
 
             if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
