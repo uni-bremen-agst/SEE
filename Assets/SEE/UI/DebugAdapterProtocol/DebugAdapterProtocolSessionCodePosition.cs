@@ -89,10 +89,21 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 codeWindow = Canvas.AddComponent<CodeWindow>();
                 codeWindow.Title = Path.GetFileName(lastCodePath);
-                codeWindow.EnterFromFileAsync(lastCodePath).Forget();
+                // Until its file is loaded, the window holds a one-line placeholder, and a line marked
+                // in it is lost when the text arrives. So the line is marked only once the window has
+                // started and its file has been loaded, whichever comes last.
+                StartedAndLoadedGate gate = new(MarkWhenLoaded, () => codeWindow != null);
+                loadingCodeWindow = codeWindow;
+                loadingCodeWindowGate = gate;
+                LoadCodeWindowAsync(codeWindow, lastCodePath, gate).Forget();
                 manager.AddWindow(codeWindow);
-                codeWindow.OnComponentInitialized += Mark;
+                codeWindow.OnComponentInitialized += gate.Started;
                 codeWindow.OnComponentInitialized += MakeActive;
+            }
+            else if (codeWindow == loadingCodeWindow && loadingCodeWindowGate is { IsPending: true })
+            {
+                // Still loading: the latest code position is marked once the text is there.
+                MakeActive();
             }
             else
             {
@@ -125,6 +136,42 @@ namespace SEE.UI.DebugAdapterProtocol
                     codeWindow.MarkLine(lastCodeLine);
                 }
             }
+            void MarkWhenLoaded()
+            {
+                // Meanwhile, the debuggee may have continued or stopped in another file.
+                if (!IsRunning && Filenames.OnCurrentPlatform(codeWindow.FilePath) == Filenames.OnCurrentPlatform(lastCodePath))
+                {
+                    Mark();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The code window most recently opened by <see cref="ShowCodePosition"/>, whose line is
+        /// marked by <see cref="loadingCodeWindowGate"/>.
+        /// </summary>
+        private CodeWindow loadingCodeWindow;
+
+        /// <summary>
+        /// Marks the code position in <see cref="loadingCodeWindow"/> once it has started and its
+        /// file has been loaded.
+        /// </summary>
+        private StartedAndLoadedGate loadingCodeWindowGate;
+
+        /// <summary>
+        /// Loads <paramref name="path"/> into <paramref name="codeWindow"/> and then tells
+        /// <paramref name="gate"/> that the file has been loaded.
+        /// </summary>
+        /// <param name="codeWindow">The new code window.</param>
+        /// <param name="path">The file to show.</param>
+        /// <param name="gate">The gate that marks the code position.</param>
+        private static async UniTaskVoid LoadCodeWindowAsync(CodeWindow codeWindow, string path, StartedAndLoadedGate gate)
+        {
+            await codeWindow.EnterFromFileAsync(path);
+            // A window whose file cannot be read destroys itself, which takes effect at the end of
+            // the frame; after it, the gate sees that the window is gone.
+            await UniTask.NextFrame();
+            gate.Loaded();
         }
 
         /// <summary>
