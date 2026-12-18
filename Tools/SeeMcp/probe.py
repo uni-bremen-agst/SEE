@@ -71,6 +71,12 @@ READER_GRACE_S = 5
 """How long to wait for the rest of the output after the command has ended."""
 MAX_PATH_STEPS = 20
 """At most this many steps are passed to show_path; longer paths are cut."""
+MAX_PROBES = 20
+"""At most this many probes per run: the user must be able to read all of them in SEE's dialog."""
+MAX_EXPRESSIONS = 10
+"""At most this many expressions per probe (see MAX_PROBES)."""
+MAX_EXPRESSION_LENGTH = 200
+"""At most this many characters per expression (see MAX_PROBES)."""
 
 SKIPPED_DIRECTORIES = (".git", ".vs", ".idea", "bin", "obj", "Library", "Temp", "Logs", "node_modules", "__pycache__")
 """Not copied when the project is not in a git repository (build output and caches)."""
@@ -1228,6 +1234,11 @@ def normalize_probes(raw_probes):
     """Checks the probes argument and returns a list of dicts with file, line and expressions."""
     if not isinstance(raw_probes, list) or not raw_probes:
         raise ProbeError("probes must be a non-empty list of {file, line, expressions}.")
+    # The expressions run as code; SEE shows them all, and a long list could hide one of them far
+    # below what the user reads.
+    if len(raw_probes) > MAX_PROBES:
+        raise ProbeError(f"At most {MAX_PROBES} probes per run (got {len(raw_probes)}), so that the user can read all "
+                         "of them in SEE's dialog. Probe fewer lines.")
     probes = []
     for raw in raw_probes:
         if not isinstance(raw, dict) or not raw.get("file") or not isinstance(raw.get("line"), int):
@@ -1235,6 +1246,10 @@ def normalize_probes(raw_probes):
         expressions = raw.get("expressions") or []
         if not isinstance(expressions, list) or not all(isinstance(e, str) and e.strip() for e in expressions):
             raise ProbeError(f"expressions of the probe at {raw['file']}:{raw['line']} must be a list of strings.")
+        if len(expressions) > MAX_EXPRESSIONS or any(len(e) > MAX_EXPRESSION_LENGTH for e in expressions):
+            raise ProbeError(f"The probe at {raw['file']}:{raw['line']} has too many or too long expressions: at most "
+                             f"{MAX_EXPRESSIONS} expressions of at most {MAX_EXPRESSION_LENGTH} characters each, so "
+                             "that the user can read them in SEE's dialog.")
         language = LANGUAGES.get(os.path.splitext(raw["file"])[1].lower())
         if language is None:
             raise ProbeError(f"Cannot probe '{raw['file']}': only {', '.join(sorted(LANGUAGES))} files are supported.")
@@ -1547,6 +1562,7 @@ TOOL = {
                                     "whose graph contains the probed files (see status)."},
             "probes": {
                 "type": "array",
+                "description": f"At most {MAX_PROBES} probes.",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -1555,7 +1571,9 @@ TOOL = {
                                                 "a file name a city knows (e.g. 'Program.cs') is enough."},
                         "line": {"type": "integer", "description": "The values are logged before this line (1-based)."},
                         "expressions": {"type": "array", "items": {"type": "string"},
-                                        "description": "Expressions to log, e.g. [\"sum\", \"i\"]; may be empty."},
+                                        "description": "Expressions to log, e.g. [\"sum\", \"i\"]; may be empty; "
+                                                       f"at most {MAX_EXPRESSIONS}, each at most "
+                                                       f"{MAX_EXPRESSION_LENGTH} characters."},
                     },
                     "required": ["file", "line"],
                 },

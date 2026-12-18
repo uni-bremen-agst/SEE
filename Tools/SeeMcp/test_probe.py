@@ -892,6 +892,21 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(outside, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
 
+    def test_probes_are_limited_so_that_the_dialog_can_show_them_all(self):
+        # A harmful expression could hide as probe 500 behind harmless ones, far below what the user reads.
+        many = [{"file": "app.py", "line": 4, "expressions": ["i"]}] * (probe.MAX_PROBES + 1)
+        for probes, words in [(many, "At most 20 probes"),
+                              ([{"file": "app.py", "line": 4, "expressions": ["i"] * 11}], "too many or too long"),
+                              ([{"file": "app.py", "line": 4, "expressions": ["i" + " " * 200]}], "too many or too long")]:
+            with self.subTest(words=words):
+                see = FakeSee()
+                answer = json.loads(probe.run_tool(self.arguments(probes=probes), see)[1])
+                self.assertFalse(answer["ok"])
+                self.assertIn(words, answer["message"])
+                self.assertEqual(see.calls, [])  # nothing was shown or run
+        limits = [{"file": "app.py", "line": 4, "expressions": ["i"] * probe.MAX_EXPRESSIONS}] * probe.MAX_PROBES
+        self.assertEqual(len(probe.normalize_probes(limits)), probe.MAX_PROBES)
+
     def test_invalid_numbers_are_reported(self):
         for name, value in [("max_hits", "many"), ("timeout_s", 0), ("max_hits", [5]), ("timeout_s", True)]:
             with self.subTest(name=name, value=value):
