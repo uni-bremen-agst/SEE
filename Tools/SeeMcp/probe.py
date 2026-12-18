@@ -653,7 +653,15 @@ class DisposableCopy:
 
         A folder is an untracked nested repository (git lists it, not its files) or a submodule:
         it is copied without its .git. A link is copied as a link, also if its target is missing.
+        A name that is no plain path inside the repository is not copied: git lists the names of
+        the index as they are, and the index of a project from someone else may name "../x", an
+        absolute path or a file in .git, which would be read or written outside the copy.
         """
+        parts = re.split(r"[\\/]", name.rstrip("/"))
+        if (os.path.isabs(name) or os.path.splitdrive(name)[0]
+                or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts)):
+            self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
+            return
         source = os.path.join(self.top, name.rstrip("/"))
         target = os.path.join(self.repository, name.rstrip("/"))
         if os.path.lexists(target):
