@@ -254,7 +254,7 @@ namespace SEE.UI.Menu
             if (scrollView != null)
             {
                 // Starts at the beginning of the text.
-                LayoutRebuilder.ForceRebuildLayoutImmediate(Description.rectTransform);
+                FitDescriptionHeight();
                 scrollView.verticalNormalizedPosition = 1;
             }
             YesButton.buttonText = configuration.YesText;
@@ -334,8 +334,7 @@ namespace SEE.UI.Menu
             Description.fontSize = 22;
             Description.alignment = TextAlignmentOptions.TopLeft;
             Description.overflowMode = TextOverflowModes.Overflow;
-            ContentSizeFitter fitter = description.gameObject.AddComponent<ContentSizeFitter>();
-            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            // The height of the text is set by FitDescriptionHeight.
 
             GameObject bar = new("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
             RectTransform barRect = (RectTransform)bar.transform;
@@ -364,10 +363,71 @@ namespace SEE.UI.Menu
             scrollRect.horizontal = false;
             scrollRect.vertical = true;
             scrollRect.movementType = ScrollRect.MovementType.Clamped;
-            scrollRect.scrollSensitivity = 30;
+            // The mouse wheel is handled in UpdateDesktop, so it must not scroll here as well.
+            scrollRect.scrollSensitivity = 0;
             scrollRect.verticalScrollbar = scrollbar;
             scrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
             scrollView = scrollRect;
+        }
+
+        /// <summary>
+        /// How far one step of the mouse wheel scrolls the description, in canvas units.
+        /// </summary>
+        private const float wheelStep = 60;
+
+        /// <summary>
+        /// Keeps the height of the scrollable description equal to the height of its text and
+        /// scrolls it with the mouse wheel while the mouse is over it.
+        /// </summary>
+        protected override void UpdateDesktop()
+        {
+            if (scrollView == null || !Dialog.activeInHierarchy)
+            {
+                return;
+            }
+            FitDescriptionHeight();
+            float wheel = Input.mouseScrollDelta.y;
+            RectTransform viewport = scrollView.viewport;
+            float overflow = Description.rectTransform.rect.height - viewport.rect.height;
+            if (wheel == 0 || overflow <= 0
+                || !RectTransformUtility.RectangleContainsScreenPoint(viewport, Input.mousePosition, CanvasCamera()))
+            {
+                return;
+            }
+            // Wheel up (positive) moves towards the beginning of the text (position 1).
+            scrollView.verticalNormalizedPosition
+                = Mathf.Clamp01(scrollView.verticalNormalizedPosition + wheel * wheelStep / overflow);
+        }
+
+        /// <summary>
+        /// Sets the height of the scrollable description to the height of its text, so that the
+        /// scroll view knows how far it can scroll and shows its scroll bar.
+        /// </summary>
+        /// <remarks>
+        /// This is done directly instead of with a <see cref="ContentSizeFitter"/>, so that it does
+        /// not depend on when Unity rebuilds the layout; the dialog may still be inactive when its
+        /// text is set. If the description were lower than its text, the text would still be
+        /// drawn, but the scroll view would have nothing to scroll and would hide its scroll bar.
+        /// </remarks>
+        private void FitDescriptionHeight()
+        {
+            RectTransform description = Description.rectTransform;
+            float height = Description.preferredHeight;
+            if (!Mathf.Approximately(description.rect.height, height))
+            {
+                description.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, height);
+            }
+        }
+
+        /// <summary>
+        /// The camera of the canvas the dialog is on, or null if the canvas is drawn over the
+        /// screen without a camera.
+        /// </summary>
+        /// <returns>The camera for converting screen points into the canvas.</returns>
+        private Camera CanvasCamera()
+        {
+            UnityEngine.Canvas canvas = Dialog.GetComponentInParent<UnityEngine.Canvas>();
+            return canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
         }
 
         /// <summary>
