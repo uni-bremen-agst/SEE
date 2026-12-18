@@ -132,6 +132,7 @@ namespace SEE.UI.DebugAdapterProtocol
             actions.Enqueue(() =>
             {
                 int stops = stopCount;
+                stopsAtLaunch = stops;
                 adapterHost.SendRequest(Adapter.GetLaunchRequest(), _ => OnLaunchAnswered(null, stops),
                                         (_, e) => OnLaunchAnswered(e.Message, stops));
                 foreach ((string path, Dictionary<int, SourceBreakpoint> breakpoints) in DebugBreakpointManager.Breakpoints)
@@ -448,6 +449,7 @@ namespace SEE.UI.DebugAdapterProtocol
             actions.Enqueue(() =>
             {
                 int stops = stopCount;
+                stopsAtLaunch = stops;
                 adapterHost.SendRequest(new RestartRequest { Arguments = Adapter.GetLaunchRequest() },
                                         _ => OnLaunchAnswered(null, stops), (_, e) => OnLaunchAnswered(e.Message, stops));
             });

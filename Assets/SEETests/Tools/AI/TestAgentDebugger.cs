@@ -46,6 +46,27 @@ namespace SEE.Tools.AI
             File.Delete(file);
         }
 
+        /// <summary>
+        /// A stop that the debug adapter reports before it answers the launch request (e.g. at a
+        /// breakpoint in the first line) marks the debuggee as running first, so that its state is
+        /// fetched and debug_status does not wait for it forever; so does a stop before the answer
+        /// to a continue or step request. Later stops while it is stopped need nothing.
+        /// </summary>
+        [Test]
+        public void StopBeforeTheLaunchAnswerFetchesItsState()
+        {
+            // The first stop since the launch request, before its answer: not running yet.
+            Assert.IsTrue(DebugAdapterProtocolSession.MustMarkRunningBeforeStop(false, false, 0, 0));
+            // The same after a restart while stopped (two stops before the restart request).
+            Assert.IsTrue(DebugAdapterProtocolSession.MustMarkRunningBeforeStop(false, false, 2, 2));
+            // The launch was answered first: the debuggee runs already.
+            Assert.IsFalse(DebugAdapterProtocolSession.MustMarkRunningBeforeStop(false, true, 0, 0));
+            // A stop before the answer to a continue or step request.
+            Assert.IsTrue(DebugAdapterProtocolSession.MustMarkRunningBeforeStop(true, false, 3, 0));
+            // Not the first stop since the launch, and no request pending.
+            Assert.IsFalse(DebugAdapterProtocolSession.MustMarkRunningBeforeStop(false, false, 1, 0));
+        }
+
         /// <summary>A line behind the end of the file is rejected without changing the breakpoints.</summary>
         [Test]
         public void LineOutsideTheFileIsRejected()

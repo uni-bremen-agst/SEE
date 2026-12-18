@@ -3,9 +3,12 @@
 A probe is a source location plus expressions: "log sum and i before line 25 of Program.cs".
 probe_run inserts the probes into a disposable copy of the project, never into the user's files:
 
-1. Copy: a git worktree if the project is in a git repository (plus the uncommitted and
-   untracked changes, so the run uses the code the user sees), otherwise a plain directory copy.
+1. Copy: if the project is in a git repository, a separate repository (a shared clone of HEAD,
+   not linked to the user's .git) with the files as the user has them, including uncommitted
+   and untracked changes; otherwise a plain directory copy. No git hook, fsmonitor or filter of
+   the project runs while the copy is made, because nothing has been allowed yet.
 2. Instrument: insert one log statement before each probed line, writing a marker line to stderr.
+   The marker is random for each run, so output of the program cannot be taken for a hit.
 3. Confirm: SEE shows the user the exact command, the folder and every probe expression with its
    file and line (confirm_run). Without SEE, after Cancel, or without an answer in time,
    nothing runs.
@@ -22,8 +25,10 @@ Only the Python standard library is used.
 import collections
 import io
 import json
+import ast
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -36,7 +41,13 @@ import tokenize
 import uuid
 
 MARKER = "@@SEE-PROBE@@"
-"""Starts every line a probe writes; followed by tab-separated fields: probe id, then one value per expression."""
+"""The default marker. Every line a probe writes starts with the marker, followed by tab-separated
+fields: probe id, then one value per expression. run_probes uses a random marker (new_marker)."""
+
+
+def new_marker():
+    """A marker for one run that the program's own output cannot contain by chance."""
+    return f"@@SEE-PROBE-{secrets.token_hex(8)}@@"
 
 ASK_SEE_LIMIT_S = 240
 """Ask SEE stops a question after this many seconds (AskSeeWindow.TimeoutSeconds)."""
@@ -95,11 +106,11 @@ def split_lines(text):
     return lines
 
 
-def statement(language, probe_id, expressions):
+def statement(language, probe_id, expressions, marker=MARKER):
     """The statement that logs the values of expressions for the probe with the given id."""
     if language == "csharp":
         # global::System: a type or namespace "System" of the project must not hide the real one.
-        parts = [f'"{MARKER}\\t{probe_id}"']
+        parts = [f'"{marker}\\t{probe_id}"']
         for expression in expressions:
             # Invariant culture: 64.6 must not become "64,6" on a German system.
             # Convert.ToString returns "" for null, so null is replaced by "null" first;
@@ -112,7 +123,7 @@ def statement(language, probe_id, expressions):
         return f"global::System.Console.Error.WriteLine({' + '.join(parts)});"
     if language == "python":
         values = "".join(f' + "\\t" + repr({expression}).replace("\\t", " ")' for expression in expressions)
-        return f'print("{MARKER}\\t{probe_id}"{values}, file=__import__("sys").stderr, flush=True)'
+        return f'print("{marker}\\t{probe_id}"{values}, file=__import__("sys").stderr, flush=True)'
     raise ProbeError(f"Unsupported language '{language}'.")
 
 
@@ -276,7 +287,69 @@ def unbraced_header(lines, index, code_lines=None):
     return None
 
 
-def instrument(text, insertions, language):
+CSHARP_LABEL = re.compile(r"^(case\b|default\s*:)")
+"""The start of a C# case or default label of a switch statement."""
+
+
+def csharp_code_line(code_lines, index, step):
+    """The index of the nearest line from index on (in the direction step, 1 or -1) that has code,
+    skipping blank lines, comments and preprocessor lines; None if there is none."""
+    while 0 <= index < len(code_lines):
+        text = code_lines[index][0]
+        if text and not text.startswith("#"):
+            return index
+        index += step
+    return None
+
+
+def csharp_problem(lines, index, code_lines):
+    """Why a C# statement inserted before lines[index] would change what the program does or never
+    run, or None. Checks the unbraced body of a statement, the expression body of a lambda, and
+    case and default labels."""
+    keyword = unbraced_header(lines, index, code_lines)
+    if keyword:
+        return (f"Line {index + 1} is where the body of an '{keyword}' starts; a probe there would become "
+                f"that body and change what the program does. Probe the line of the '{keyword}' "
+                "instead, or a line inside its braces.")
+    above = csharp_code_line(code_lines, index - 1, -1)
+    if above is not None and code_lines[above][0].endswith("=>"):
+        return (f"Line {index + 1} is the expression body after '=>' (of a lambda or an expression-bodied "
+                "member); a probe there would become that body, and the original expression would run at "
+                "another time or not at all. Probe a line inside a block body, or the line of the statement "
+                "that contains the lambda.")
+    below = csharp_code_line(code_lines, index, 1)
+    if below is not None and CSHARP_LABEL.match(code_lines[below][0]):
+        return (f"Line {index + 1} is (or comes just before) a case or default label; a probe there would be "
+                "part of the previous section, after its break, and would not run for this case. Probe the "
+                "first statement after the label instead.")
+    return None
+
+
+def python_docstring_problem(text, line):
+    """Why a Python statement inserted before the given line would turn a docstring into an
+    ordinary string (so that __doc__ becomes None), or None. A file that cannot be parsed is
+    not checked; the interpreter reports its error when the program runs."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) or not node.body:
+            continue
+        first = node.body[0]
+        if not (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)):
+            continue
+        header = 0 if isinstance(node, ast.Module) else node.lineno
+        if header < line <= first.lineno:
+            owner = "the module" if isinstance(node, ast.Module) else f"'{node.name}'"
+            return (f"Line {line} is at or before the docstring of {owner} (line {first.lineno}); a probe there "
+                    "would turn the docstring into an ordinary string, so __doc__ would be None. Probe the "
+                    "first line after the docstring instead.")
+    return None
+
+
+def instrument(text, insertions, language, marker=MARKER):
     """Inserts log statements into the source text of one file.
 
     insertions: list of (line, probe_id, expressions); the statement goes before that line
@@ -286,8 +359,10 @@ def instrument(text, insertions, language):
 
     A C# line that is the unbraced body of if, else, for, foreach, while, do, using, lock or
     fixed is rejected: the inserted statement would take the place of the body and change
-    what the program does. So is a line that starts inside a string literal spanning several
-    lines (the statement would become part of the string) or inside a C# block comment.
+    what the program does. So are the expression body of a C# lambda (after "=>"), a C# case or
+    default label (the statement would belong to the previous case), a line at or before a Python
+    docstring, and a line that starts inside a string literal spanning several lines (the
+    statement would become part of the string) or inside a C# block comment.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = split_lines(text)
@@ -303,11 +378,10 @@ def instrument(text, insertions, language):
         if inside == "comment":
             raise ProbeError(f"Line {line} lies inside a /* */ comment; a probe there would never run. "
                              "Probe a line with code.")
-        keyword = unbraced_header(lines, line - 1, code_lines) if language == "csharp" else None
-        if keyword:
-            raise ProbeError(f"Line {line} is where the body of an '{keyword}' starts; a probe there would become "
-                             f"that body and change what the program does. Probe the line of the '{keyword}' "
-                             "instead, or a line inside its braces.")
+        problem = (csharp_problem(lines, line - 1, code_lines) if language == "csharp"
+                   else python_docstring_problem(text, line))
+        if problem:
+            raise ProbeError(problem)
     for line, probe_id, expressions in sorted(insertions, key=lambda i: i[0], reverse=True):
         indentation = ""
         for candidate in range(line - 1, -1, -1):
@@ -315,7 +389,7 @@ def instrument(text, insertions, language):
                 content = lines[candidate]
                 indentation = content[:len(content) - len(content.lstrip())]
                 break
-        lines.insert(line - 1, indentation + statement(language, probe_id, expressions) + newline)
+        lines.insert(line - 1, indentation + statement(language, probe_id, expressions, marker) + newline)
     return "".join(lines)
 
 
@@ -323,13 +397,19 @@ def instrument(text, insertions, language):
 # Disposable copy
 # ---------------------------------------------------------------------------
 
-def git(directory, *args, input_bytes=None, check=True):
-    """Runs git in directory and returns its completed process (stdout as bytes)."""
-    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
-    # Without input, stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads,
-    # blocks starting the process on Windows.
-    result = subprocess.run(["git", "-C", directory, *args], input=input_bytes, capture_output=True, env=env,
-                            **({} if input_bytes is not None else {"stdin": subprocess.DEVNULL}))
+def git(directory, *args, hooks_dir, check=True):
+    """Runs git in directory and returns its completed process (stdout as bytes).
+
+    Hooks (core.hooksPath is hooks_dir, an empty folder) and fsmonitor are switched off: both are
+    programs that the repository's configuration names, and the project, with its .git, may come
+    from someone else (e.g. a downloaded folder). They must not run before the user has allowed
+    anything, and the copy never needs them.
+    """
+    env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1", GIT_TERMINAL_PROMPT="0")
+    # stdin is DEVNULL: inheriting the MCP server's stdin, which another thread reads, blocks
+    # starting the process on Windows.
+    result = subprocess.run(["git", "-c", f"core.hooksPath={hooks_dir}", "-c", "core.fsmonitor=false",
+                             "-C", directory, *args], capture_output=True, env=env, stdin=subprocess.DEVNULL)
     if check and result.returncode != 0:
         raise ProbeError(f"git {' '.join(args)} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result
@@ -353,10 +433,10 @@ def remove_tree(path):
         shutil.rmtree(path, onerror=retry_writable)
 
 
-def repository_top(directory):
+def repository_top(directory, hooks_dir):
     """The top folder of the git repository containing directory, or None if there is none."""
     try:
-        result = git(directory, "rev-parse", "--show-toplevel", check=False)
+        result = git(directory, "rev-parse", "--show-toplevel", hooks_dir=hooks_dir, check=False)
     except OSError:
         return None  # git is not installed
     if result.returncode != 0:
@@ -479,11 +559,17 @@ def remove_entry(path):
 class DisposableCopy:
     """A temporary copy of a project folder, deleted by close().
 
-    root is the copied project folder inside the copy; kind is "git worktree" or "directory copy".
-    A git worktree is used if the project lies in a repository with at least one commit and is
-    not ignored by git; otherwise (and for projects outside git) the folder is copied, and why
-    is given in notes. Folders and files that git ignores (e.g. restored packages, bin, obj)
-    are not in a worktree; the command must restore or build them.
+    root is the copied project folder inside the copy; kind is "git clone" or "directory copy".
+    If the project lies in a git repository with at least one commit and git does not ignore
+    it, the copy is a separate repository: a shared clone of HEAD (it reads the user's objects,
+    but writes its own), without remote and without checkout, filled with the user's files as
+    they are (tracked, changed and untracked; not the ignored ones). It is not linked to the
+    user's .git, so tags, branches, configuration or stashes that the command writes stay in the
+    copy. Otherwise (and for projects outside git) the folder is copied, and why is given in notes.
+    Files that git ignores (e.g. restored packages, bin, obj) are not copied; the command must
+    restore or build them.
+    No hook, fsmonitor or filter of the user's repository runs while the copy is made: git runs
+    with hooks and fsmonitor switched off, and nothing is checked out, so no smudge filter runs.
     Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
@@ -495,15 +581,23 @@ class DisposableCopy:
         with open(os.path.join(self.temp, OWNER_FILE), "w", encoding="utf-8") as stream:
             stream.write(str(os.getpid()))
         self.notes = []
-        self.top = repository_top(self.project_root)
+        self.kind = None
         try:
-            why_not = self._why_no_worktree() if self.top else None
+            # An empty folder for core.hooksPath (see git).
+            self.no_hooks = os.path.join(self.temp, "no-hooks")
+            os.mkdir(self.no_hooks)
+            self.top = repository_top(self.project_root, self.no_hooks)
+            why_not = self._why_no_clone() if self.top else None
             if self.top and not why_not:
-                self.kind = "git worktree"
-                self._make_worktree()
-            else:
+                try:
+                    self._make_clone()
+                    self.kind = "git clone"
+                except ProbeError as error:
+                    remove_entry(os.path.join(self.temp, "repo"))
+                    why_not = f"git could not make it ({error})."
+            if self.kind is None:
                 if why_not:
-                    self.notes.append(f"The project was copied as a folder, not as a git worktree: {why_not}")
+                    self.notes.append(f"The project was copied as a folder, not as a git clone: {why_not}")
                 self.kind = "directory copy"
                 self.root = os.path.join(self.temp, "copy")
                 shutil.copytree(self.project_root, self.root, symlinks=True,
@@ -512,69 +606,73 @@ class DisposableCopy:
             self.close()
             raise
 
-    def _why_no_worktree(self):
-        """Why a git worktree cannot hold the project, or None if it can."""
-        if git(self.top, "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode != 0:
+    def _git(self, directory, *args, check=True):
+        """git with the hooks switched off (see git)."""
+        return git(directory, *args, hooks_dir=self.no_hooks, check=check)
+
+    def _why_no_clone(self):
+        """Why a git clone cannot hold the project, or None if it can."""
+        if self._git(self.top, "rev-parse", "--verify", "--quiet", "HEAD", check=False).returncode != 0:
             return "the repository has no commit yet."
         relative = os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top))
-        if relative != "." and git(self.top, "check-ignore", "--quiet", "--no-index", relative,
-                                   check=False).returncode == 0:
+        if relative != "." and self._git(self.top, "check-ignore", "--quiet", "--no-index", relative,
+                                         check=False).returncode == 0:
             return "git ignores the project folder."
         return None
 
-    def _make_worktree(self):
-        """Creates a detached worktree of HEAD and copies the uncommitted and untracked changes into it."""
+    def _make_clone(self):
+        """Makes the separate repository (see the class comment) and copies the user's files into it."""
         self._remove_stale_probe_worktrees()
-        self.worktree = os.path.join(self.temp, "worktree")
-        git(self.top, "worktree", "add", "--detach", self.worktree, "HEAD")
-        # The administrative folder of the worktree in the repository (.git/worktrees/<name>).
-        self.admin = os.path.join(self.worktree, git(self.worktree, "rev-parse", "--git-dir").stdout.decode("utf-8").strip())
+        head = self._git(self.top, "rev-parse", "--verify", "HEAD^{commit}").stdout.decode("utf-8").strip()
+        self.repository = os.path.join(self.temp, "repo")
+        # --template: an empty folder, so the clone has no hooks; --no-checkout: nothing is
+        # checked out, so no filter of the project's .gitattributes runs.
+        self._git(self.temp, "clone", "--quiet", "--shared", "--no-checkout", f"--template={self.no_hooks}",
+                  self.top, self.repository)
+        # Without a remote, a push or fetch in the copy cannot reach the user's repository.
+        self._git(self.repository, "remote", "remove", "origin")
+        self._git(self.repository, "update-ref", "--no-deref", "HEAD", head)
+        self._git(self.repository, "read-tree", head)  # the index of HEAD; the files are not touched
         # git gives top with links resolved (e.g. /private/var instead of /var on macOS), so
-        # project_root must be resolved as well, or the relative path leads out of the worktree.
-        self.root = os.path.join(self.worktree,
+        # project_root must be resolved as well, or the relative path leads out of the copy.
+        self.root = os.path.join(self.repository,
                                  os.path.relpath(os.path.realpath(self.project_root), os.path.realpath(self.top)))
 
-        # The options override the user's configuration (diff.external, textconv filters,
-        # color.ui=always, diff.noprefix, diff.mnemonicPrefix, diff.context, diff.relative,
-        # diff.submodule, diff.ignoreSubmodules), which would make the patch unusable or describe
-        # something else than the changes of the files. Submodules are left out of the patch:
-        # they are copied as they are (see _copy_into_worktree).
-        changes = git(self.top, "diff", "HEAD", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
-                      "--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--no-relative",
-                      "--ignore-submodules=all", "--submodule=short").stdout
-        if changes.strip():
-            git(self.worktree, "apply", "--whitespace=nowarn", input_bytes=changes)
-        untracked = git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
-        for name in filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")):
-            self._copy_into_worktree(name)
-        # A worktree has empty folders for submodules; they get the user's checked-out state.
-        index = git(self.top, "ls-files", "--stage", "-z").stdout
+        # The files as the user has them: tracked ones (deleted ones are missing and skipped),
+        # submodules as they are checked out, and untracked ones that git does not ignore.
+        index = self._git(self.top, "ls-files", "--stage", "-z").stdout
+        submodules = set()
+        tracked = set()
         for entry in filter(None, index.decode("utf-8", "surrogateescape").split("\0")):
             mode, _, rest = entry.partition(" ")
-            if mode == "160000":
-                self._copy_into_worktree(rest.split("\t", 1)[1], submodule=True)
+            name = rest.split("\t", 1)[1]
+            (submodules if mode == "160000" else tracked).add(name)
+        untracked = self._git(self.top, "ls-files", "--others", "--exclude-standard", "-z").stdout
+        tracked.update(filter(None, untracked.decode("utf-8", "surrogateescape").split("\0")))
+        for name in sorted(tracked - submodules):
+            self._copy_into_clone(name)
+        for name in sorted(submodules):
+            self._copy_into_clone(name, submodule=True)
 
-    def _copy_into_worktree(self, name, submodule=False):
-        """Copies the file, link or folder name (relative to the repository) into the worktree.
+    def _copy_into_clone(self, name, submodule=False):
+        """Copies the file, link or folder name (relative to the repository) into the clone.
 
         A folder is an untracked nested repository (git lists it, not its files) or a submodule:
         it is copied without its .git. A link is copied as a link, also if its target is missing.
         """
         source = os.path.join(self.top, name.rstrip("/"))
-        target = os.path.join(self.worktree, name.rstrip("/"))
+        target = os.path.join(self.repository, name.rstrip("/"))
+        if os.path.lexists(target):
+            return
         if os.path.islink(source):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
-                if os.path.lexists(target):
-                    os.remove(target)
                 os.symlink(os.readlink(source), target, target_is_directory=os.path.isdir(source))
             except OSError as error:  # e.g. no right to create links on Windows
                 self.notes.append(f"The link '{name}' was not copied: {error}")
         elif os.path.isdir(source):
-            if os.path.isdir(target) and not os.listdir(target):
-                os.rmdir(target)
-            elif os.path.exists(target):
-                return
+            if submodule and not os.listdir(source):
+                self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
             shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
         elif os.path.exists(source):
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -583,14 +681,15 @@ class DisposableCopy:
             self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
 
     def _remove_stale_probe_worktrees(self):
-        """Removes the entries of probe worktrees that earlier runs left in the repository when they crashed.
+        """Removes the entries of probe worktrees that earlier versions of probe_run left in the
+        repository when they crashed (this version no longer makes worktrees).
 
         Only an entry whose worktree was the folder "worktree" in a see-probe-* folder of the
         temporary folder, and no longer exists, is removed. git worktree prune is not used:
         it would also remove the entries of the user's own worktrees that are missing at the
         moment (e.g. on an unplugged drive), which makes these worktrees unusable.
         """
-        common = git(self.top, "rev-parse", "--git-common-dir", check=False)
+        common = self._git(self.top, "rev-parse", "--git-common-dir", check=False)
         if common.returncode != 0:
             return
         admin_root = os.path.join(self.top, common.stdout.decode("utf-8").strip(), "worktrees")
@@ -630,24 +729,10 @@ class DisposableCopy:
 
     def close(self):
         """Deletes the copy; never raises."""
-        if getattr(self, "worktree", None) and self.top:
-            try:
-                git(self.top, "worktree", "remove", "--force", self.worktree, check=False)
-            except OSError:
-                pass
         _open_copies.discard(self.temp)
         # If a file is still opened (e.g. by a build server), the copy keeps its owner file, and the
         # next copy deletes it.
         remove_copy(self.temp)
-        # If git could not remove the worktree (e.g. a locked file), its entry in the repository is
-        # removed here once the folder is gone; otherwise a later run removes it.
-        admin = getattr(self, "admin", None)
-        if (admin and os.path.basename(os.path.dirname(os.path.normpath(admin))) == "worktrees"
-                and os.path.isdir(admin) and not os.path.exists(self.worktree)):
-            try:
-                remove_tree(admin)
-            except OSError:
-                pass
 
 
 # ---------------------------------------------------------------------------
@@ -694,10 +779,12 @@ class OutputCollector:
     lines without a marker are kept; the other hits are only counted. Lines are cut to
     MAX_LINE_LENGTH characters. limit_reached is set once max_hits hits were seen.
     probes: the normalized probes (dicts with file, line, expressions), indexed by probe id.
+    marker: the marker of the run (see new_marker); only lines with it count as hits.
     """
 
-    def __init__(self, probes, max_hits):
+    def __init__(self, probes, max_hits, marker=MARKER):
         self.probes = probes
+        self.marker = marker
         self.max_hits = max_hits
         self.hits = []
         self.total = 0
@@ -720,11 +807,11 @@ class OutputCollector:
                 self._add_line(raw)
 
     def _add_line(self, raw):
-        start = raw.find(MARKER)
+        start = raw.find(self.marker)
         if start < 0:
             self.tail.append(raw[:MAX_LINE_LENGTH])
             return
-        fields = raw[start + len(MARKER):].split("\t")[1:]
+        fields = raw[start + len(self.marker):].split("\t")[1:]
         if not fields or not fields[0].isdigit() or int(fields[0]) >= len(self.probes):
             return
         probe_id = int(fields[0])
@@ -950,12 +1037,12 @@ def make_runner(arguments):
     raise ProbeError(f"Unknown runner '{runner}'; use 'local' or 'docker'.")
 
 
-def parse_hits(output, probes, max_hits):
+def parse_hits(output, probes, max_hits, marker=MARKER):
     """The marker lines in the text output as hits, in order; see OutputCollector.
 
     Returns (hits, total number of hits, number of hits per probe id).
     """
-    collector = OutputCollector(probes, max_hits)
+    collector = OutputCollector(probes, max_hits, marker)
     for raw in output.splitlines():
         collector.add_line(raw)
     return collector.hits, collector.total, collector.counts
@@ -1027,8 +1114,8 @@ def project_root_from_see(probes, see):
     return next(iter(roots.values()))
 
 
-def instrument_copy(copy, probes):
-    """Inserts the statements of all probes into the files of copy."""
+def instrument_copy(copy, probes, marker=MARKER):
+    """Inserts the statements of all probes, writing marker, into the files of copy."""
     by_file = {}
     for probe_id, probe in enumerate(probes):
         by_file.setdefault(copy.path_in_copy(probe["file"]), []).append((probe_id, probe))
@@ -1039,7 +1126,8 @@ def instrument_copy(copy, probes):
             data = stream.read()
         text, encoding = decode_source(data)
         try:
-            text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"])
+            text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"],
+                              marker)
             encoded = text.encode(encoding)
         except ProbeError as error:
             raise ProbeError(f"{entries[0][1]['file']}: {error}") from None
@@ -1194,14 +1282,15 @@ def run_probes(arguments, see):
     runner = make_runner(arguments)
     runner.check()
 
+    marker = new_marker()
     copy = DisposableCopy(project_root)
     try:
-        instrument_copy(copy, probes)
+        instrument_copy(copy, probes, marker)
         allowed, confirmation, refusal = confirm(see, command, copy, project_root, probes, runner)
         if not allowed:
             return {"ok": False, "run": False, "confirmation": confirmation, "message": refusal,
                     "command": command, "root": project_root}
-        collector = OutputCollector(probes, max_hits)
+        collector = OutputCollector(probes, max_hits, marker)
         exit_code, stopped = runner.run(command, copy.root, timeout_s, collector)
     finally:
         copy.close()
@@ -1272,15 +1361,17 @@ TOOL = {
     "description": (
         "Answer runtime questions (which code runs, in which order, with which values) by adding temporary "
         "log statements and running the program. The probes are inserted into a disposable copy of the project "
-        "(git worktree, or a folder copy outside git), and the command runs in that copy; files git ignores "
-        "(e.g. restored packages, bin, obj) are not in a worktree, so the command must restore and build. SEE first shows the "
+        "(a separate git clone with the user's current files, or a folder copy outside git), and the command runs in "
+        "that copy; files git ignores (e.g. restored packages, bin, obj) are not copied, so the command must restore "
+        "and build. SEE first shows the "
         "user the exact command, the folder and every expression with its file and line; the command runs only if the user presses Run (within "
         f"{CONFIRM_TIMEOUT_S} s), and then with the user's rights. So keep the command a plain build-and-run "
         "command inside the copy: no absolute paths outside it, no git, no downloads. If the user declines, "
         "do not retry the same command. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
-        "if, else or loop is rejected, because a probe there would change the program. Supports C# (.cs) and "
+        "if, else or loop, the expression body after a C# '=>', a C# case/default label and a line at or before a "
+        "Python docstring are rejected, because a probe there would change the program or never run. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
         "from an inserted line: move the probe)."

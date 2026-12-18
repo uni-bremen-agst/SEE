@@ -27,7 +27,8 @@ namespace SEE.Tools.AI
     /// running inline code, and the operators that chain commands). The red marks are only a
     /// hint and cannot be complete: the user decides on the whole command.
     /// Without an answer within the time limit, or if Ask SEE stops the agent, the program
-    /// is not run.
+    /// is not run. Only one dialog is shown at a time: a second request waits until the first
+    /// dialog is closed, so a click meant for one dialog cannot land on another.
     /// </summary>
     internal static class RunConfirmation
     {
@@ -73,15 +74,42 @@ namespace SEE.Tools.AI
         /// </summary>
         private static readonly Vector2 dialogSize = new(1100, 640);
 
-        /// <summary>Cancels the open dialogs; used on the main thread only.</summary>
+        /// <summary>
+        /// The shortest time a dialog that had to wait for another one is shown, in seconds; with
+        /// less time left, it is not shown, and the answer is <see cref="Answer.NoAnswer"/>.
+        /// </summary>
+        internal const int MinimumShownSeconds = 10;
+
+        /// <summary>
+        /// How long a waiting dialog waits after the previous one was closed, in seconds: longer
+        /// than the previous dialog fades out, so that a second click meant for it (e.g. a
+        /// double click on Run) does not land on the next one while it is still invisible.
+        /// </summary>
+        private const float pauseBetweenDialogsSeconds = 1.5f;
+
+        /// <summary>Cancels the open and the waiting dialogs; used on the main thread only.</summary>
         private static readonly List<CancellationTokenSource> open = new();
+
+        /// <summary>Whether a dialog is shown at the moment; used on the main thread only.</summary>
+        private static bool showing;
+
+        /// <summary>
+        /// A line break as TextMeshPro shows it: besides CR LF, CR and LF also a vertical tab, a
+        /// form feed, ETX, NEL and the Unicode line and paragraph separators. Text from the agent
+        /// shows each of them as a visible mark, so that nothing can be hidden on lines of its own.
+        /// </summary>
+        private const string lineBreak = @"\r\n|[\r\n\v\f\u0003\u0085\u2028\u2029]";
 
         /// <summary>
         /// An operator that chains or connects commands, a line break (a command separator for
         /// sh), a word (an argument or path), or any other character.
         /// </summary>
         private static readonly Regex part =
-            new(@"(?<op>&&|\|\||[|;&]|\r?\n|\r)|(?<word>[^\s""'|&;<>]+)|(?<other>[\s\S])", RegexOptions.Compiled);
+            new(@"(?<op>&&|\|\||[|;&]|" + lineBreak + @")|(?<word>[^\s""'|&;<>\u0003]+)|(?<other>[\s\S])",
+                RegexOptions.Compiled);
+
+        /// <summary>Exactly one <see cref="lineBreak"/>.</summary>
+        private static readonly Regex singleLineBreak = new("^(?:" + lineBreak + ")$", RegexOptions.Compiled);
 
         /// <summary>
         /// Programs that change a repository, delete files, reach the network, run further
@@ -118,7 +146,8 @@ namespace SEE.Tools.AI
         /// <param name="copyOf">The project folder <paramref name="workingDirectory"/> is a
         /// disposable copy of, or null.</param>
         /// <param name="insertedCode">The code the agent inserts into the program, or null.</param>
-        /// <param name="timeoutSeconds">The time limit for an answer; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
+        /// <param name="timeoutSeconds">The time limit for an answer, including the time spent waiting
+        /// for another dialog to close; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
         /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
         /// <returns>The answer.</returns>
         internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
@@ -132,20 +161,60 @@ namespace SEE.Tools.AI
             // CancelAfterSlim counts on the main thread, so the dialog is closed there.
             // Disposed before timeout, so it cannot fire on a disposed source.
             using IDisposable timer = timeout.CancelAfterSlim(TimeSpan.FromSeconds(timeoutSeconds), DelayType.Realtime);
+            float started = Time.realtimeSinceStartup;
             open.Add(stop);
             try
             {
-                ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
-                    Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, timeoutSeconds, IsWindows,
-                             trusted),
-                    Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
-                if (result == ConfirmResult.Confirmed)
+                bool waited = showing;
+                if (waited)
                 {
-                    return Answer.Run;
+                    // One dialog at a time (see the class comment); the time limit runs meanwhile.
+                    try
+                    {
+                        await UniTask.WaitUntil(() => !showing, PlayerLoopTiming.Update, either.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return stop.IsCancellationRequested ? Answer.Stopped : Answer.NoAnswer;
+                    }
                 }
-                return stop.IsCancellationRequested ? Answer.Stopped
-                    : timeout.IsCancellationRequested ? Answer.NoAnswer
-                    : Answer.Cancelled;
+                showing = true;
+                try
+                {
+                    int secondsLeft = timeoutSeconds;
+                    if (waited)
+                    {
+                        try
+                        {
+                            await UniTask.Delay(TimeSpan.FromSeconds(pauseBetweenDialogsSeconds), DelayType.Realtime,
+                                                cancellationToken: either.Token);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return stop.IsCancellationRequested ? Answer.Stopped : Answer.NoAnswer;
+                        }
+                        secondsLeft = timeoutSeconds - (int)Math.Ceiling(Time.realtimeSinceStartup - started);
+                        if (secondsLeft < Math.Min(MinimumShownSeconds, timeoutSeconds))
+                        {
+                            return Answer.NoAnswer;
+                        }
+                    }
+                    ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
+                        Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows,
+                                 trusted),
+                        Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
+                    if (result == ConfirmResult.Confirmed)
+                    {
+                        return Answer.Run;
+                    }
+                    return stop.IsCancellationRequested ? Answer.Stopped
+                        : timeout.IsCancellationRequested ? Answer.NoAnswer
+                        : Answer.Cancelled;
+                }
+                finally
+                {
+                    showing = false;
+                }
             }
             finally
             {
@@ -153,7 +222,7 @@ namespace SEE.Tools.AI
             }
         }
 
-        /// <summary>Whether a dialog is open and waits for the user's answer.</summary>
+        /// <summary>Whether a dialog is open or waits to be shown.</summary>
         internal static bool IsAsking => open.Count > 0;
 
         /// <summary>
@@ -204,7 +273,7 @@ namespace SEE.Tools.AI
                 text.Append("\n\nCode inserted into the copy, which runs as part of the program:");
                 foreach (InsertedCode code in insertedCode.Where(code => code.Expressions.Count > 0))
                 {
-                    text.Append("\n").Append(Plain(code.File)).Append(", before line ").Append(code.Line).Append(':');
+                    text.Append("\n").Append(Plain(Visible(code.File))).Append(", before line ").Append(code.Line).Append(':');
                     foreach (string expression in code.Expressions)
                     {
                         text.Append("\n    <b>").Append(Plain(Visible(expression))).Append("</b>");
@@ -223,13 +292,14 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// <paramref name="expression"/> on one line: its line breaks are shown as a visible mark,
-        /// so that no part of it can be hidden on lines that look like the dialog's own text.
+        /// <paramref name="expression"/> on one line: each <see cref="lineBreak"/> is shown as a
+        /// visible mark, so that no part of it can be hidden on lines that look like the dialog's
+        /// own text, or far below it.
         /// </summary>
         /// <param name="expression">An expression.</param>
         /// <returns>The expression on one line.</returns>
-        private static string Visible(string expression) =>
-            Regex.Replace(expression, @"\r\n|\r|\n", " [line break] ");
+        internal static string Visible(string expression) =>
+            Regex.Replace(expression, lineBreak, " [line break] ");
 
         /// <summary>
         /// <paramref name="command"/> as rich text with its risky parts in red; see the class comment.
@@ -281,7 +351,7 @@ namespace SEE.Tools.AI
                 result.Append(Plain(plain.ToString()));
                 plain.Clear();
                 // A line break is shown as a visible mark: it separates commands like ';'.
-                string shown = match.Value.Contains('\n') || match.Value.Contains('\r') ? " [line break] " : match.Value;
+                string shown = singleLineBreak.IsMatch(match.Value) ? " [line break] " : match.Value;
                 result.Append($"<color={riskColor}>").Append(Plain(shown)).Append("</color>");
             }
             result.Append(Plain(plain.ToString()));
