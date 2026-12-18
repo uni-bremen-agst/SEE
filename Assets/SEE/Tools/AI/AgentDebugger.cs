@@ -175,8 +175,9 @@ namespace SEE.Tools.AI
         /// Fills the launch configuration of the .NET debug adapter (netcoredbg) and starts a
         /// debug session, like the user would with the launch dialog and the Run button.
         /// The program is started only after the user has allowed it in SEE's dialog (see
-        /// <see cref="RunConfirmation"/>), which shows the program, its arguments and its working
-        /// directory. Returns once the session is created; it initializes during the next frames.
+        /// <see cref="RunConfirmation"/>), which shows the program, its arguments, its working
+        /// directory and the settings of the launch configuration that are sent as well (the
+        /// preLaunchTask and the environment variables). Returns once the session is created; it initializes during the next frames.
         /// Must run on the main thread.
         /// </summary>
         /// <param name="adapterName">Name of the debug adapter; only "Netcore" (the default) can be
@@ -254,7 +255,7 @@ namespace SEE.Tools.AI
             RunConfirmation.Answer answer = await RunConfirmation.AskAsync(
                 "debug_start: the debugger netcoredbg starts this .NET program",
                 CommandLine(programPath, arguments), workingDirectory, null, null, RunConfirmation.DefaultTimeoutSeconds,
-                trusted);
+                trusted, adapter.KeptLaunchSettings());
             if (answer != RunConfirmation.Answer.Run)
             {
                 (string name, string reason) = answer switch

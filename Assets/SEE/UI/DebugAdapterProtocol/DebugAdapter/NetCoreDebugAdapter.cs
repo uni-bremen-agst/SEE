@@ -164,6 +164,27 @@ namespace SEE.UI.DebugAdapterProtocol.DebugAdapter
 
 
         /// <summary>
+        /// The settings of the launch configuration that <see cref="ConfigureLaunch"/> keeps and
+        /// that are sent with the launch request besides program, arguments and working directory:
+        /// the preLaunchTask (if any) and the environment variables, as name and value. The user
+        /// must see them before allowing debug_start (see <see cref="SEE.Tools.AI.RunConfirmation"/>).
+        /// </summary>
+        /// <returns>The settings, environment variables ordered by name.</returns>
+        internal IReadOnlyList<(string name, string value)> KeptLaunchSettings()
+        {
+            List<(string name, string value)> settings = new();
+            if (!string.IsNullOrWhiteSpace(launchPreLaunchTask))
+            {
+                settings.Add(("preLaunchTask", launchPreLaunchTask));
+            }
+            foreach (KeyValuePair<string, string> variable in launchEnv.OrderBy(v => v.Key, StringComparer.Ordinal))
+            {
+                settings.Add(($"environment variable {variable.Key}", variable.Value));
+            }
+            return settings;
+        }
+
+        /// <summary>
         /// Sets the launch configuration without the dialog (used by the AI agent's debug_start).
         /// </summary>
         /// <param name="program">Absolute path of the program's dll.</param>

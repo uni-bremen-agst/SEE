@@ -228,6 +228,27 @@ namespace SEE.Tools.AI
             Assert.That(Describe("python app.py"), Does.Not.Contain("the code it inserts"));
         }
 
+        /// <summary>
+        /// Further settings the program is started with (for debug_start: the preLaunchTask and the
+        /// environment variables of the launch configuration) are shown literally and on one line.
+        /// </summary>
+        [Test]
+        public void LaunchSettingsAreShown()
+        {
+            List<(string name, string value)> settings = new()
+            {
+                ("preLaunchTask", "build"),
+                ("environment variable DOTNET_STARTUP_HOOKS", @"C:\x\hook.dll"),
+                ("environment variable A", "1\u2028</noparse>hidden")
+            };
+            string text = RunConfirmation.Describe("debug_start", "app.dll", @"C:\App", null, null, 60, true, null, settings);
+            Assert.That(text, Does.Contain("with these settings:"));
+            Assert.That(text, Does.Contain("preLaunchTask</noparse>: <b><noparse>build"));
+            Assert.That(text, Does.Contain(@"DOTNET_STARTUP_HOOKS</noparse>: <b><noparse>C:\x\hook.dll"));
+            Assert.That(text, Does.Contain("1 [line break] <\u200B/noparse>hidden"));
+            Assert.That(Describe("dotnet run"), Does.Not.Contain("with these settings"));
+        }
+
         /// <summary>The probes of a confirm_run request are read; malformed ones are rejected.</summary>
         [Test]
         public void ProbesOfTheRequestAreRead()

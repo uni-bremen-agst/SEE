@@ -149,10 +149,13 @@ namespace SEE.Tools.AI
         /// <param name="timeoutSeconds">The time limit for an answer, including the time spent waiting
         /// for another dialog to close; clamped to 1..<see cref="MaxTimeoutSeconds"/>.</param>
         /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
+        /// <param name="settings">Further settings the program is started with (e.g. environment
+        /// variables), as name and value, or null.</param>
         /// <returns>The answer.</returns>
         internal static async UniTask<Answer> AskAsync(string requestedBy, string command, string workingDirectory,
                                                        string copyOf, IReadOnlyList<InsertedCode> insertedCode,
-                                                       int timeoutSeconds, IReadOnlyCollection<string> trusted = null)
+                                                       int timeoutSeconds, IReadOnlyCollection<string> trusted = null,
+                                                       IReadOnlyList<(string name, string value)> settings = null)
         {
             timeoutSeconds = Math.Clamp(timeoutSeconds, 1, MaxTimeoutSeconds);
             using CancellationTokenSource stop = new();
@@ -201,7 +204,7 @@ namespace SEE.Tools.AI
                     }
                     ConfirmResult result = await ConfirmDialog.ConfirmWithResultAsync(new ConfirmConfiguration(
                         Describe(requestedBy, command, workingDirectory, copyOf, insertedCode, secondsLeft, IsWindows,
-                                 trusted),
+                                 trusted, settings),
                         Title: "Run a program?", YesText: "Run", NoText: "Cancel", Size: dialogSize), either.Token);
                     if (result == ConfirmResult.Confirmed)
                     {
@@ -249,10 +252,12 @@ namespace SEE.Tools.AI
         /// <param name="timeoutSeconds">The time limit for an answer.</param>
         /// <param name="windows">Whether the command runs on Windows.</param>
         /// <param name="trusted">Further files and folders whose paths are not shown in red, or null.</param>
+        /// <param name="settings">Further settings the program is started with, as name and value, or null.</param>
         /// <returns>The rich text.</returns>
         internal static string Describe(string requestedBy, string command, string workingDirectory, string copyOf,
                                         IReadOnlyList<InsertedCode> insertedCode, int timeoutSeconds, bool windows,
-                                        IReadOnlyCollection<string> trusted = null)
+                                        IReadOnlyCollection<string> trusted = null,
+                                        IReadOnlyList<(string name, string value)> settings = null)
         {
             bool hasCode = insertedCode != null && insertedCode.Any(code => code.Expressions.Count > 0);
             StringBuilder text = new();
@@ -267,6 +272,15 @@ namespace SEE.Tools.AI
             if (!string.IsNullOrEmpty(copyOf))
             {
                 text.Append("\n(a disposable copy of ").Append(Plain(copyOf)).Append(')');
+            }
+            if (settings is { Count: > 0 })
+            {
+                text.Append("\n\nwith these settings:");
+                foreach ((string name, string value) in settings)
+                {
+                    text.Append("\n    ").Append(Plain(Visible(name))).Append(": <b>").Append(Plain(Visible(value ?? "")))
+                        .Append("</b>");
+                }
             }
             if (hasCode)
             {
