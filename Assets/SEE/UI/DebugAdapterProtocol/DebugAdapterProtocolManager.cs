@@ -1,14 +1,15 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Michsky.MUIP;
-using SEE.Game;
-using SEE.Game.City;
+using UnityEngine;
+using SEE.Cities;
+using SEE.Controls.KeyActions;
 using SEE.Extensions;
+using SEE.Game.City;
 using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using SEE.UI.PropertyDialog;
 using SEE.Utils;
-using System.Collections.Generic;
-using System.Linq;
-using UnityEngine;
-using SEE.Controls.KeyActions;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
@@ -135,23 +136,19 @@ namespace SEE.UI.DebugAdapterProtocol
         }
 
         /// <summary>
-        /// Returns the code cities currently in the scene, ordered by name.
+        /// Returns the code cities of the local player, ordered by name.
         /// </summary>
         /// <returns>The cities; empty if there is none.</returns>
         private static IList<AbstractSEECity> CurrentCities()
         {
-            return GameObject.FindGameObjectsWithTag(Tags.CodeCity)
-                .Select(go => go.GetComponent<AbstractSEECity>())
-                .Where(component => component != null)
-                .OrderBy(c => c.name)
-                .ToList();
+            return CitiesHolder.GetCities() ?? Array.Empty<AbstractSEECity>();
         }
 
         /// <summary>
         /// Returns the selected city if it is one of <paramref name="cities"/>.
         /// Otherwise, the first of <paramref name="cities"/> becomes the selected city.
         /// </summary>
-        /// <param name="cities">The cities currently in the scene.</param>
+        /// <param name="cities">The current cities.</param>
         /// <returns>The selected city; null if <paramref name="cities"/> is empty.</returns>
         private static AbstractSEECity SelectedCity(IList<AbstractSEECity> cities)
         {

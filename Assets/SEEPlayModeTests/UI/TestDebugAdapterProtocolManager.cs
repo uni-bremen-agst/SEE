@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using SEE.Cities;
 using SEE.Controls.KeyActions;
 using SEE.Game;
 using SEE.Game.City;
@@ -14,6 +15,7 @@ namespace SEE.UI.DebugAdapterProtocol
     /// <see cref="DebugAdapterProtocolManager"/> offers.
     /// </summary>
     /// <remarks>
+    /// The cities are those of a <see cref="CitiesHolder"/> of a local player created by the test.
     /// No frame passes in these tests, so neither the dialog nor the cities start.
     /// </remarks>
     internal class TestDebugAdapterProtocolManager
@@ -34,21 +36,36 @@ namespace SEE.UI.DebugAdapterProtocol
         private readonly List<GameObject> createdObjects = new();
 
         /// <summary>
-        /// Requires that the scene has no code city, so that each test controls all cities.
+        /// The local player before the test.
+        /// </summary>
+        private GameObject previousLocalPlayer;
+
+        /// <summary>
+        /// The cities of the local player created by the test.
+        /// </summary>
+        private CitiesHolder citiesHolder;
+
+        /// <summary>
+        /// Creates a local player without cities.
         /// </summary>
         [SetUp]
-        public void RequireSceneWithoutCity()
+        public void CreateLocalPlayer()
         {
-            Assume.That(GameObject.FindGameObjectsWithTag(Tags.CodeCity), Is.Empty);
+            previousLocalPlayer = LocalPlayer.Instance;
+            GameObject player = new("Debug adapter test player");
+            createdObjects.Add(player);
+            citiesHolder = player.AddComponent<CitiesHolder>();
+            LocalPlayer.Instance = player;
         }
 
         /// <summary>
-        /// Destroys the cities and configurations created by the test and enables
+        /// Restores the local player, destroys the objects created by the test, and enables
         /// the keyboard shortcuts disabled by the configuration.
         /// </summary>
         [TearDown]
         public void DestroyCreatedObjects()
         {
+            LocalPlayer.Instance = previousLocalPlayer;
             foreach (GameObject createdObject in createdObjects.Where(createdObject => createdObject != null))
             {
                 Object.DestroyImmediate(createdObject);
@@ -70,7 +87,7 @@ namespace SEE.UI.DebugAdapterProtocol
         }
 
         /// <summary>
-        /// The configuration must offer the cities currently in the scene, not those
+        /// The configuration must offer the current cities of the local player, not those
         /// found when it was opened before.
         /// </summary>
         [Test]
@@ -79,6 +96,7 @@ namespace SEE.UI.DebugAdapterProtocol
             GameObject first = NewCity("First City");
             Assert.That(CityProperty(OpenConfiguration()).Value, Is.EqualTo(first.name));
 
+            citiesHolder.Cities.Remove(first.name);
             Object.DestroyImmediate(first);
             GameObject second = NewCity("Second City");
 
@@ -125,7 +143,7 @@ namespace SEE.UI.DebugAdapterProtocol
         }
 
         /// <summary>
-        /// Creates a code city named <paramref name="name"/>.
+        /// Creates a code city named <paramref name="name"/> held by the local player.
         /// </summary>
         /// <param name="name">The name of the city.</param>
         /// <returns>The game object holding the city.</returns>
@@ -133,6 +151,7 @@ namespace SEE.UI.DebugAdapterProtocol
         {
             GameObject city = new(name) { tag = Tags.CodeCity };
             city.AddComponent<SEECity>();
+            citiesHolder.Cities.Add(name, city);
             createdObjects.Add(city);
             return city;
         }
