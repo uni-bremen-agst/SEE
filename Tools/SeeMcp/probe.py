@@ -397,6 +397,57 @@ def csharp_conditions(text, line):
     return open_blocks
 
 
+CSHARP_STATEMENT_LABEL = re.compile(r"^([A-Za-z_]\w*)\s*:(?!:)")
+"""A C# statement label ("retry:"); case and default labels are excluded separately."""
+
+CSHARP_JUMP = re.compile(r"^(return|break|continue|goto|throw|yield\s+break)\b.*;$")
+"""A C# statement after which the next line runs only if a jump leads there."""
+
+PYTHON_JUMP = re.compile(r"^(return|raise|break|continue)\b")
+"""A Python statement after which the next line of the same block never runs."""
+
+
+def unreached_hint(text, line, language):
+    """Why a probe before line (1-based) may never run although the line is compiled, or None.
+
+    The probe goes before a statement label (a goto to the label skips it), or the line comes
+    right after a return, break, continue, goto or throw of the same block (only a jump to a
+    label could reach it). Used to explain a probe without hits.
+    """
+    lines = split_lines(text)
+    if not 1 <= line <= len(lines):
+        return None
+    if language == "csharp":
+        code_lines = csharp_lines(lines)
+        below = csharp_code_line(code_lines, line - 1, 1)
+        if below is not None and not CSHARP_LABEL.match(code_lines[below][0]):
+            label = CSHARP_STATEMENT_LABEL.match(code_lines[below][0])
+            if label:
+                return (f"Line {below + 1} has the label '{label.group(1)}'; the probe goes before the label, so a "
+                        f"'goto {label.group(1)}' does not run it. Probe the statement after the label instead.")
+        above = csharp_code_line(code_lines, line - 2, -1)
+        if above is not None:
+            jump = CSHARP_JUMP.match(code_lines[above][0])
+            if jump and unbraced_header(lines, above, code_lines) is None:
+                return (f"Line {line} comes right after the '{jump.group(1)}' on line {above + 1}; unless a jump leads "
+                        "here, it is not reached.")
+        return None
+    if language == "python":
+        continued = python_continued_lines(text)
+        code = [n for n in range(1, len(lines) + 1) if lines[n - 1].strip() and not lines[n - 1].lstrip().startswith("#")]
+        own = next((n for n in code if n >= line), None)
+        before = [n for n in code if n < line]
+        if own is None or not before:
+            return None
+        start = continued.get(before[-1], before[-1])
+        jump = PYTHON_JUMP.match(lines[start - 1].strip())
+        indentation = lambda n: len(lines[n - 1]) - len(lines[n - 1].lstrip())
+        if jump and indentation(start) == indentation(own):
+            return (f"Line {line} comes right after the '{jump.group(1)}' on line {start} in the same block, so it is "
+                    "never reached.")
+    return None
+
+
 def instrument(text, insertions, language, marker=MARKER):
     """Inserts log statements into the source text of one file.
 
@@ -1232,9 +1283,10 @@ def instrument_copy(copy, probes, marker=MARKER):
         with open(path, "rb") as stream:
             data = stream.read()
         text, encoding = decode_source(data)
-        if entries[0][1]["language"] == "csharp":
-            for _, probe in entries:
+        for _, probe in entries:
+            if probe["language"] == "csharp":
                 probe["_conditions"] = csharp_conditions(text, probe["line"])
+            probe["_unreached"] = unreached_hint(text, probe["line"], probe["language"])
         try:
             text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"],
                               marker)
@@ -1405,10 +1457,16 @@ def run_probes(arguments, see):
         probe["hits"] = count
         del probe["language"]
         conditions = probe.pop("_conditions", None)
+        hint = probe.pop("_unreached", None)
+        notes = []
         if count == 0 and conditions:
             shown = ", inside ".join(f"'{directive}' (line {line})" for directive, line in reversed(conditions))
-            probe["note"] = (f"Line {probe['line']} is inside {shown}: if that condition is false in this build, "
-                             "the line is not compiled and the probe cannot be reached.")
+            notes.append(f"Line {probe['line']} is inside {shown}: if that condition is false in this build, "
+                         "the line is not compiled and the probe cannot be reached.")
+        if count == 0 and hint:
+            notes.append(hint)
+        if notes:
+            probe["note"] = " ".join(notes)
     path, see_message = show_in_see(see, project_root, probes, hits, arguments.get("show_path", True)) \
         if hits else ([], "SEE not used: no hits.")
 

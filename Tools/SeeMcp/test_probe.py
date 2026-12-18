@@ -312,6 +312,23 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn("@@SEE-PROBE@@", probe.instrument("def f():\n    g(\n        1)\n    return 2\n",
                                                          [(4, 0, [])], "python").splitlines()[3])
 
+    def test_hint_for_lines_that_only_a_jump_reaches(self):
+        cs = ("void M(int k)\n{\n    goto done;\n    A();\ndone:\n    B();\n"   # 1-6
+              "    if (k > 0)\n        return;\n    C();\n    return;\n    D();\n}\n")  # 7-12
+        self.assertIn("comes right after the 'goto' on line 3", probe.unreached_hint(cs, 4, "csharp"))
+        self.assertIn("label 'done'", probe.unreached_hint(cs, 5, "csharp"))
+        self.assertIsNone(probe.unreached_hint(cs, 6, "csharp"))  # after the label
+        self.assertIsNone(probe.unreached_hint(cs, 9, "csharp"))  # the return is the body of an if
+        self.assertIn("'return' on line 10", probe.unreached_hint(cs, 11, "csharp"))
+        switch = "switch (k)\n{\n    case 1:\n        A();\n        break;\n    default:\n        B();\n        break;\n}\n"
+        self.assertIsNone(probe.unreached_hint(switch, 7, "csharp"))  # default is no statement label
+        py = ("def f(x):\n    if x:\n        return 1\n    y = 2\n    return (\n        y)\n    z = 3\n"
+              "for i in range(3):\n    continue\n    w = 4\n")
+        self.assertIsNone(probe.unreached_hint(py, 4, "python"))  # the return belongs to the if
+        self.assertIn("'return' on line 5", probe.unreached_hint(py, 7, "python"))
+        self.assertIn("'continue' on line 9", probe.unreached_hint(py, 10, "python"))
+        self.assertIsNone(probe.unreached_hint(py, 2, "python"))
+
 class ParseTest(unittest.TestCase):
     """Reading the marker lines."""
 
@@ -771,6 +788,16 @@ class RunTest(unittest.TestCase):
         self.assertIn("'#if NEVER' (line 3)", answer["probes"][0]["note"])
         self.assertNotIn("note", answer["probes"][1])
         self.assertNotIn("_conditions", answer["probes"][0])
+
+    def test_unreached_probe_after_a_jump_says_why(self):
+        with open(os.path.join(self.folder, "app.py"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("def f():\n    return 1\n    x = 2\n\n\nprint(f())\n")
+        answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["1"]}]),
+                                  confirms_only)
+        self.assertIn("no probe was reached", answer["message"])
+        self.assertIn("See the note", answer["message"])
+        self.assertIn("right after the 'return' on line 2", answer["probes"][0]["note"])
+        self.assertNotIn("_unreached", answer["probes"][0])
 
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),
