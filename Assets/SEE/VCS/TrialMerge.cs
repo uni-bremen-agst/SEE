@@ -1,0 +1,126 @@
+using LibGit2Sharp;
+using System;
+using System.Collections.Generic;
+
+namespace SEE.VCS
+{
+    /// <summary>
+    /// The outcome of a trial merge of two branches of a git repository: whether
+    /// merging them would conflict, and in which files.
+    /// </summary>
+    /// <remarks>
+    /// The merge is carried out by libgit2 on a transient index held in memory,
+    /// which is discarded afterwards. HEAD, the index, the working tree and the
+    /// references of the repository are left as they are.
+    ///
+    /// The object database is not guaranteed to be left as it is, though:
+    /// libgit2 may write unreferenced objects into .git/objects, for instance
+    /// the content of a file it has merged without conflict. No reference
+    /// points at them, and git gc eventually removes them.
+    /// </remarks>
+    public sealed class TrialMerge
+    {
+        /// <summary>
+        /// Whether merging the two branches would conflict.
+        /// </summary>
+        public bool HasConflicts => ConflictingPaths.Count > 0;
+
+        /// <summary>
+        /// The paths of the files the merge would conflict in, relative to the
+        /// root of the repository, separated by <c>/</c>, sorted and each listed
+        /// once. Empty where the merge would not conflict.
+        /// </summary>
+        public IReadOnlyList<string> ConflictingPaths { get; }
+
+        /// <summary>
+        /// Constructor.
+        /// </summary>
+        /// <param name="conflictingPaths">The paths of the conflicting files.</param>
+        private TrialMerge(IReadOnlyList<string> conflictingPaths)
+        {
+            ConflictingPaths = conflictingPaths;
+        }
+
+        /// <summary>
+        /// Merges the tips of the branches <paramref name="ours"/> and
+        /// <paramref name="theirs"/> of <paramref name="repository"/> in memory
+        /// and reports whether that would conflict, and where.
+        /// </summary>
+        /// <param name="repository">The repository holding both branches.</param>
+        /// <param name="ours">The name of the branch merged into, e.g. <c>master</c>
+        /// or <c>origin/master</c>.</param>
+        /// <param name="theirs">The name of the branch to be merged.</param>
+        /// <returns>The outcome of the trial merge.</returns>
+        /// <exception cref="ArgumentNullException">Thrown if any argument is null.</exception>
+        /// <exception cref="ArgumentException">Thrown if <paramref name="repository"/>
+        /// has no branch named <paramref name="ours"/> or <paramref name="theirs"/>.</exception>
+        public static TrialMerge Run(Repository repository, string ours, string theirs)
+        {
+            if (repository == null)
+            {
+                throw new ArgumentNullException(nameof(repository));
+            }
+            Commit ourTip = TipOf(repository, ours, nameof(ours));
+            Commit theirTip = TipOf(repository, theirs, nameof(theirs));
+
+            SortedSet<string> paths = new(StringComparer.Ordinal);
+            // FailOnConflict stays false, so that libgit2 goes on after the first
+            // conflict and the index holds all of them.
+            using (TransientIndex index = repository.ObjectDatabase.MergeCommitsIntoIndex
+                       (ourTip, theirTip, new MergeTreeOptions()))
+            {
+                foreach (Conflict conflict in index.Conflicts)
+                {
+                    paths.Add(PathOf(conflict));
+                }
+            }
+            return new TrialMerge(new List<string>(paths));
+        }
+
+        /// <summary>
+        /// The commit the branch <paramref name="branchName"/> of
+        /// <paramref name="repository"/> points at.
+        /// </summary>
+        /// <param name="repository">The repository holding the branch.</param>
+        /// <param name="branchName">The name of the branch.</param>
+        /// <param name="parameterName">The name of the parameter the branch name was
+        /// passed as, for the exception.</param>
+        /// <returns>The tip of the branch.</returns>
+        /// <exception cref="ArgumentNullException">Thrown if <paramref name="branchName"/>
+        /// is null.</exception>
+        /// <exception cref="ArgumentException">Thrown if there is no such branch.</exception>
+        private static Commit TipOf(Repository repository, string branchName, string parameterName)
+        {
+            if (branchName == null)
+            {
+                throw new ArgumentNullException(parameterName);
+            }
+            Branch branch = repository.Branches[branchName];
+            // A branch whose tip is null has no commit yet: there is nothing to merge.
+            if (branch == null || branch.Tip == null)
+            {
+                throw new ArgumentException
+                    ($"The repository at {repository.Info.Path} has no branch named '{branchName}'.",
+                     parameterName);
+            }
+            return branch.Tip;
+        }
+
+        /// <summary>
+        /// The path of the file <paramref name="conflict"/> is about.
+        /// </summary>
+        /// <remarks>
+        /// Where a file is deleted on one side and modified on the other, the
+        /// entry of the side that deleted it is null, hence the first entry that
+        /// is not null is taken. Where the file is renamed, the paths may differ;
+        /// ours is preferred.
+        /// </remarks>
+        /// <param name="conflict">The conflict.</param>
+        /// <returns>The path of the conflicting file.</returns>
+        private static string PathOf(Conflict conflict)
+        {
+            IndexEntry entry = conflict.Ours ?? conflict.Theirs ?? conflict.Ancestor;
+            return entry.Path;
+        }
+    }
+}
