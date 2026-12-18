@@ -531,7 +531,7 @@
       "dependencies": {
         "com.unity.nuget.newtonsoft-json": "3.2.1"
       },
-      "hash": "356bf5dfe079fd981cd514271b32d6cfe5d5516f"
+      "hash": "0cdd29d5c475677bf06b91ca5547067cc5f4362e"
     },
     "judah4.hsvcolorpickerunity": {
       "version": "https://github.com/judah4/HSV-Color-Picker-Unity.git#upm",
