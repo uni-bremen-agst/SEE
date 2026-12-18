@@ -64,12 +64,12 @@ namespace SEE.UI.RuntimeConfigMenu
         public void BuildTabMenus()
         {
             cityMenus?.ForEach(c => Destroyer.Destroy(c));
-            cityMenus = new RuntimeTabMenu[GetCities().Length];
-            for (int i = 0; i < GetCities().Length; i++)
+            cityMenus = new RuntimeTabMenu[CitiesHolder.GetCities().Length];
+            for (int i = 0; i < CitiesHolder.GetCities().Length; i++)
             {
                 AddCity(i);
             }
-            currentMenuCities = GetCities();
+            currentMenuCities = CitiesHolder.GetCities();
             menuReady = true;
         }
 
@@ -92,8 +92,8 @@ namespace SEE.UI.RuntimeConfigMenu
             }
 
             RuntimeTabMenu[] oldMenus = cityMenus;
-            cityMenus = new RuntimeTabMenu[GetCities().Length];
-            AbstractSEECity[] newCities = GetCities();
+            cityMenus = new RuntimeTabMenu[CitiesHolder.GetCities().Length];
+            AbstractSEECity[] newCities = CitiesHolder.GetCities();
 
             for (int i = 0; i < newCities.Length; i++)
             {
@@ -165,7 +165,7 @@ namespace SEE.UI.RuntimeConfigMenu
         /// </summary>
         private void Update()
         {
-            if (menuReady && !currentMenuCities.SequenceEqual(GetCities()))
+            if (menuReady && !currentMenuCities.SequenceEqual(CitiesHolder.GetCities()))
             {
                 menuReady = false;
                 RebuildMenuAsync().Forget();
@@ -193,28 +193,6 @@ namespace SEE.UI.RuntimeConfigMenu
             cityMenus[currentCity].ShowMenu = false;
             cityMenus[i].ShowMenu = true;
             currentCity = i;
-        }
-
-        /// <summary>
-        /// Returns a sorted list of all tables/cities.
-        ///
-        /// Sorted by the game object name.
-        /// </summary>
-        /// <returns>The sorted cities or null if this menu does not have a
-        /// <see cref="CitiesHolder"/> attached to it.</returns>
-        public static AbstractSEECity[] GetCities()
-        {
-            if (LocalPlayer.TryGetCitiesHolder(out CitiesHolder citiesHolder))
-            {
-                return citiesHolder.Cities
-                    .Select(pair => pair.Value.GetComponent<AbstractSEECity>())
-                    .Where(component => component != null)
-                    .OrderBy(go => go.name).ToArray();
-            }
-            else
-            {
-                return null;
-            }
         }
 
         /// <summary>

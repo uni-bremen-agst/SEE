@@ -1,14 +1,15 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Michsky.MUIP;
-using SEE.Game;
-using SEE.Game.City;
+using UnityEngine;
+using SEE.Cities;
+using SEE.Controls.KeyActions;
 using SEE.Extensions;
+using SEE.Game.City;
 using SEE.UI.DebugAdapterProtocol.DebugAdapter;
 using SEE.UI.PropertyDialog;
 using SEE.Utils;
-using System.Collections.Generic;
-using System.Linq;
-using UnityEngine;
-using SEE.Controls.KeyActions;
 
 namespace SEE.UI.DebugAdapterProtocol
 {
@@ -52,13 +53,8 @@ namespace SEE.UI.DebugAdapterProtocol
         private static DebugAdapter.DebugAdapter adapter = adapters[0];
 
         /// <summary>
-        /// All cities.
-        /// </summary>
-        private static IList<AbstractSEECity> cities;
-
-        /// <summary>
-        /// Selected city in which the code position should be highlighted.
-        /// May be null if there is no city.
+        /// City selected in which the code position should be highlighted.
+        /// May be null or no longer be in the scene; use <see cref="SelectedCity"/> to retrieve it.
         /// </summary>
         private static AbstractSEECity city;
 
@@ -91,20 +87,6 @@ namespace SEE.UI.DebugAdapterProtocol
         /// The open on all clients button.
         /// </summary>
         public GameObject ShareButton;
-
-        /// <summary>
-        /// Retrieves all cities.
-        /// </summary>
-        /// <remarks>A code window may be opened in a scene without a city, e.g., in tests.</remarks>
-        protected override void Start()
-        {
-            base.Start();
-            if (cities == null)
-            {
-                cities = GameObject.FindGameObjectsWithTag(Tags.CodeCity).Select(go => go.GetComponent<AbstractSEECity>()).Where(component => component != null).OrderBy(c => c.name).ToList();
-                city = cities.FirstOrDefault();
-            }
-        }
 
         /// <summary>
         /// Adds listeners and tooltips to the BaseWindow buttons.
@@ -149,13 +131,38 @@ namespace SEE.UI.DebugAdapterProtocol
             {
                 session = Canvas.AddComponent<DebugAdapterProtocolSession>();
                 session.Adapter = adapter;
-                session.City = city;
+                session.City = SelectedCity(CurrentCities());
             }
+        }
+
+        /// <summary>
+        /// Returns the code cities of the local player, ordered by name.
+        /// </summary>
+        /// <returns>The cities; empty if there is none.</returns>
+        private static IList<AbstractSEECity> CurrentCities()
+        {
+            return CitiesHolder.GetCities() ?? Array.Empty<AbstractSEECity>();
+        }
+
+        /// <summary>
+        /// Returns the selected city if it is one of <paramref name="cities"/>.
+        /// Otherwise, the first of <paramref name="cities"/> becomes the selected city.
+        /// </summary>
+        /// <param name="cities">The current cities.</param>
+        /// <returns>The selected city; null if <paramref name="cities"/> is empty.</returns>
+        private static AbstractSEECity SelectedCity(IList<AbstractSEECity> cities)
+        {
+            if (!cities.Contains(city))
+            {
+                city = cities.FirstOrDefault();
+            }
+            return city;
         }
 
         /// <summary>
         /// Opens the debug adapter configuration dialog.
         /// </summary>
+        /// <remarks>The city can be selected only if there is a city in the scene.</remarks>
         public static void OpenDebugAdapterConfig()
         {
             GameObject go = new("Debug Adapter Configuration");
@@ -189,11 +196,17 @@ namespace SEE.UI.DebugAdapterProtocol
             argumentsProperty.Description = "The arguments of the debug adapter.";
             group.AddProperty(argumentsProperty);
 
-            SelectionProperty cityProperty = go.AddComponent<SelectionProperty>();
-            cityProperty.AddOptions(cities.Select(c => c.name));
-            cityProperty.Value = city.name;
-            cityProperty.Description = "City used where current execution position is highlighted.";
-            group.AddProperty(cityProperty);
+            IList<AbstractSEECity> cities = CurrentCities();
+            AbstractSEECity selectedCity = SelectedCity(cities);
+            SelectionProperty cityProperty = null;
+            if (selectedCity != null)
+            {
+                cityProperty = go.AddComponent<SelectionProperty>();
+                cityProperty.AddOptions(cities.Select(c => c.name));
+                cityProperty.Value = selectedCity.name;
+                cityProperty.Description = "City used where current execution position is highlighted.";
+                group.AddProperty(cityProperty);
+            }
 
             OnAdapterChanged();
             debugAdapterProperty.OnComponentInitialized += () =>
@@ -235,7 +248,12 @@ namespace SEE.UI.DebugAdapterProtocol
                 adapter.AdapterWorkingDirectory = workingDirectoryProperty.Value ;
                 adapter.AdapterFileName = fileNameProperty.Value ;
                 adapter.AdapterArguments  = argumentsProperty.Value ;
-                city = cities.First(c => c.name == cityProperty.Value);
+                if (cityProperty != null)
+                {
+                    /// A city may have been removed while the dialog was open.
+                    /// <see cref="SelectedCity"/> then selects another one.
+                    city = cities.FirstOrDefault(c => c != null && c.name == cityProperty.Value);
+                }
             }
         }
 
