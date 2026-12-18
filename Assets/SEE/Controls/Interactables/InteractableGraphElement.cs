@@ -1,5 +1,6 @@
-﻿using SEE.Game.Operator;
-using SEE.Extensions;
+﻿using SEE.Extensions;
+using SEE.Factories;
+using SEE.Game.Operator;
 using SEE.GraphElementRefs;
 using UnityEngine;
 
@@ -56,15 +57,21 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Stop blinking.
+        /// Stops blinking if the graph element still has an active operator and clears edge data flow
+        /// if the edge renderer is still available.
         /// </summary>
         protected override void Unhighlight()
         {
-            GraphElementOperator op = gameObject.Operator();
-            op.Blink(0);
-            if (op is EdgeOperator eop)
+            // During destruction, the operator may already have released its animation state.
+            if (TryGetComponent(out GraphElementOperator op) && op.isActiveAndEnabled)
             {
-                eop.AnimateDataFlow(false);
+                op.Blink(0);
+            }
+
+            // Edge data flow is controlled by the material, independently of the operator's animation state.
+            if (gameObject.IsEdge() && TryGetComponent(out MeshRenderer meshRenderer))
+            {
+                EdgeMaterial.SetEdgeFlow(meshRenderer.material, false);
             }
         }
     }

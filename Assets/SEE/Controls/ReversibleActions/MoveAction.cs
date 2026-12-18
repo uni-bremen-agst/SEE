@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using UnityEngine;
 using SEE.Audio;
 using SEE.Components.GraphElements;
 using SEE.Controls.Interactables;
@@ -20,6 +17,9 @@ using SEE.UI.Notification;
 using SEE.UserSettings;
 using SEE.Utils;
 using SEE.XR;
+using System;
+using System.Collections.Generic;
+using UnityEngine;
 
 namespace SEE.Controls.ReversibleActions
 {
@@ -935,30 +935,42 @@ namespace SEE.Controls.ReversibleActions
             /// Reverts <see cref="Undo"/>.
             ///
             /// <para>
-            /// The new state of <see cref="grabbedObject"/> after this call is its
+            /// The new state of <see cref="GrabbedGameNode"/> after this call is its
             /// state at the point in time just before <see cref="Undo"/> was called, i.e.
             /// <list type="number">
-            /// <item><description>is put on the roof of <see cref="newParent"/> at the world-space position
+            /// <item><description>is put on the roof of <see cref="NewParent"/> at the world-space position
             /// <see cref="currentPositionOfGrabbedObject"/></description></item>
-            /// <item><description>has <see cref="newParent"/> as its game-object parent</description></item>
+            /// <item><description>has <see cref="NewParent"/> as its game-object parent</description></item>
             /// <item><description>all side effects of re-parenting are applied (e.g.,
-            /// the parent of the graph node associated with <see cref="grabbedObject"/>
-            /// is the graph node associated with <see cref="newParent"/>
+            /// the parent of the graph node associated with <see cref="GrabbedGameNode"/>
+            /// is the graph node associated with <see cref="NewParent"/>
             /// if both game nodes represent implementation entities; there may be other
             /// side effects of re-parenting, however, triggered by the reflexion analysis;
             /// all of these are in place).</description></item>
             /// </list>
+            /// </para>
+            /// <para>
+            /// If the moved node or its new parent has been destroyed and recreated,
+            /// its game-object reference is resolved using the retained ID before the
+            /// movement is reapplied.
             /// </para>
             /// </summary>
             /// <remarks>
             /// Important note: Some of these changes do not come into effect immediately.
             /// They may be delayed by an animation.
             /// </remarks>
+            /// <exception cref="KeyNotFoundException">
+            /// Thrown if the moved node or its new parent cannot be found by its retained ID.
+            /// </exception>
             internal void Redo()
             {
+                if (GrabbedGameNode == null)
+                {
+                    GrabbedGameNode = GraphElementIDMap.Find(grabbedObjID, mustFindElement: true);
+                }
                 if (NewParent == null)
                 {
-                    NewParent = GraphElementIDMap.Find(NewParentID);
+                    NewParent = GraphElementIDMap.Find(NewParentID, mustFindElement: true);
                 }
                 MoveToNewPosition();
                 if (NewParent != originalParent)
