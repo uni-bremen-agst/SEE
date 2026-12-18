@@ -15,6 +15,10 @@ probe_run inserts the probes into a disposable copy of the project, never into t
 4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
    The command runs with the user's rights: only its working directory is the copy, so it could
    still change other files; that is why the user must allow it.
+   Known limit: the dialog shows the copy's folder, and the copy is not locked while the dialog
+   is open. Whoever can write files there (e.g. the agent with its own file tools, which its
+   client normally asks about outside the working folder) could change the copy after the
+   user saw the probes; the command shown is still the one that runs.
 5. Map each probed location to a SEE node with node_at and show the execution path with show_path.
 6. Delete the copy.
 
@@ -341,6 +345,35 @@ def python_docstring_problem(text, line):
                     "would turn the docstring into an ordinary string, so __doc__ would be None. Probe the "
                     "first line after the docstring instead.")
     return None
+
+
+CSHARP_DIRECTIVE = re.compile(r"^\s*#\s*(if|elif|else|endif)\b(.*)$")
+"""A C# preprocessor directive of conditional compilation, with its condition."""
+
+
+def csharp_conditions(text, line):
+    """The #if, #elif and #else directives of a C# file around the start of line (1-based).
+
+    Returns a list of (directive as written, its line), outermost first; empty if line is not
+    inside conditional compilation. Directives inside comments and multi-line strings are ignored.
+    """
+    lines = split_lines(text)
+    open_blocks = []
+    for index, ((_, inside), source) in enumerate(zip(csharp_lines(lines), lines)):
+        if index >= line - 1:
+            break
+        match = CSHARP_DIRECTIVE.match(source) if inside is None else None
+        if not match:
+            continue
+        directive = "#" + match.group(1) + re.sub(r"//.*", "", match.group(2)).rstrip()
+        if match.group(1) == "if":
+            open_blocks.append((directive, index + 1))
+        elif match.group(1) == "endif":
+            if open_blocks:
+                open_blocks.pop()
+        elif open_blocks:
+            open_blocks[-1] = (directive, index + 1)
+    return open_blocks
 
 
 def instrument(text, insertions, language, marker=MARKER):
@@ -1059,6 +1092,9 @@ def instrument_copy(copy, probes, marker=MARKER):
         with open(path, "rb") as stream:
             data = stream.read()
         text, encoding = decode_source(data)
+        if entries[0][1]["language"] == "csharp":
+            for _, probe in entries:
+                probe["_conditions"] = csharp_conditions(text, probe["line"])
         try:
             text = instrument(text, [(p["line"], i, p["expressions"]) for i, p in entries], entries[0][1]["language"],
                               marker)
@@ -1228,6 +1264,11 @@ def run_probes(arguments, see):
     for probe, count in zip(probes, counts):
         probe["hits"] = count
         del probe["language"]
+        conditions = probe.pop("_conditions", None)
+        if count == 0 and conditions:
+            shown = ", inside ".join(f"'{directive}' (line {line})" for directive, line in reversed(conditions))
+            probe["note"] = (f"Line {probe['line']} is inside {shown}: if that condition is false in this build, "
+                             "the line is not compiled and the probe cannot be reached.")
     path, see_message = show_in_see(see, project_root, probes, hits, arguments.get("show_path", True)) \
         if hits else ([], "SEE not used: no hits.")
 
@@ -1238,6 +1279,8 @@ def run_probes(arguments, see):
         message = (f"The command failed with exit code {exit_code} before any probe was reached "
                    "(e.g. a build error, maybe caused by an inserted line; see output_tail)."
                    if exit_code != 0 else "The command ran, but no probe was reached.")
+        if any("note" in p for p in probes):
+            message += " See the note of the probes."
     else:
         message = f"{total} hit(s)" + (f", showing the first {max_hits}" if total > max_hits else "") + "."
     answer = {

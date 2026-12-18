@@ -238,6 +238,25 @@ class InstrumentTest(unittest.TestCase):
             probe.instrument(text, [(line, 0, ["1"])], language)
         self.assertIn(words, str(raised.exception))
 
+    def test_csharp_conditions_are_found(self):
+        text = ("#if DEBUG\n"          # 1
+                "a();\n"               # 2
+                "#elif TRACE // x\n"   # 3
+                "  #if (A && B)\n"     # 4
+                "b();\n"               # 5
+                "  #endif\n"           # 6
+                "c();\n"               # 7
+                "#endif\n"             # 8
+                "d();\n"               # 9
+                "var s = @\"\n#if X\n\";\n"  # 10-12: inside a string
+                "e();\n")              # 13
+        self.assertEqual(probe.csharp_conditions(text, 1), [])
+        self.assertEqual(probe.csharp_conditions(text, 2), [("#if DEBUG", 1)])
+        self.assertEqual(probe.csharp_conditions(text, 5), [("#elif TRACE", 3), ("#if (A && B)", 4)])
+        self.assertEqual(probe.csharp_conditions(text, 7), [("#elif TRACE", 3)])
+        self.assertEqual(probe.csharp_conditions(text, 9), [])
+        self.assertEqual(probe.csharp_conditions(text, 13), [])
+
     def test_csharp_lambda_body_is_rejected(self):
         # The probe would become the lambda's body, and DoIt would run when a is assigned.
         self.assert_rejected("void M()\n{\n    Action a = () =>\n        DoIt();\n}\n", 4, "csharp", "after '=>'")
@@ -553,6 +572,18 @@ class RunTest(unittest.TestCase):
         self.assertTrue(answer["ok"], answer)
         self.assertEqual(answer["hits_total"], 3)  # 2 + 1 real hits, the printed line is not one
         self.assertNotIn("99", [h["values"].get("i") for h in answer["hits"]])
+
+    def test_unreached_probe_in_conditional_compilation_says_why(self):
+        with open(os.path.join(self.folder, "Program.cs"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("class P {\n  static void Main() {\n#if NEVER\n    int x = 1;\n#endif\n    int y = 2;\n  }\n}\n")
+        answer = probe.run_probes(self.arguments(probes=[{"file": "Program.cs", "line": 4, "expressions": ["x"]},
+                                                         {"file": "Program.cs", "line": 6, "expressions": ["y"]}]),
+                                  confirms_only)
+        self.assertIn("no probe was reached", answer["message"])
+        self.assertIn("See the note", answer["message"])
+        self.assertIn("'#if NEVER' (line 3)", answer["probes"][0]["note"])
+        self.assertNotIn("note", answer["probes"][1])
+        self.assertNotIn("_conditions", answer["probes"][0])
 
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),
