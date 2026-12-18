@@ -114,6 +114,22 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
+        /// TextMeshPro breaks lines at tabs, so a run of tabs is shown as one mark in all text
+        /// from the agent, also in the working directory.
+        /// </summary>
+        [Test]
+        public void TabsAreShownAsMarks()
+        {
+            Assert.That(RunConfirmation.Plain("a\tb"), Is.EqualTo("<noparse>a [tab] b</noparse>"));
+            Assert.That(RunConfirmation.Plain("a" + new string('\t', 500) + "b"),
+                        Is.EqualTo("<noparse>a [500 tabs] b</noparse>"));
+            string text = Describe("dotnet run\t\t\tdel x");
+            Assert.That(text, Does.Not.Contain("\t"));
+            Assert.That(text, Does.Contain("[3 tabs]"));
+            Assert.That(RunConfirmation.Describe("t", "app", "C:\\A\tB", null, null, 60, true), Does.Contain("A [tab] B"));
+        }
+
+        /// <summary>
         /// The characters that TextMeshPro also starts a new line at (vertical tab, form feed, ETX,
         /// NEL, line and paragraph separator) are shown as a visible mark in the command, the
         /// inserted code and its file name, so that nothing can be pushed out of sight.

@@ -162,34 +162,21 @@ namespace SEE.Tools.AI
             open.Add(stop);
             try
             {
-                bool waited = showing;
-                if (waited)
+                // One dialog at a time (see the class comment); the time limit runs meanwhile.
+                bool waited;
+                try
                 {
-                    // One dialog at a time (see the class comment); the time limit runs meanwhile.
-                    try
-                    {
-                        await UniTask.WaitUntil(() => !showing, PlayerLoopTiming.Update, either.Token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return stop.IsCancellationRequested ? Answer.Stopped : Answer.NoAnswer;
-                    }
+                    waited = await TakeTurnAsync(either.Token);
                 }
-                showing = true;
+                catch (OperationCanceledException)
+                {
+                    return stop.IsCancellationRequested ? Answer.Stopped : Answer.NoAnswer;
+                }
                 try
                 {
                     int secondsLeft = timeoutSeconds;
                     if (waited)
                     {
-                        try
-                        {
-                            await UniTask.Delay(TimeSpan.FromSeconds(pauseBetweenDialogsSeconds), DelayType.Realtime,
-                                                cancellationToken: either.Token);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            return stop.IsCancellationRequested ? Answer.Stopped : Answer.NoAnswer;
-                        }
                         secondsLeft = timeoutSeconds - (int)Math.Ceiling(Time.realtimeSinceStartup - started);
                         if (secondsLeft < Math.Min(MinimumShownSeconds, timeoutSeconds))
                         {
@@ -209,7 +196,7 @@ namespace SEE.Tools.AI
                 }
                 finally
                 {
-                    showing = false;
+                    ReleaseTurn();
                 }
             }
             finally
@@ -257,10 +244,10 @@ namespace SEE.Tools.AI
                         + "understand all of it.</b></color>\n\n")
                 .Append("Command:\n<b>")
                 .Append(Highlight(command, workingDirectory, windows, out bool risky))
-                .Append("</b>\n\nin ").Append(Plain(workingDirectory));
+                .Append("</b>\n\nin ").Append(Plain(Visible(workingDirectory ?? "")));
             if (!string.IsNullOrEmpty(copyOf))
             {
-                text.Append("\n(a disposable copy of ").Append(Plain(copyOf)).Append(')');
+                text.Append("\n(a disposable copy of ").Append(Plain(Visible(copyOf))).Append(')');
             }
             if (hasCode)
             {
@@ -283,6 +270,42 @@ namespace SEE.Tools.AI
             text.Append($"Without an answer within {timeoutSeconds} s, nothing is run.");
             return text.ToString();
         }
+
+        /// <summary>
+        /// Waits until no other dialog that asks the user for consent (run dialogs and others that
+        /// take their turn here, e.g. the installation of the debug adapter) is shown, and takes
+        /// the turn: one such dialog at a time, so that a click meant for one cannot land on the
+        /// next. After waiting for another dialog, it waits a little longer while that one fades
+        /// out. Whoever got the turn must call <see cref="ReleaseTurn"/> once its dialog is closed.
+        /// Used on the main thread only.
+        /// </summary>
+        /// <param name="token">Cancels waiting; the turn is not taken then.</param>
+        /// <returns>Whether it had to wait for another dialog.</returns>
+        /// <exception cref="OperationCanceledException">If <paramref name="token"/> was cancelled.</exception>
+        internal static async UniTask<bool> TakeTurnAsync(CancellationToken token)
+        {
+            if (!showing)
+            {
+                showing = true;
+                return false;
+            }
+            await UniTask.WaitUntil(() => !showing, PlayerLoopTiming.Update, token);
+            showing = true;
+            try
+            {
+                await UniTask.Delay(TimeSpan.FromSeconds(pauseBetweenDialogsSeconds), DelayType.Realtime,
+                                    cancellationToken: token);
+            }
+            catch (OperationCanceledException)
+            {
+                showing = false;
+                throw;
+            }
+            return true;
+        }
+
+        /// <summary>Gives back the turn taken with <see cref="TakeTurnAsync"/>.</summary>
+        internal static void ReleaseTurn() => showing = false;
 
         /// <summary>
         /// <paramref name="expression"/> on one line: each <see cref="lineBreak"/> is shown as a
@@ -446,11 +469,18 @@ namespace SEE.Tools.AI
         /// <summary>
         /// <paramref name="text"/> for TextMeshPro, shown literally: inside a noparse tag, whose
         /// end cannot be faked, because a zero-width space is put between each '&lt;' and '/'.
+        /// A run of tabs is shown as a mark ("[tab]", "[3 tabs]"): TextMeshPro breaks lines at
+        /// tabs, so that many tabs could push the rest of the text out of sight.
         /// </summary>
         /// <param name="text">Any text.</param>
         /// <returns>The rich text.</returns>
         internal static string Plain(string text) =>
-            string.IsNullOrEmpty(text) ? "" : "<noparse>" + text.Replace("</", "<\u200B/") + "</noparse>";
+            string.IsNullOrEmpty(text) ? ""
+                : "<noparse>" + tabs.Replace(text.Replace("</", "<\u200B/"),
+                                             m => m.Length == 1 ? " [tab] " : $" [{m.Length} tabs] ") + "</noparse>";
+
+        /// <summary>A run of tabs.</summary>
+        private static readonly Regex tabs = new("\t+", RegexOptions.Compiled);
     }
 }
 #endif
