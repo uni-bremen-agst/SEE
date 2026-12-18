@@ -371,13 +371,14 @@ namespace SEE.UI.Menu
         }
 
         /// <summary>
-        /// How far one step of the mouse wheel scrolls the description, in canvas units.
+        /// How many lines of the description one step of the mouse wheel scrolls.
         /// </summary>
-        private const float wheelStep = 60;
+        private const int linesPerWheelStep = 3;
 
         /// <summary>
         /// Keeps the height of the scrollable description equal to the height of its text and
-        /// scrolls it with the mouse wheel while the mouse is over it.
+        /// scrolls it with the mouse wheel, by <see cref="linesPerWheelStep"/> lines per step, while
+        /// the mouse is over it.
         /// </summary>
         protected override void UpdateDesktop()
         {
@@ -394,9 +395,27 @@ namespace SEE.UI.Menu
             {
                 return;
             }
-            // Wheel up (positive) moves towards the beginning of the text (position 1).
+            // Only the direction counts: the size of the wheel delta differs between mice and
+            // settings (in Play mode, one step moved the text by a tenth of a line). Wheel up
+            // (positive) moves towards the beginning of the text (position 1).
+            float step = Mathf.Sign(wheel) * linesPerWheelStep * LineHeight();
             scrollView.verticalNormalizedPosition
-                = Mathf.Clamp01(scrollView.verticalNormalizedPosition + wheel * wheelStep / overflow);
+                = Mathf.Clamp01(scrollView.verticalNormalizedPosition + step / overflow);
+        }
+
+        /// <summary>
+        /// The height of one line of the description in canvas units.
+        /// </summary>
+        /// <returns>The height of the first line, or an estimate from the font size if the
+        /// text has not been laid out yet.</returns>
+        private float LineHeight()
+        {
+            TMP_TextInfo info = Description.textInfo;
+            if (info != null && info.lineCount > 0 && info.lineInfo[0].lineHeight > 0)
+            {
+                return info.lineInfo[0].lineHeight;
+            }
+            return Description.fontSize * 1.2f;
         }
 
         /// <summary>
