@@ -434,6 +434,29 @@ class RunTest(unittest.TestCase):
         self.assertEqual(answer["copy"], "git clone")
         self.assertEqual(os.listdir(ran), [], "a program of the project's git configuration ran")
 
+    def test_lfs_files_are_copied_as_their_pointers(self):
+        # As git checks them out without LFS: a repository with large assets is copied quickly.
+        run_git = self.make_repository()
+        pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0" * 64 + "\nsize 12\n"
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+        with open(os.path.join(self.folder, "data.bin"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(pointer)
+        run_git("-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false", "add", ".gitattributes", "data.bin")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "lfs")
+        with open(os.path.join(self.folder, "data.bin"), "wb") as stream:
+            stream.write(b"REAL CONTENT")  # what git lfs checks out
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            with open(os.path.join(copy.temp, "repo", "data.bin"), encoding="utf-8", newline="") as stream:
+                self.assertEqual(stream.read(), pointer)
+            with open(os.path.join(copy.temp, "repo", "app.py"), encoding="utf-8", newline="") as stream:
+                self.assertEqual(stream.read(), PROGRAM)
+            self.assertTrue(any("Git LFS" in note for note in copy.notes), copy.notes)
+        finally:
+            copy.close()
+
     def test_index_entries_outside_the_repository_are_not_copied(self):
         # The index of a project from someone else may name paths outside the repository or in .git;
         # git lists them as they are. They must neither be read nor written outside the copy.
