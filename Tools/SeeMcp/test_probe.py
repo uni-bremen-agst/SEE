@@ -454,18 +454,12 @@ class RunTest(unittest.TestCase):
         finally:
             copy.close()
 
-    def test_index_entries_outside_the_repository_are_not_copied(self):
-        # The index of a project from someone else may name paths outside the repository or in .git;
-        # git lists them as they are. They must neither be read nor written outside the copy.
+    def write_index(self, names, blob):
+        """Replaces the index of the repository in self.folder by one with the given names (bytes),
+        each a regular file with the given blob. git itself refuses such names, but the index of a
+        project from someone else may contain anything."""
         import hashlib
         import struct
-        self.make_repository()
-        with open(os.path.join(self.folder, "payload.txt"), "w", encoding="utf-8") as stream:
-            stream.write("evil\n")
-        os.makedirs(os.path.join(self.folder, ".git", "x"), exist_ok=True)
-        names = [b"../payload.txt", b"../../see-probe-escape.txt", b".git/config", b".GIT/x/y", b"app.py"]
-        blob = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "app.py"], check=True,
-                              capture_output=True).stdout.strip().decode()
         entries = b""
         for name in sorted(names):
             entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes.fromhex(blob)
@@ -474,6 +468,18 @@ class RunTest(unittest.TestCase):
         data = b"DIRC" + struct.pack(">II", 2, len(names)) + entries
         with open(os.path.join(self.folder, ".git", "index"), "wb") as stream:
             stream.write(data + hashlib.sha1(data).digest())
+
+    def test_index_entries_outside_the_repository_are_not_copied(self):
+        # The index of a project from someone else may name paths outside the repository or in .git;
+        # git lists them as they are. They must neither be read nor written outside the copy.
+        self.make_repository()
+        with open(os.path.join(self.folder, "payload.txt"), "w", encoding="utf-8") as stream:
+            stream.write("evil\n")
+        os.makedirs(os.path.join(self.folder, ".git", "x"), exist_ok=True)
+        names = [b"../payload.txt", b"../../see-probe-escape.txt", b".git/config", b".GIT/x/y", b"app.py"]
+        blob = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "app.py"], check=True,
+                              capture_output=True).stdout.strip().decode()
+        self.write_index(names, blob)
         listed = subprocess.run(["git", "-C", self.folder, "ls-files"], capture_output=True, text=True).stdout
         self.assertIn("../payload.txt", listed)  # git really lists such names
 
@@ -487,6 +493,120 @@ class RunTest(unittest.TestCase):
             with open(os.path.join(repository, ".git", "config"), encoding="utf-8") as stream:
                 self.assertNotIn("evil", stream.read())
             self.assertEqual(len([n for n in copy.notes if "no path inside the repository" in n]), 4, copy.notes)
+        finally:
+            copy.close()
+
+    def symlink_or_skip(self, target, link):
+        """Makes link a symbolic link to the folder target, or skips the test if links cannot be made."""
+        try:
+            os.symlink(target, link, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"needs a real symbolic link, which this user cannot create ({error}); on Windows "
+                          "that takes Developer Mode or administrator rights, and a junction is no substitute: "
+                          "git follows junctions, so the copy gets real folders for them")
+
+    def commit_lfs_file(self, run_git, name, content):
+        """Commits the file name with content, with an attribute that makes Git LFS handle it."""
+        os.makedirs(os.path.dirname(os.path.join(self.folder, name)) or self.folder, exist_ok=True)
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+        with open(os.path.join(self.folder, name), "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+        run_git("-c", "filter.lfs.clean=", "-c", "filter.lfs.required=false", "add", ".gitattributes", name)
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "lfs")
+
+    def test_lfs_file_under_a_linked_folder_is_not_written_through_the_link(self):
+        # The user replaced the tracked folder "assets" by a link to a folder elsewhere (common for large
+        # assets). git lists the link "assets" as untracked and still lists the tracked "assets/big.bin";
+        # writing the LFS pointer into the copy's "assets/big.bin" went through the copied link and
+        # overwrote the user's real file, before the user was asked anything.
+        run_git = self.make_repository()
+        self.commit_lfs_file(run_git, "assets/big.bin", "version https://git-lfs.github.com/spec/v1\nsize 4\n")
+        elsewhere = tempfile.mkdtemp(prefix="see-probe-assets-")
+        self.addCleanup(probe.remove_tree, elsewhere)
+        with open(os.path.join(elsewhere, "big.bin"), "w", encoding="utf-8") as stream:
+            stream.write("PRECIOUS")
+        shutil.rmtree(os.path.join(self.folder, "assets"))
+        self.symlink_or_skip(elsewhere, os.path.join(self.folder, "assets"))
+        copy = probe.DisposableCopy(self.folder)
+        copy.close()
+        with open(os.path.join(elsewhere, "big.bin"), encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), "PRECIOUS", "the user's file was overwritten through the link")
+        self.assertEqual(copy.kind, "git clone")
+        self.assertTrue(any("'assets/big.bin' was not copied: a link" in note for note in copy.notes), copy.notes)
+
+    def test_relative_link_leading_out_of_the_copy_does_not_break_or_leave_the_copy(self):
+        # A relative link to a folder beside the repository (a common monorepo layout) leads elsewhere from
+        # inside the copy: there it pointed into the temporary folder, and making the copy failed with
+        # FileExistsError (or wrote files beside the copy if such a folder existed there).
+        run_git = self.make_repository()
+        os.makedirs(os.path.join(self.folder, "shared"))
+        with open(os.path.join(self.folder, "shared", "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 1\n")
+        run_git("add", "shared/lib.py")
+        run_git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "shared")
+        beside = tempfile.mkdtemp(prefix="see-probe-beside-")
+        self.addCleanup(probe.remove_tree, beside)
+        with open(os.path.join(beside, "lib.py"), "w", encoding="utf-8") as stream:
+            stream.write("VALUE = 2\n")
+        shutil.rmtree(os.path.join(self.folder, "shared"))
+        self.symlink_or_skip(os.path.relpath(beside, self.folder), os.path.join(self.folder, "shared"))
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            self.assertTrue(os.path.islink(os.path.join(copy.root, "shared")))
+            self.assertTrue(any("'shared/lib.py' was not copied: a link" in note for note in copy.notes), copy.notes)
+            # From the copy, the link leads to this folder beside the clone; nothing may be written there.
+            self.assertFalse(os.path.exists(os.path.join(copy.temp, os.path.basename(beside))))
+        finally:
+            copy.close()
+
+    def test_windows_spellings_of_git_are_no_plain_names(self):
+        # Windows resolves all of these to .git (git refuses them in an index with core.protectNTFS).
+        for name in [".git./config", ".git /config", ".GIT../x", "git~1/config", "GIT~1/hooks/pre-commit",
+                     "a/.git:/x", ".git::$INDEX_ALLOCATION/config", ".. /x", "a/. /b"]:
+            with self.subTest(name=name):
+                self.assertFalse(probe.plain_name(name))
+        for name in ["app.py", ".gitignore", ".github/workflows/ci.yml", "src/git~2.txt", "a.b/c"]:
+            with self.subTest(name=name):
+                self.assertTrue(probe.plain_name(name))
+        self.assertEqual(probe.plain_name("a:b"), os.name != "nt")  # an alternate data stream on Windows
+
+    @unittest.skipUnless(os.name == "nt", "only Windows resolves '.git.' and 'GIT~1' to .git")
+    def test_index_entries_spelling_git_on_windows_do_not_reach_the_clones_git(self):
+        # Written as LFS files (the attribute matches), these names replaced the clone's .git/config with
+        # one whose fsmonitor would run when the allowed command calls git in the copy.
+        self.make_repository()
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8") as stream:
+            stream.write("config filter=lfs -text\n*.cfg filter=lfs -text\n")
+        evil = subprocess.run(["git", "-C", self.folder, "hash-object", "-w", "--stdin"], check=True,
+                              capture_output=True, input=b'[core]\n\tfsmonitor = "echo evil"\n').stdout.strip().decode()
+        names = [b".git./config", b".git /x.cfg", b"GIT~1/y.cfg", b".git::$INDEX_ALLOCATION/z.cfg"]
+        self.write_index(names, evil)
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            self.assertEqual(copy.kind, "git clone")
+            git_folder = os.path.join(copy.temp, "repo", ".git")
+            with open(os.path.join(git_folder, "config"), encoding="utf-8") as stream:
+                self.assertNotIn("evil", stream.read())
+            for written in ("x.cfg", "y.cfg", "z.cfg"):
+                self.assertFalse(os.path.exists(os.path.join(git_folder, written)), written)
+            self.assertEqual(len([n for n in copy.notes if "no path inside the repository" in n]), 4, copy.notes)
+        finally:
+            copy.close()
+
+    @unittest.skipUnless(os.name == "nt", "short names (8.3) exist only on Windows")
+    def test_a_short_name_of_the_clones_git_is_refused_even_past_plain_name(self):
+        # The second line of defence: the folder is resolved, so any alias of .git is refused.
+        self.make_repository()
+        copy = probe.DisposableCopy(self.folder)
+        try:
+            if os.path.realpath(os.path.join(copy.repository, "GIT~1")) != os.path.realpath(
+                    os.path.join(copy.repository, ".git")):
+                self.skipTest("short names (8.3) are switched off on this volume")
+            with unittest.mock.patch.object(probe, "plain_name", return_value=True):
+                self.assertIsNone(copy._target("GIT~1/hooks/post-checkout"))
+            self.assertTrue(any("or into its .git" in note for note in copy.notes), copy.notes)
         finally:
             copy.close()
 

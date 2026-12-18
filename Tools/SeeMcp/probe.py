@@ -586,10 +586,21 @@ def remove_entry(path):
 
 def plain_name(name):
     """Whether name (as git lists it) is a path inside the repository and outside .git: relative,
-    without "." or ".." parts and without a part ".git"."""
+    without "." or ".." parts and without a part that names .git.
+
+    As in git's own check of index entries on Windows (core.protectNTFS), the spellings that
+    Windows resolves to .git count as .git everywhere: trailing dots and spaces (".git.",
+    ".git "), the short name "git~1" and an alternate data stream (".git::$INDEX_ALLOCATION").
+    On Windows, a part with ":" (an alternate data stream of some file) is rejected as well.
+    """
     parts = re.split(r"[\\/]", name.rstrip("/"))
-    return not (os.path.isabs(name) or os.path.splitdrive(name)[0]
-                or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts))
+    if os.path.isabs(name) or os.path.splitdrive(name)[0]:
+        return False
+    for part in parts:
+        bare = part.split(":", 1)[0].rstrip(". ").lower()  # what Windows makes of the part
+        if part in ("", ".", "..") or bare in ("", ".git", "git~1") or (os.name == "nt" and ":" in part):
+            return False
+    return True
 
 
 class DisposableCopy:
@@ -607,6 +618,8 @@ class DisposableCopy:
     git checks them out without LFS, so that a repository with large assets is copied quickly.
     No hook, fsmonitor or filter of the user's repository runs while the copy is made: git runs
     with hooks and fsmonitor switched off, and nothing is checked out, so no smudge filter runs.
+    Nothing is written outside the clone or into its .git (see _target): not through a link
+    copied from the user's files, and not for an index entry that names .git in some spelling.
     Copies that a killed process could not delete are deleted when the next copy is made.
     """
 
@@ -698,9 +711,9 @@ class DisposableCopy:
             self._copy_into_clone(name)
         for name in sorted(submodules):
             self._copy_into_clone(name, submodule=True)
-        if lfs:
-            self._write_blobs({name: blobs[name] for name in lfs})
-            self.notes.append(f"{len(lfs)} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
+        written = self._write_blobs({name: blobs[name] for name in lfs}) if lfs else 0
+        if written:
+            self.notes.append(f"{written} file(s) tracked by Git LFS were copied as their LFS pointers (as in git's "
                               "index), not with their content.")
 
     def _lfs_files(self, names):
@@ -719,9 +732,10 @@ class DisposableCopy:
         """Writes each blob (name: object id) of the user's repository into the clone as file name.
 
         git cat-file --batch writes the objects as they are stored; it runs no filter. A blob that
-        is missing is replaced by the user's file.
+        is missing is replaced by the user's file. Returns the number of blobs written.
         """
         order = sorted(blobs)
+        written = 0
         answer = self._git(self.top, "cat-file", "--batch",
                            input_bytes="".join(blobs[name] + "\n" for name in order).encode("ascii")).stdout
         position = 0
@@ -733,28 +747,74 @@ class DisposableCopy:
                 self._copy_into_clone(name)
                 continue
             size = int(header[2])
-            target = os.path.join(self.repository, name)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, "wb") as stream:
-                stream.write(answer[position:position + size])
+            content = answer[position:position + size]
             position += size + 1  # the content is followed by a line break
+            target = self._target(name)
+            if target is not None and self._create_file(name, target, content=content):
+                written += 1
+        return written
+
+    def _target(self, name):
+        """The path of name in the clone if something may be created there, otherwise None.
+
+        None, with a note, if name is no plain path inside the repository (see plain_name: git
+        lists the names of the index as they are, and the index of a project from someone else may
+        name "../x", an absolute path or a file in .git), or if its folder in the clone lies
+        outside the clone or in its .git. That happens if a folder above it is a link copied from
+        the user's files: e.g. the user replaced the tracked folder "assets" by a link to a folder
+        elsewhere, and git lists both the link "assets" and the tracked files "assets/...".
+        Writing through the link would change the user's files outside the copy. None without a
+        note if something is there already.
+        """
+        if not plain_name(name):
+            self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
+            return None
+        target = os.path.join(self.repository, name.rstrip("/"))
+        repository = os.path.realpath(self.repository)
+        folder = os.path.realpath(os.path.dirname(target))  # links resolved, also Windows' short names
+        relative = os.path.relpath(folder, repository) if is_inside(folder, repository) else None
+        if relative is None or os.path.normcase(relative.split(os.sep)[0]) == os.path.normcase(".git"):
+            self.notes.append(f"'{name}' was not copied: a link in the copy leads its folder outside the copy "
+                              "(or into its .git), and writing through it could change other files.")
+            return None
+        if os.path.lexists(target):
+            return None
+        return target
+
+    def _create_file(self, name, target, source=None, content=None):
+        """Creates the new file target (see _target) with the content of the file source or content.
+
+        The file is created exclusively: if something appeared at target meanwhile (e.g. a link),
+        nothing is written through it, and a note says so. Returns whether the file was written.
+        """
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(target, flags, 0o666)
+        except FileExistsError:
+            self.notes.append(f"'{name}' was not copied: something appeared in its place in the copy.")
+            return False
+        with os.fdopen(descriptor, "wb") as stream:
+            if source is None:
+                stream.write(content)
+            else:
+                with open(source, "rb") as original:
+                    shutil.copyfileobj(original, stream)
+        if source is not None:
+            shutil.copystat(source, target)  # times and permissions, as shutil.copy2
+        return True
 
     def _copy_into_clone(self, name, submodule=False):
         """Copies the file, link or folder name (relative to the repository) into the clone.
 
         A folder is an untracked nested repository (git lists it, not its files) or a submodule:
         it is copied without its .git. A link is copied as a link, also if its target is missing.
-        A name that is no plain path inside the repository is not copied: git lists the names of
-        the index as they are, and the index of a project from someone else may name "../x", an
-        absolute path or a file in .git, which would be read or written outside the copy.
+        Nothing is copied where _target refuses.
         """
-        if not plain_name(name):
-            self.notes.append(f"'{name}' was not copied: git lists it, but it is no path inside the repository.")
+        target = self._target(name)
+        if target is None:
             return
         source = os.path.join(self.top, name.rstrip("/"))
-        target = os.path.join(self.repository, name.rstrip("/"))
-        if os.path.lexists(target):
-            return
         if os.path.islink(source):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
@@ -766,8 +826,7 @@ class DisposableCopy:
                 self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
             shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(*SKIPPED_DIRECTORIES))
         elif os.path.exists(source):
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy2(source, target)
+            self._create_file(name, target, source=source)
         elif submodule:
             self.notes.append(f"The submodule '{name}' is not checked out, so it is empty in the copy.")
 
