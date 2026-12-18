@@ -15,12 +15,26 @@ probe_run inserts the probes into a disposable copy of the project, never into t
 4. Run the agent's command in the copy (with a timeout) and collect the marker lines in order.
    The command runs with the user's rights: only its working directory is the copy, so it could
    still change other files; that is why the user must allow it.
-   Known limit: the dialog shows the copy's folder, and the copy is not locked while the dialog
-   is open. Whoever can write files there (e.g. the agent with its own file tools, which its
-   client normally asks about outside the working folder) could change the copy after the
-   user saw the probes; the command shown is still the one that runs.
 5. Map each probed location to a SEE node with node_at and show the execution path with show_path.
 6. Delete the copy.
+
+Known limits:
+
+- The copy is not locked while the dialog is open. The dialog shows the copy's folder, and
+  whoever can write files there (e.g. the agent with its own file tools, which its client
+  normally asks about outside the working folder) could change the copy after the user saw the
+  probes; the command shown is still the one that runs. Comparing the copy's files before and
+  after the dialog would catch that, but is not done.
+- The git copy is a shared clone: it reads the objects of the user's repository and has no ref
+  there that keeps them. If the user deletes the reflog and prunes unreachable objects at once
+  (git reflog expire --expire=now --all; git gc --prune=now) after moving away from the copied
+  commit while a probe runs, git commands in the copy fail ("bad object HEAD"). The user's
+  repository is not affected, and git's default expiry times keep the objects for weeks.
+- Files tracked by Git LFS are copied as the LFS pointers in git's index, not with their content
+  (as git checks them out without LFS, so that a repository with large assets is copied
+  quickly). A build that needs such a file (e.g. a DLL under Plugins) fails or behaves
+  differently, and a change the user made to such a file is not in the copy. probe_run says so
+  in its notes. Linking the user's file instead is no option: the command could change it.
 
 This is source-level instrumentation; it needs no debugger, so it works for every MCP client.
 Only the Python standard library is used.
