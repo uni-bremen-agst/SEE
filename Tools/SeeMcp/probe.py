@@ -243,6 +243,27 @@ def python_string_lines(text):
     return inside
 
 
+def python_continued_lines(text):
+    """Maps the number (1-based) of each line of the Python source text that continues a statement
+    begun on an earlier line (inside brackets or after a backslash) to the line where that
+    statement starts. If the source cannot be tokenized, the lines found up to the error are returned.
+    """
+    continued = {}
+    start = None
+    skipped = (tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING)
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text, newline="").readline):
+            if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                if start is not None:
+                    continued.update((row, start) for row in range(start + 1, token.start[0] + 1))
+                start = None
+            elif token.type not in skipped and start is None:
+                start = token.start[0]
+    except (tokenize.TokenError, SyntaxError):
+        pass  # the interpreter will report the error when the program runs
+    return continued
+
+
 def unbraced_header(lines, index, code_lines=None):
     """The keyword of the C# statement whose unbraced body begins at lines[index], or None.
 
@@ -388,13 +409,15 @@ def instrument(text, insertions, language, marker=MARKER):
     fixed is rejected: the inserted statement would take the place of the body and change
     what the program does. So are the expression body of a C# lambda (after "=>"), a C# case or
     default label (the statement would belong to the previous case), a line at or before a Python
-    docstring, and a line that starts inside a string literal spanning several lines (the
+    docstring, a Python line that continues a statement (inside brackets, where the statement
+    could become e.g. a list element, or after a backslash), and a line that starts inside a string literal spanning several lines (the
     statement would become part of the string) or inside a C# block comment.
     """
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = split_lines(text)
     code_lines = csharp_lines(lines) if language == "csharp" else None
     string_lines = python_string_lines(text) if language == "python" else set()
+    continued = python_continued_lines(text) if language == "python" else {}
     for line, _, _ in insertions:
         if not 1 <= line <= len(lines):
             raise ProbeError(f"Line {line} is outside the file (1..{len(lines)}).")
@@ -405,6 +428,11 @@ def instrument(text, insertions, language, marker=MARKER):
         if inside == "comment":
             raise ProbeError(f"Line {line} lies inside a /* */ comment; a probe there would never run. "
                              "Probe a line with code.")
+        if line in continued:
+            raise ProbeError(f"Line {line} continues the statement that starts on line {continued[line]} (inside "
+                             "brackets or after a backslash); a probe there would become part of that statement, "
+                             "e.g. an extra list element or argument, which changes the values without an error. "
+                             f"Probe line {continued[line]} instead, or the line after the statement.")
         problem = (csharp_problem(lines, line - 1, code_lines) if language == "csharp"
                    else python_docstring_problem(text, line))
         if problem:
@@ -1444,8 +1472,8 @@ TOOL = {
         "do not retry the same command. Each probe logs its expressions "
         "just BEFORE the given line, so pick a line that is a statement inside a method body (not a "
         "declaration, brace, else or case line) where the expressions are in scope; the unbraced body of a C# "
-        "if, else or loop, the expression body after a C# '=>', a C# case/default label and a line at or before a "
-        "Python docstring are rejected, because a probe there would change the program or never run. Supports C# (.cs) and "
+        "if, else or loop, the expression body after a C# '=>', a C# case/default label, a line at or before a "
+        "Python docstring and a Python line inside a statement that spans several lines are rejected, because a probe there would change the program or never run. Supports C# (.cs) and "
         "Python (.py). Returns the hits in execution order with their values, the SEE node of each probe, and "
         "shows the execution path in SEE. If the command fails, output_tail shows why (e.g. a compile error "
         "from an inserted line: move the probe)."

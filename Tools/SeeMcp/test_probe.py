@@ -292,6 +292,26 @@ class InstrumentTest(unittest.TestCase):
                 self.assertIn("@@SEE-PROBE@@", probe.instrument(source, [(line, 0, [])], "python").splitlines()[line - 1])
 
 
+    def test_python_line_inside_a_statement_is_rejected(self):
+        # Python statements need no terminator: before a closing bracket, the print call became one more
+        # element or argument, e.g. [1, 2, None], without any error.
+        source = ("values = [\n    1,\n    2,\n]\n"           # 1-4
+                  "total = sum(\n    values,\n)\n"             # 5-7
+                  "pair = (\n    1,\n    # comment\n\n    2,\n)\n"  # 8-13
+                  "x = 1 + \\\n    2\n"                       # 14-15
+                  "if (x >\n        2):\n    y = 3\n")          # 16-18
+        for line, start in [(2, 1), (3, 1), (4, 1), (6, 5), (7, 5), (10, 8), (11, 8), (13, 8), (15, 14), (17, 16)]:
+            with self.subTest(line=line):
+                self.assert_rejected(source, line, "python", f"continues the statement that starts on line {start}")
+        for line in (1, 5, 8, 14, 16, 18):
+            with self.subTest(line=line):
+                result = probe.instrument(source, [(line, 0, [])], "python")
+                self.assertIn("@@SEE-PROBE@@", result.splitlines()[line - 1])
+                compile(result, "probe", "exec")
+        # A probe in a function body after a multi-line call is fine.
+        self.assertIn("@@SEE-PROBE@@", probe.instrument("def f():\n    g(\n        1)\n    return 2\n",
+                                                         [(4, 0, [])], "python").splitlines()[3])
+
 class ParseTest(unittest.TestCase):
     """Reading the marker lines."""
 
