@@ -180,7 +180,7 @@ class InstrumentTest(unittest.TestCase):
                 with self.assertRaises(probe.ProbeError) as raised:
                     probe.instrument(text, [(line, 0, [])], "python")
                 self.assertIn("string literal", str(raised.exception))
-        for line in (2, 4, 6):
+        for line in (4, 6):  # line 2 starts the docstring (see test_python_docstring_line_is_rejected)
             with self.subTest(line=line):
                 self.assertIn("@@SEE-PROBE@@", probe.instrument(text, [(line, 0, [])], "python"))
 
@@ -233,6 +233,44 @@ class InstrumentTest(unittest.TestCase):
         with self.assertRaises(probe.ProbeError):
             probe.instrument("x = 1\n", [(5, 0, [])], "python")
 
+    def assert_rejected(self, text, line, language, words):
+        with self.assertRaises(probe.ProbeError) as raised:
+            probe.instrument(text, [(line, 0, ["1"])], language)
+        self.assertIn(words, str(raised.exception))
+
+    def test_csharp_lambda_body_is_rejected(self):
+        # The probe would become the lambda's body, and DoIt would run when a is assigned.
+        self.assert_rejected("void M()\n{\n    Action a = () =>\n        DoIt();\n}\n", 4, "csharp", "after '=>'")
+        self.assert_rejected("void M()\n{\n    b.Click += (s, e) => // why\n\n        Handle();\n}\n", 5, "csharp",
+                             "after '=>'")
+        self.assert_rejected("int Twice(int x) =>\n    2 * x;\n", 2, "csharp", "after '=>'")
+        # A lambda with a block body is fine.
+        result = probe.instrument("Action a = () =>\n{\n    DoIt();\n};\n", [(3, 0, [])], "csharp")
+        self.assertIn("@@SEE-PROBE@@", result.splitlines()[2])
+
+    def test_csharp_case_and_default_labels_are_rejected(self):
+        switch = ("void M(int k)\n{\n    switch (k)\n    {\n        case 1:\n            A();\n            break;\n\n"
+                  "        case 2:\n            B();\n            break;\n        default:\n            C();\n"
+                  "            break;\n    }\n}\n")
+        for line in (5, 8, 9, 12):  # the labels, and the blank line before case 2
+            with self.subTest(line=line):
+                self.assert_rejected(switch, line, "csharp", "case or default label")
+        for line in (6, 10, 13):  # the first statements after the labels
+            with self.subTest(line=line):
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(switch, [(line, 0, [])], "csharp").splitlines()[line - 1])
+        # default as an expression is no label.
+        self.assertIn("@@SEE-PROBE@@", probe.instrument("int x;\ndefault(int).ToString();\n", [(2, 0, [])], "csharp"))
+
+    def test_python_docstring_line_is_rejected(self):
+        source = ('"""Module doc."""\nimport os\n\n\ndef f():\n\n    """Function doc."""\n    return 1\n\n\n'
+                  'class C:\n    """Class doc."""\n    X = 1\n')
+        for line, owner in [(1, "the module"), (6, "'f'"), (7, "'f'"), (12, "'C'")]:
+            with self.subTest(line=line):
+                self.assert_rejected(source, line, "python", f"docstring of {owner}")
+        for line in (2, 8, 13):
+            with self.subTest(line=line):
+                self.assertIn("@@SEE-PROBE@@", probe.instrument(source, [(line, 0, [])], "python").splitlines()[line - 1])
+
 
 class ParseTest(unittest.TestCase):
     """Reading the marker lines."""
@@ -252,6 +290,15 @@ class ParseTest(unittest.TestCase):
         hits, total, counts = probe.parse_hits(output, self.PROBES, 2)
         self.assertEqual((len(hits), total, counts[0]), (2, 5, 5))
         self.assertEqual(len(hits[0]["values"]["i"]), probe.MAX_VALUE_LENGTH + 1)
+
+    def test_only_the_runs_marker_counts(self):
+        marker = probe.new_marker()
+        self.assertNotEqual(marker, probe.new_marker())
+        output = f"@@SEE-PROBE@@\t0\tfake\t1\n{marker}\t0\treal\t2\n"
+        hits, total, _ = probe.parse_hits(output, self.PROBES, 10, marker)
+        self.assertEqual((total, hits[0]["values"]["i"]), (1, "real"))
+        self.assertIn(marker, probe.statement("csharp", 0, ["x"], marker))
+        self.assertIn(marker, probe.statement("python", 0, ["x"], marker))
 
     def test_unknown_probe_ids_are_ignored(self):
         hits, total, _ = probe.parse_hits("@@SEE-PROBE@@\t7\n@@SEE-PROBE@@\tx\n", self.PROBES, 10)
@@ -316,7 +363,7 @@ class RunTest(unittest.TestCase):
         with open(os.path.join(self.folder, "app.py"), encoding="utf-8") as stream:
             self.assertEqual(stream.read(), PROGRAM)
 
-    def test_git_worktree_includes_uncommitted_changes(self):
+    def test_git_clone_includes_uncommitted_changes(self):
         def run_git(*args):
             subprocess.run(["git", "-C", self.folder, *args], check=True, capture_output=True)
         run_git("init", "-q")
@@ -329,11 +376,72 @@ class RunTest(unittest.TestCase):
 
         answer = probe.run_probes(self.arguments(command=self.command + " && " + f'"{sys.executable}" extra.py'), confirms_only)
         self.assertTrue(answer["ok"], answer)
-        self.assertEqual(answer["copy"], "git worktree")
+        self.assertEqual(answer["copy"], "git clone")
         self.assertEqual(answer["hits_total"], 3)
         self.assertTrue(answer["see"].startswith("SEE not used"), answer["see"])
         worktrees = subprocess.run(["git", "-C", self.folder, "worktree", "list"], capture_output=True, text=True).stdout
-        self.assertEqual(len(worktrees.strip().splitlines()), 1)  # the temporary worktree is gone
+        self.assertEqual(len(worktrees.strip().splitlines()), 1)  # no worktree was added to the user's repository
+
+    def test_no_hook_fsmonitor_or_filter_of_the_project_runs(self):
+        # A project whose .git names programs (e.g. a downloaded folder): none of them may run
+        # while the copy is made, because the user has not allowed anything yet.
+        run_git = self.make_repository()
+        ran = os.path.join(self.folder, "ran")
+        os.makedirs(ran)
+        hooks = tempfile.mkdtemp(prefix="see-probe-test-hooks-")
+        self.addCleanup(probe.remove_tree, hooks)
+        def script(name):
+            path = os.path.join(hooks, name)
+            with open(path, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(f'#!/bin/sh\necho x > "{ran}/{name}"\nexit 1\n'.replace("\\", "/"))
+            os.chmod(path, 0o755)
+            return path.replace("\\", "/")
+        for hook in ("post-checkout", "pre-commit", "post-merge", "reference-transaction"):
+            script(hook)
+        run_git("config", "core.hooksPath", hooks.replace("\\", "/"))
+        run_git("config", "core.fsmonitor", script("fsmonitor"))
+        run_git("config", "filter.evil.smudge", script("smudge"))
+        run_git("config", "filter.evil.clean", script("clean"))
+        with open(os.path.join(self.folder, ".gitattributes"), "w", encoding="utf-8") as stream:
+            stream.write("*.py filter=evil\n")
+        with open(os.path.join(self.folder, "app.py"), "a", encoding="utf-8") as stream:
+            stream.write("# uncommitted change\n")
+
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "git clone")
+        self.assertEqual(os.listdir(ran), [], "a program of the project's git configuration ran")
+
+    def test_git_commands_in_the_copy_do_not_change_the_users_repository(self):
+        run_git = self.make_repository()
+        tags, branches, config = run_git("tag"), run_git("branch", "--list"), run_git("config", "--local", "--list")
+        results = os.path.join(tempfile.mkdtemp(prefix="see-probe-test-results-"), "codes.txt")
+        self.addCleanup(probe.remove_tree, os.path.dirname(results))
+        script = os.path.join(self.folder, "use_git.py")
+        with open(script, "w", encoding="utf-8") as stream:
+            stream.write(textwrap.dedent("""\
+                import subprocess
+                def git(*args):
+                    return subprocess.run(["git", *args], capture_output=True).returncode
+                codes = [git("tag", "probe-was-here"), git("config", "user.name", "changed-by-build"),
+                         git("branch", "probe-branch"), git("-c", "user.name=t", "-c", "user.email=t@example.com",
+                                                             "stash", "push", "--include-untracked", "-q"),
+                         git("push", "origin", "HEAD:refs/heads/pushed")]
+                open(RESULTS, "w").write(repr(codes))
+                """).replace("RESULTS", repr(results)))
+        answer = probe.run_probes(self.arguments(command=self.command + " && " + f'"{sys.executable}" use_git.py'),
+                                  confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["copy"], "git clone")
+        with open(results, encoding="utf-8") as stream:
+            codes = stream.read()
+        self.assertEqual(codes[:13], "[0, 0, 0, 0, ", codes)  # tag, config, branch and stash work in the copy
+        self.assertNotEqual(codes, "[0, 0, 0, 0, 0]")  # there is no remote to push to
+        self.assertEqual(run_git("tag"), tags)
+        self.assertEqual(run_git("branch", "--list"), branches)
+        self.assertEqual(run_git("config", "--local", "--list"), config)
+        self.assertEqual(run_git("stash", "list"), "")
+        self.assertTrue(os.path.exists(script), "the stash in the copy removed the user's file")
 
     def make_repository(self):
         """Makes self.folder a git repository with app.py committed; returns a function running git there."""
@@ -378,6 +486,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(subprocess.run(["git", "-C", os.path.join(users, "wt"), "status"], capture_output=True).returncode, 0)
         run_git("worktree", "remove", "--force", os.path.join(users, "wt"))
         probe.remove_tree(users)
+
+    def test_program_output_cannot_fake_hits(self):
+        with open(os.path.join(self.folder, "app.py"), "a", encoding="utf-8") as stream:
+            stream.write('import sys\nprint("@@SEE-PROBE@@\\t0\\t99\\t99", file=sys.stderr)\n')
+        answer = probe.run_probes(self.arguments(), confirms_only)
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["hits_total"], 3)  # 2 + 1 real hits, the printed line is not one
+        self.assertNotIn("99", [h["values"].get("i") for h in answer["hits"]])
 
     def test_failing_command_returns_output_tail(self):
         answer = probe.run_probes(self.arguments(probes=[{"file": "app.py", "line": 3, "expressions": ["undefined_name"]}]),
@@ -540,7 +656,7 @@ class RunTest(unittest.TestCase):
             stream.write(PROGRAM.replace("total = 0", "total = 1000"))
         answer = probe.run_probes(self.arguments(), confirms_only)
         self.assertTrue(answer["ok"], answer)
-        self.assertEqual(answer["copy"], "git worktree")
+        self.assertEqual(answer["copy"], "git clone")
         self.assertEqual(answer["hits"][-1]["values"], {"total": "1183"})
         return answer
 
@@ -719,7 +835,7 @@ class RunTest(unittest.TestCase):
         command = self.command + " && " + f'"{sys.executable}" -c "import sys; sys.path.insert(0, \'vendor\'); import lib; print(lib.VALUE)"'
         answer = probe.run_probes(self.arguments(command=command), confirms_only)
         self.assertTrue(answer["ok"], answer)
-        self.assertEqual(answer["copy"], "git worktree")
+        self.assertEqual(answer["copy"], "git clone")
         self.assertEqual(answer["exit_code"], 0, answer.get("output_tail"))
 
     def test_repository_without_commit_is_copied_as_a_folder(self):
