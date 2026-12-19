@@ -256,12 +256,12 @@ namespace SEE.VCS
 
         /// <summary>
         /// Where one branch renames a file and modifies it, and the other modifies
-        /// the same line under the former name, the merge conflicts, and libgit2
-        /// reports the file under both names, whichever branch renamed it; see
+        /// the same line under the former name, the merge conflicts, and the file
+        /// is listed once, under its new name, whichever branch renamed it; see
         /// the remarks on <see cref="TrialMerge"/>.
         /// </summary>
         [Test]
-        public void RenamedFileInConflictIsListedUnderBothNames()
+        public void RenamedFileInConflictIsListedUnderItsNewName()
         {
             const string formerName = "Old.cs";
             const string laterName = "New.cs";
@@ -275,13 +275,13 @@ namespace SEE.VCS
                                     theirBranch: "editor",
                                     changeTheirs: () => repository.Write(formerName, WithLine(Lines(20), 5, "edited")));
 
-            string[] bothNames = { laterName, formerName };
-            Assert.That(TrialMerge.Run(repo, "renamer", "editor").ConflictingPaths, Is.EqualTo(bothNames));
-            Assert.That(TrialMerge.Run(repo, "editor", "renamer").ConflictingPaths, Is.EqualTo(bothNames));
+            string[] newName = { laterName };
+            Assert.That(TrialMerge.Run(repo, "renamer", "editor").ConflictingPaths, Is.EqualTo(newName));
+            Assert.That(TrialMerge.Run(repo, "editor", "renamer").ConflictingPaths, Is.EqualTo(newName));
 
             TrialMergeMatrix matrix = TrialMergeMatrix.Compute(repo, new List<string> { "renamer", "editor" },
                                                                CancellationToken.None);
-            Assert.That(matrix.Pairs.Single().ConflictingPaths, Is.EqualTo(bothNames));
+            Assert.That(matrix.Pairs.Single().ConflictingPaths, Is.EqualTo(newName));
         }
 
         /// <summary>

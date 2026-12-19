@@ -21,13 +21,16 @@ namespace SEE.VCS
     /// Renames are detected (<see cref="MergeOptionsBase.FindRenames"/> is true
     /// by default). Where one branch renames a file and modifies it and the
     /// other modifies the same lines under the former name, the merge conflicts,
-    /// and the file is listed under both names, whichever branch renamed it:
-    /// libgit2 groups the conflicting entries of the index by path, so the
-    /// entry of the renaming side, under the new name, makes one conflict, and
-    /// the entries of the ancestor and of the other side, under the former
-    /// name, make another. The index records that both belong together in its
-    /// name entries (<see cref="ConflictCollection.Names"/>), which are not
-    /// read here. git merge-tree lists only the new name in that case.
+    /// and the file is listed once, under its new name, whichever branch renamed
+    /// it, as git merge-tree lists it. libgit2 by itself would yield it twice:
+    /// it groups the conflicting entries of the index by path, so the entry of
+    /// the renaming side, under the new name, makes one conflict, and the
+    /// entries of the ancestor and of the other side, under the former name,
+    /// make another. The name entries of the index
+    /// (<see cref="ConflictCollection.Names"/>) record which names belong
+    /// together; the former name is dropped in favour of the new ones there.
+    /// Where both branches rename the file differently, both new names are
+    /// listed.
     /// </remarks>
     public sealed class TrialMerge
     {
@@ -71,21 +74,91 @@ namespace SEE.VCS
             {
                 throw new ArgumentNullException(nameof(repository));
             }
-            Commit ourTip = TipOf(repository, ours, nameof(ours));
-            Commit theirTip = TipOf(repository, theirs, nameof(theirs));
+            return Run(repository, TipOf(repository, ours, nameof(ours)),
+                       TipOf(repository, theirs, nameof(theirs)));
+        }
+
+        /// <summary>
+        /// Merges the commits <paramref name="ours"/> and <paramref name="theirs"/>
+        /// of <paramref name="repository"/> in memory and reports whether that
+        /// would conflict, and where.
+        /// </summary>
+        /// <remarks>
+        /// Unlike <see cref="Run(Repository, string, string)"/>, this does not
+        /// look up any branch, so that the outcome does not depend on where the
+        /// branches point by the time it is called.
+        /// </remarks>
+        /// <param name="repository">The repository holding both commits.</param>
+        /// <param name="ours">The commit merged into.</param>
+        /// <param name="theirs">The commit to be merged.</param>
+        /// <returns>The outcome of the trial merge.</returns>
+        /// <exception cref="ArgumentNullException">Thrown if any argument is null.</exception>
+        public static TrialMerge Run(Repository repository, Commit ours, Commit theirs)
+        {
+            if (repository == null)
+            {
+                throw new ArgumentNullException(nameof(repository));
+            }
+            if (ours == null)
+            {
+                throw new ArgumentNullException(nameof(ours));
+            }
+            if (theirs == null)
+            {
+                throw new ArgumentNullException(nameof(theirs));
+            }
 
             SortedSet<string> paths = new(StringComparer.Ordinal);
             // FailOnConflict stays false, so that libgit2 goes on after the first
             // conflict and the index holds all of them.
             using (TransientIndex index = repository.ObjectDatabase.MergeCommitsIntoIndex
-                       (ourTip, theirTip, new MergeTreeOptions()))
+                       (ours, theirs, new MergeTreeOptions()))
             {
                 foreach (Conflict conflict in index.Conflicts)
                 {
                     paths.Add(PathOf(conflict));
                 }
+                FoldRenames(index.Conflicts.Names, paths);
             }
             return new TrialMerge(new List<string>(paths));
+        }
+
+        /// <summary>
+        /// Lists every renamed file among <paramref name="paths"/> under its new
+        /// name alone, as <paramref name="names"/> states the renames.
+        /// </summary>
+        /// <remarks>
+        /// A name entry holds the path of the file in the ancestor and on either
+        /// side. Where a side names the file differently from the ancestor, that
+        /// side renamed it: the name in the ancestor is dropped, and the names the
+        /// sides gave it are kept. An entry is only taken into account if its
+        /// names are among the conflicting paths in the first place.
+        /// </remarks>
+        /// <param name="names">The name entries of the merged index.</param>
+        /// <param name="paths">The conflicting paths; altered in place.</param>
+        private static void FoldRenames(IEnumerable<IndexNameEntry> names, SortedSet<string> paths)
+        {
+            foreach (IndexNameEntry name in names)
+            {
+                if (name.Ancestor == null || !paths.Contains(name.Ancestor))
+                {
+                    continue;
+                }
+                bool renamedByOurs = name.Ours != null && name.Ours != name.Ancestor;
+                bool renamedByTheirs = name.Theirs != null && name.Theirs != name.Ancestor;
+                if (renamedByOurs || renamedByTheirs)
+                {
+                    paths.Remove(name.Ancestor);
+                    if (renamedByOurs)
+                    {
+                        paths.Add(name.Ours);
+                    }
+                    if (renamedByTheirs)
+                    {
+                        paths.Add(name.Theirs);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -125,7 +198,8 @@ namespace SEE.VCS
         /// entry of the side that deleted it is null, hence the first entry that
         /// is not null is taken. Where the file is renamed, the paths may differ;
         /// ours is preferred. As stated in the remarks on this class, a renamed
-        /// file in conflict yields two conflicts, one under each name.
+        /// file in conflict yields two conflicts, one under each name, which
+        /// <see cref="FoldRenames"/> reduces to the new name.
         /// </remarks>
         /// <param name="conflict">The conflict.</param>
         /// <returns>The path of the conflicting file.</returns>

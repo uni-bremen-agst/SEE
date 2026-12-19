@@ -92,10 +92,13 @@ namespace SEE.VCS
         /// Commits what has been staged on the branch checked out.
         /// </summary>
         /// <param name="message">The message of the commit.</param>
+        /// <param name="when">When the commit is authored and committed; null for
+        /// the fixed instant of every other commit.</param>
         /// <returns>The commit.</returns>
-        internal Commit CommitStaged(string message)
+        internal Commit CommitStaged(string message, DateTimeOffset? when = null)
         {
-            return Repo.Commit(message, developer, developer);
+            Signature signature = when == null ? developer : new Signature(developer.Name, developer.Email, when.Value);
+            return Repo.Commit(message, signature, signature);
         }
 
         /// <summary>
@@ -106,12 +109,14 @@ namespace SEE.VCS
         /// <param name="name">The name of the branch.</param>
         /// <param name="start">The commit the branch starts from.</param>
         /// <param name="change">Stages the changes to be committed.</param>
+        /// <param name="when">When the commit is authored and committed; null for
+        /// the fixed instant of every other commit.</param>
         /// <returns>The commit made.</returns>
-        internal Commit CommitOnNewBranch(string name, Commit start, Action change)
+        internal Commit CommitOnNewBranch(string name, Commit start, Action change, DateTimeOffset? when = null)
         {
             Commands.Checkout(Repo, Repo.CreateBranch(name, start));
             change();
-            return CommitStaged("Change on " + name);
+            return CommitStaged("Change on " + name, when);
         }
 
         /// <summary>

@@ -193,8 +193,13 @@ namespace SEE.VCS
         /// <param name="second">The name of the branch to be merged.</param>
         /// <param name="secondTip">The tip of <paramref name="second"/>.</param>
         /// <returns>The outcome.</returns>
-        private static Pair Outcome(Repository repository, string first, Commit firstTip,
-                                    string second, Commit secondTip)
+        /// <remarks>
+        /// The tips are merged as given; the names are not looked up again, so
+        /// that a branch moved in the meantime, for instance by a fetch, does
+        /// not change the outcome. Also used by <see cref="BranchConflictAnalysis"/>.
+        /// </remarks>
+        internal static Pair Outcome(Repository repository, string first, Commit firstTip,
+                                     string second, Commit secondTip)
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
             SkipReason skipped = SkipReason.None;
@@ -214,7 +219,7 @@ namespace SEE.VCS
                 }
                 else
                 {
-                    conflictingPaths = TrialMerge.Run(repository, first, second).ConflictingPaths;
+                    conflictingPaths = TrialMerge.Run(repository, firstTip, secondTip).ConflictingPaths;
                 }
             }
             stopwatch.Stop();

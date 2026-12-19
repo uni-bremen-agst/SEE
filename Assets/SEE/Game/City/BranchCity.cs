@@ -22,7 +22,7 @@ namespace SEE.Game.City
     /// made to a git repository across all branches from a given
     /// date until now.
     /// </summary>
-    public class BranchCity : VCSCity, ISelfValidator
+    public partial class BranchCity : VCSCity, ISelfValidator
     {
         /// <summary>
         /// The date from which on commits in the history should be considered,
@@ -143,6 +143,7 @@ namespace SEE.Game.City
         public override void Reset()
         {
             base.Reset();
+            CancelTrialMerge(clearReport: true);
             DynamicMarkerFactory.DestroyMarkerPrefab(gameObject);
             DestroyAuthorSpheresAndEdges();
         }
@@ -479,6 +480,7 @@ namespace SEE.Game.City
             writer.Save(AutoFetch, autoFetchLabel);
             writer.Save(PollingInterval, pollingIntervalLabel);
             writer.Save(enableConflictMarkers, enableConflictMarkersLabel);
+            SaveTrialMergeSettings(writer);
         }
 
         protected override void Restore(Dictionary<string, object> attributes)
@@ -522,6 +524,7 @@ namespace SEE.Game.City
                     EnableConflictMarkers = enable;
                 }
             }
+            RestoreTrialMergeSettings(attributes);
         }
 
         #endregion
