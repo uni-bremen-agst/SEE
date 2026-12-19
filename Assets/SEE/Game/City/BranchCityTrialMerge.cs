@@ -37,6 +37,8 @@ namespace SEE.Game.City
     /// the city by <see cref="MergeConflictMarkers"/>, anew whenever the selection
     /// or <see cref="TrialMergeReport"/> changes and whenever the city has been
     /// drawn, by a redraw or a transition. The markers are local to the player.
+    /// The city as seen by that branch is the business of the other part of this
+    /// class, in BranchCityBranchView.cs.
     /// </remarks>
     public partial class BranchCity
     {
@@ -66,9 +68,10 @@ namespace SEE.Game.City
                 {
                     CancelTrialMerge(clearReport: false);
                 }
-                // The markers go when it is turned off and come back when it is
-                // turned on again.
+                // The markers and the branch view go when it is turned off and
+                // come back when it is turned on again.
                 RefreshMergeConflictMarkers();
+                ApplyBranchView();
             }
         }
 
@@ -141,6 +144,7 @@ namespace SEE.Game.City
                 {
                     selectedBranch = branch;
                     RefreshMergeConflictMarkers();
+                    StartBranchSummary();
                 }
             }
         }
@@ -321,6 +325,8 @@ namespace SEE.Game.City
                     selectedBranch = null;
                 }
                 RefreshMergeConflictMarkers();
+                // The tip of the selected branch may have moved.
+                StartBranchSummary();
                 TrialMergeUpdated?.Invoke(report);
             }
 
@@ -337,11 +343,12 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Cancels the analysis under way, if any, and hides its spinner.
+        /// Cancels the analysis under way, if any, and hides its spinner, and the
+        /// summary of the selected branch under way, if any.
         /// </summary>
         /// <param name="clearReport">Whether <see cref="TrialMergeReport"/> is to be
         /// discarded, too, as when the data are reset, and with it the
-        /// <see cref="SelectedBranch"/> and the markers.</param>
+        /// <see cref="SelectedBranch"/>, the markers and the branch view.</param>
         private void CancelTrialMerge(bool clearReport)
         {
             // The analysis under way, if any, is thereby superseded.
@@ -351,6 +358,7 @@ namespace SEE.Game.City
             trialMergeCancellation = null;
             trialMergeSpinner?.Dispose();
             trialMergeSpinner = null;
+            CancelBranchSummary(clearSummary: clearReport);
             if (clearReport)
             {
                 bool hadReport = TrialMergeReport != null;
@@ -366,15 +374,16 @@ namespace SEE.Game.City
 
         /// <summary>
         /// Initializes the city as <see cref="SEECity.InitializeAfterDrawn"/> does and
-        /// then marks the merge conflicts anew, the game nodes having been drawn
-        /// anew or moved: it is called at the end of every drawing, transitions
-        /// included.
+        /// then marks the merge conflicts and shows the branch view anew, the game
+        /// nodes having been drawn anew or moved: it is called at the end of every
+        /// drawing, transitions included.
         /// </summary>
         /// <param name="updateGraphElementRefs">As for <see cref="SEECity.InitializeAfterDrawn"/>.</param>
         protected override void InitializeAfterDrawn(bool updateGraphElementRefs)
         {
             base.InitializeAfterDrawn(updateGraphElementRefs);
             RefreshMergeConflictMarkers();
+            ApplyBranchView();
         }
 
         /// <summary>

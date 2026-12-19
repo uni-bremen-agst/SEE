@@ -159,8 +159,13 @@ namespace SEE.VCS
             string defaultBranch = active.Where(branch => branch.IsDefault)
                                          .Select(branch => branch.Name)
                                          .FirstOrDefault();
+            Dictionary<string, string> tipShas = new(StringComparer.Ordinal);
+            foreach (BranchTip branch in active)
+            {
+                tipShas[branch.Name] = branch.Sha;
+            }
             return new BranchConflictReport(selected.Count, active.Select(branch => branch.Name).ToList(),
-                                            defaultBranch, activeDays, pairs, stopwatch.Elapsed);
+                                            defaultBranch, activeDays, pairs, stopwatch.Elapsed, tipShas);
         }
 
         /// <summary>

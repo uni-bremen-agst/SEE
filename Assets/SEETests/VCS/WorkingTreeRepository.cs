@@ -94,10 +94,13 @@ namespace SEE.VCS
         /// <param name="message">The message of the commit.</param>
         /// <param name="when">When the commit is authored and committed; null for
         /// the fixed instant of every other commit.</param>
+        /// <param name="author">Who authors and commits it, whose date is ignored;
+        /// null for the developer of every other commit.</param>
         /// <returns>The commit.</returns>
-        internal Commit CommitStaged(string message, DateTimeOffset? when = null)
+        internal Commit CommitStaged(string message, DateTimeOffset? when = null, Signature author = null)
         {
-            Signature signature = when == null ? developer : new Signature(developer.Name, developer.Email, when.Value);
+            Signature who = author ?? developer;
+            Signature signature = new(who.Name, who.Email, when ?? developer.When);
             return Repo.Commit(message, signature, signature);
         }
 
@@ -111,12 +114,15 @@ namespace SEE.VCS
         /// <param name="change">Stages the changes to be committed.</param>
         /// <param name="when">When the commit is authored and committed; null for
         /// the fixed instant of every other commit.</param>
+        /// <param name="author">Who authors and commits it; null for the developer
+        /// of every other commit.</param>
         /// <returns>The commit made.</returns>
-        internal Commit CommitOnNewBranch(string name, Commit start, Action change, DateTimeOffset? when = null)
+        internal Commit CommitOnNewBranch(string name, Commit start, Action change, DateTimeOffset? when = null,
+                                          Signature author = null)
         {
             Commands.Checkout(Repo, Repo.CreateBranch(name, start));
             change();
-            return CommitStaged("Change on " + name, when);
+            return CommitStaged("Change on " + name, when, author);
         }
 
         /// <summary>

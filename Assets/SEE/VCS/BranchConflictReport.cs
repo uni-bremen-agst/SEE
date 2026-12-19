@@ -118,6 +118,12 @@ namespace SEE.VCS
         public string DefaultBranch { get; }
 
         /// <summary>
+        /// The SHA of the tip of every one of <see cref="ActiveBranches"/>, by name,
+        /// as read when the analysis started; the tips the pairs were merged at.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> Tips { get; }
+
+        /// <summary>
         /// How many days old the last commit of a branch may at most be for the
         /// branch to be active.
         /// </summary>
@@ -144,13 +150,17 @@ namespace SEE.VCS
         /// <param name="activeDays">The age limit for a branch to be active, in days.</param>
         /// <param name="pairs">The outcome for every pair.</param>
         /// <param name="elapsed">How long the analysis took.</param>
+        /// <param name="tips">The SHA of the tip of every active branch, by name;
+        /// null for none.</param>
         internal BranchConflictReport(int selectedBranchCount, IReadOnlyList<string> activeBranches,
                                       string defaultBranch, int activeDays,
-                                      IReadOnlyList<PairOutcome> pairs, TimeSpan elapsed)
+                                      IReadOnlyList<PairOutcome> pairs, TimeSpan elapsed,
+                                      IReadOnlyDictionary<string, string> tips = null)
         {
             SelectedBranchCount = selectedBranchCount;
             ActiveBranches = activeBranches;
             DefaultBranch = defaultBranch;
+            Tips = tips ?? new Dictionary<string, string>();
             ActiveDays = activeDays;
             Pairs = pairs;
             Elapsed = elapsed;
