@@ -3,9 +3,8 @@ using NUnit.Framework;
 using System.Collections.Generic;
 
 using SEE.Graphs;
-using SEE.Tools.CypherQueryEngine;
 
-namespace SEE.Utils
+namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
     /// Tests the three main methods used in PrepareExecute() of class QueryExecutor.
