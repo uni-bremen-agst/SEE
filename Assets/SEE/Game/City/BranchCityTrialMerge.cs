@@ -1,4 +1,5 @@
 using Cysharp.Threading.Tasks;
+using SEE.Extensions;
 using SEE.GraphProviders;
 using SEE.Graphs.Config;
 using SEE.UI;
@@ -31,6 +32,11 @@ namespace SEE.Game.City
     ///
     /// Outcomes are kept in memory across analyses, so that only the pairs one of
     /// whose tips has moved are merged anew.
+    ///
+    /// The files the <see cref="SelectedBranch"/> would conflict in are marked in
+    /// the city by <see cref="MergeConflictMarkers"/>, anew whenever the selection
+    /// or <see cref="TrialMergeReport"/> changes and whenever the city has been
+    /// drawn, by a redraw or a transition. The markers are local to the player.
     /// </remarks>
     public partial class BranchCity
     {
@@ -60,6 +66,9 @@ namespace SEE.Game.City
                 {
                     CancelTrialMerge(clearReport: false);
                 }
+                // The markers go when it is turned off and come back when it is
+                // turned on again.
+                RefreshMergeConflictMarkers();
             }
         }
 
@@ -95,10 +104,85 @@ namespace SEE.Game.City
         }
 
         /// <summary>
+        /// Backing field for <see cref="SelectedBranch"/>; null if no branch is
+        /// selected. Not serialized: the selection holds for the session only.
+        /// </summary>
+        [NonSerialized]
+        private string selectedBranch;
+
+        /// <summary>
+        /// The branch whose merge conflicts with the other active branches are
+        /// marked in the city; <see cref="SelectedBranchConflicts.NoBranch"/> if
+        /// none is. Setting it to that value, to an empty string or to null
+        /// selects none. It holds for the session only and is not saved with the
+        /// configuration of the city.
+        /// </summary>
+        /// <remarks>
+        /// Internal rather than public, so that it shows in the inspector only:
+        /// the menu of the settings in Play mode lists every public member of a
+        /// city, and would show it as a text field.
+        ///
+        /// No branch is told by a value of its own rather than null, which the
+        /// drop-down list would show as "Null" and not let be selected again.
+        /// </remarks>
+        [ShowInInspector,
+         ValueDropdown(nameof(SelectableBranches)),
+         Tooltip("The branch whose merge conflicts with the other active branches are marked in the city, "
+                 + "in magenta. Not saved."),
+         EnableIf(nameof(EnableTrialMerge)),
+         TabGroup(VCSFoldoutGroup)]
+        internal string SelectedBranch
+        {
+            get => selectedBranch ?? SelectedBranchConflicts.NoBranch;
+            set
+            {
+                string branch = SelectedBranchConflicts.IsNoBranch(value) ? null : value;
+                if (branch != selectedBranch)
+                {
+                    selectedBranch = branch;
+                    RefreshMergeConflictMarkers();
+                }
+            }
+        }
+
+        /// <summary>
+        /// The entries of the drop-down list of <see cref="SelectedBranch"/>:
+        /// <see cref="SelectedBranchConflicts.NoBranch"/>, then the active branches
+        /// of <see cref="TrialMergeReport"/>.
+        /// </summary>
+        /// <returns>The entries.</returns>
+        private IEnumerable<string> SelectableBranches()
+        {
+            List<string> result = new() { SelectedBranchConflicts.NoBranch };
+            if (TrialMergeReport != null)
+            {
+                result.AddRange(TrialMergeReport.ActiveBranches);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Places and removes the markers of merge conflicts.
+        /// </summary>
+        [NonSerialized]
+        private readonly MergeConflictMarkers mergeConflictMarkers = new();
+
+        /// <summary>
+        /// Backing field for <see cref="TrialMergeReport"/>.
+        /// </summary>
+        [NonSerialized]
+        private BranchConflictReport trialMergeReport;
+
+        /// <summary>
         /// The outcome of the latest analysis that ran to its end; null if there is
         /// none yet, or since the data were reset.
         /// </summary>
-        public BranchConflictReport TrialMergeReport { get; private set; }
+        /// <remarks>
+        /// Without a setter, even a private one, so that the menu of the settings
+        /// in Play mode leaves it out: it lists only the public properties that can
+        /// be written. Its events are left out by that menu anyway.
+        /// </remarks>
+        public BranchConflictReport TrialMergeReport => trialMergeReport;
 
         /// <summary>
         /// Raised on the main thread whenever <see cref="TrialMergeReport"/> changes,
@@ -228,8 +312,15 @@ namespace SEE.Game.City
             trialMergeCancellation = null;
             if (report != null && !token.IsCancellationRequested)
             {
-                TrialMergeReport = report;
+                trialMergeReport = report;
                 Debug.Log(report.Summary(cityName) + "\n");
+                if (selectedBranch != null && !report.ActiveBranches.Contains(selectedBranch))
+                {
+                    Debug.Log($"Merge-conflict markers of city \"{cityName}\": {selectedBranch} "
+                              + "is no longer active and is deselected.\n");
+                    selectedBranch = null;
+                }
+                RefreshMergeConflictMarkers();
                 TrialMergeUpdated?.Invoke(report);
             }
 
@@ -249,7 +340,8 @@ namespace SEE.Game.City
         /// Cancels the analysis under way, if any, and hides its spinner.
         /// </summary>
         /// <param name="clearReport">Whether <see cref="TrialMergeReport"/> is to be
-        /// discarded, too, as when the data are reset.</param>
+        /// discarded, too, as when the data are reset, and with it the
+        /// <see cref="SelectedBranch"/> and the markers.</param>
         private void CancelTrialMerge(bool clearReport)
         {
             // The analysis under way, if any, is thereby superseded.
@@ -259,11 +351,59 @@ namespace SEE.Game.City
             trialMergeCancellation = null;
             trialMergeSpinner?.Dispose();
             trialMergeSpinner = null;
-            if (clearReport && TrialMergeReport != null)
+            if (clearReport)
             {
-                TrialMergeReport = null;
-                TrialMergeUpdated?.Invoke(null);
+                bool hadReport = TrialMergeReport != null;
+                trialMergeReport = null;
+                selectedBranch = null;
+                RefreshMergeConflictMarkers();
+                if (hadReport)
+                {
+                    TrialMergeUpdated?.Invoke(null);
+                }
             }
+        }
+
+        /// <summary>
+        /// Initializes the city as <see cref="SEECity.InitializeAfterDrawn"/> does and
+        /// then marks the merge conflicts anew, the game nodes having been drawn
+        /// anew or moved: it is called at the end of every drawing, transitions
+        /// included.
+        /// </summary>
+        /// <param name="updateGraphElementRefs">As for <see cref="SEECity.InitializeAfterDrawn"/>.</param>
+        protected override void InitializeAfterDrawn(bool updateGraphElementRefs)
+        {
+            base.InitializeAfterDrawn(updateGraphElementRefs);
+            RefreshMergeConflictMarkers();
+        }
+
+        /// <summary>
+        /// Marks the files the <see cref="SelectedBranch"/> would conflict in, as
+        /// <see cref="TrialMergeReport"/> states, after removing all markers there
+        /// were; only removes them if trial merges are disabled, no branch is
+        /// selected, there is no report or the city is not drawn. Logs how many
+        /// files were marked and how many conflicting files have no game node.
+        /// </summary>
+        /// <remarks>
+        /// In Play mode only, as the analysis itself, and on the main thread.
+        /// </remarks>
+        private void RefreshMergeConflictMarkers()
+        {
+            if (!Application.isPlaying)
+            {
+                return;
+            }
+            if (!EnableTrialMerge || selectedBranch == null || TrialMergeReport == null
+                || !gameObject.IsCodeCityDrawn())
+            {
+                mergeConflictMarkers.Remove(gameObject);
+                return;
+            }
+            IReadOnlyDictionary<string, IReadOnlyList<string>> conflicts
+                = SelectedBranchConflicts.ByFile(TrialMergeReport, selectedBranch);
+            int marked = mergeConflictMarkers.Show(gameObject, conflicts, MarkerAttributes, out int withoutGameNode);
+            Debug.Log($"Merge-conflict markers for {selectedBranch} in city \"{gameObject.name}\": "
+                      + $"{marked} files marked, {withoutGameNode} conflicting files without a building.\n");
         }
 
         /// <summary>
