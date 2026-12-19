@@ -161,6 +161,11 @@ namespace SEE.UI.Window.CodeWindow
         private int excessLines;
 
         /// <summary>
+        /// Number of lines the window can be scrolled by. It is 0 if the whole text fits into the window.
+        /// </summary>
+        private int ScrollableLines => Mathf.Max(0, lines - 1 - excessLines);
+
+        /// <summary>
         /// Holds the desired visible line before <see cref="Start"/> is called, because <see cref="scrollbar"/> will
         /// be undefined until then. This line is 1-indexed.
         /// </summary>
@@ -212,7 +217,7 @@ namespace SEE.UI.Window.CodeWindow
         /// </summary>
         private float ImmediateVisibleLine
         {
-            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * (lines - 1 - excessLines) : preStartLine - 1;
+            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * ScrollableLines : preStartLine - 1;
             set
             {
                 if (value > lines - 1 || value < 0)
@@ -226,11 +231,26 @@ namespace SEE.UI.Window.CodeWindow
                 {
                     preStartLine = value + 1;
                 }
-                else
+                else if (ScrollableLines > 0)
                 {
-                    scrollRect.verticalNormalizedPosition = 1 - (value-1) / (lines - 1 - excessLines);
+                    scrollRect.verticalNormalizedPosition = 1 - (value-1) / ScrollableLines;
                     scrollRect.horizontalNormalizedPosition = 0;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Scrolls to the line that was set before this window has started, if any.
+        /// </summary>
+        /// <remarks>This cannot be done in <see cref="StartDesktop"/>, because until <see cref="HasStarted"/>
+        /// is true, <see cref="ScrolledVisibleLine"/> only stores the line.</remarks>
+        protected override void OnStartFinished()
+        {
+            base.OnStartFinished();
+            // There is no scroll area if the window could not be set up.
+            if (scrollRect != null && preStartLine > 1)
+            {
+                ScrolledVisibleLine = Mathf.Clamp(Mathf.FloorToInt(preStartLine), 1, lines);
             }
         }
 

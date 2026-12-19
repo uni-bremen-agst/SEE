@@ -123,9 +123,6 @@ namespace SEE.UI.Window.CodeWindow
 
             RecalculateExcessLines();
 
-            // Animate scrollbar to scroll to desired line
-            ScrolledVisibleLine = Mathf.Clamp(Mathf.FloorToInt(preStartLine), 1, lines);
-
             SetupBreakpoints();
         }
 
