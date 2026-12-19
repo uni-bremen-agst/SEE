@@ -1,0 +1,2315 @@
+{
+  "contract": "ask-see/1.0-draft.3",
+  "status": "proposal_not_implemented_not_approved",
+  "updated_at": "2026-12-12",
+  "integration_constraints": {
+    "original_audit_commit": "10c32abbc24e9c98deb40c9a87a5585784c05ca9",
+    "branch_base_commit": "b156a17c26e89355f8240dbac3dddd148c76cb53",
+    "inspected_upstream_commit": "4682d33155210250f5056dac79aaa763dca5ef05",
+    "transcription_states": [
+      "Off",
+      "Starting",
+      "Stopping",
+      "On"
+    ],
+    "transcript_fields": [
+      "Speaker",
+      "Text",
+      "Time",
+      "Kind"
+    ],
+    "timestamp_authority": "client_utc_not_global_order",
+    "speaker_identity": "player_display_name_not_authenticated_human",
+    "dedicated_server_transcript_log": false,
+    "production_decision_ingestion": "disabled_until_part_b_agreement",
+    "supported_presentation_scopes": [
+      "local"
+    ],
+    "open_issues": [
+      1050,
+      1093,
+      1094
+    ]
+  },
+  "graph": {
+    "fixture_version": "1.0",
+    "city_id": "city-demo",
+    "instances": [
+      {
+        "city_id": "city-demo",
+        "instance_id": "instance-a",
+        "name": "Demo",
+        "graph_revision": "graph-r1",
+        "state": "ready",
+        "node_count": 6,
+        "edge_count": 2,
+        "capabilities": {
+          "query": true,
+          "read_source": true,
+          "decisions": true,
+          "presentation": {
+            "focus": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "clear": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "show_path": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "open_code": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            }
+          }
+        },
+        "project_revision": "project-r1"
+      },
+      {
+        "city_id": "city-demo",
+        "instance_id": "instance-b",
+        "name": "Demo",
+        "graph_revision": "graph-r1",
+        "state": "ready",
+        "node_count": 6,
+        "edge_count": 2,
+        "capabilities": {
+          "query": true,
+          "read_source": true,
+          "decisions": true,
+          "presentation": {
+            "focus": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "clear": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "show_path": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            },
+            "open_code": {
+              "available": true,
+              "supported_scopes": [
+                "local"
+              ]
+            }
+          }
+        },
+        "project_revision": "project-r1"
+      }
+    ],
+    "nodes": [
+      {
+        "node_id": "root",
+        "name": "Demo",
+        "type": "Package",
+        "parent_id": null,
+        "visible": true,
+        "source": null,
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      },
+      {
+        "node_id": "arch",
+        "name": "Architecture",
+        "type": "Architecture",
+        "parent_id": "root",
+        "visible": true,
+        "source": null,
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      },
+      {
+        "node_id": "svc-a",
+        "name": "Process",
+        "type": "Method",
+        "parent_id": "root",
+        "visible": true,
+        "source": {
+          "path": "src/alpha.cs",
+          "source_revision": "source-r1",
+          "start_line": 1,
+          "end_line": 4
+        },
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      },
+      {
+        "node_id": "svc-b",
+        "name": "Process",
+        "type": "Method",
+        "parent_id": "root",
+        "visible": true,
+        "source": {
+          "path": "src/beta.cs",
+          "source_revision": "source-r1",
+          "start_line": 1,
+          "end_line": 2
+        },
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      },
+      {
+        "node_id": "missing",
+        "name": "Missing",
+        "type": "Method",
+        "parent_id": "root",
+        "visible": true,
+        "source": {
+          "path": "src/missing.cs",
+          "source_revision": "source-r1",
+          "start_line": 1,
+          "end_line": 1
+        },
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      },
+      {
+        "node_id": "hidden",
+        "name": "Hidden",
+        "type": "Method",
+        "parent_id": "root",
+        "visible": false,
+        "source": {
+          "path": "src/hidden.cs",
+          "source_revision": "source-r1",
+          "start_line": 1,
+          "end_line": 1
+        },
+        "attributes": {
+          "strings": {},
+          "integers": {},
+          "floats": {},
+          "toggles": []
+        }
+      }
+    ],
+    "dependency_edges": [
+      {
+        "edge_id": "calls-ab",
+        "source_id": "svc-a",
+        "target_id": "svc-b",
+        "type": "calls"
+      },
+      {
+        "edge_id": "calls-bm",
+        "source_id": "svc-b",
+        "target_id": "missing",
+        "type": "calls"
+      }
+    ],
+    "hierarchy_edges": [
+      {
+        "edge_id": "hier-arch",
+        "source_id": "root",
+        "target_id": "arch",
+        "type": "contains"
+      },
+      {
+        "edge_id": "hier-svc-a",
+        "source_id": "root",
+        "target_id": "svc-a",
+        "type": "contains"
+      },
+      {
+        "edge_id": "hier-svc-b",
+        "source_id": "root",
+        "target_id": "svc-b",
+        "type": "contains"
+      },
+      {
+        "edge_id": "hier-missing",
+        "source_id": "root",
+        "target_id": "missing",
+        "type": "contains"
+      },
+      {
+        "edge_id": "hier-hidden",
+        "source_id": "root",
+        "target_id": "hidden",
+        "type": "contains"
+      }
+    ],
+    "sources": {
+      "src/alpha.cs": {
+        "source_revision": "source-r1",
+        "lines": [
+          "class Alpha {",
+          "",
+          "    void Process() {}",
+          "}"
+        ]
+      },
+      "src/beta.cs": {
+        "source_revision": "source-r1",
+        "lines": [
+          "class Beta { void Process() {}",
+          "}"
+        ]
+      },
+      "src/hidden.cs": {
+        "source_revision": "source-r1",
+        "lines": [
+          "// hidden source"
+        ]
+      }
+    },
+    "missing_paths": [
+      "src/missing.cs"
+    ]
+  },
+  "exchanges": {
+    "contract": "ask-see/1.0-draft.3",
+    "note": "Proposed API, not implemented or approved by part B. Independent examples unless precondition specifies a sequence. Effect/approval IDs are synthetic. Updated after upstream PRs #1051/#1052; shared effects remain unsupported.",
+    "cases": [
+      {
+        "id": "city-status",
+        "tool": "city_status",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/city_status",
+          "body": {}
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-city-status",
+            "data": {
+              "items": [
+                {
+                  "city_id": "city-demo",
+                  "instance_id": "instance-a",
+                  "name": "Demo",
+                  "graph_revision": "graph-r1",
+                  "state": "ready",
+                  "node_count": 6,
+                  "edge_count": 2,
+                  "capabilities": {
+                    "query": true,
+                    "read_source": true,
+                    "decisions": true,
+                    "presentation": {
+                      "focus": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "clear": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "show_path": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "open_code": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      }
+                    }
+                  },
+                  "project_revision": "project-r1"
+                },
+                {
+                  "city_id": "city-demo",
+                  "instance_id": "instance-b",
+                  "name": "Demo",
+                  "graph_revision": "graph-r1",
+                  "state": "ready",
+                  "node_count": 6,
+                  "edge_count": 2,
+                  "capabilities": {
+                    "query": true,
+                    "read_source": true,
+                    "decisions": true,
+                    "presentation": {
+                      "focus": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "clear": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "show_path": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      },
+                      "open_code": {
+                        "available": true,
+                        "supported_scopes": [
+                          "local"
+                        ]
+                      }
+                    }
+                  },
+                  "project_revision": "project-r1"
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "find-ambiguous",
+        "tool": "find_nodes",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/find_nodes",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "query": "Process",
+            "match": "exact"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-find-ambiguous",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "node_id": "svc-a",
+                  "name": "Process",
+                  "type": "Method",
+                  "parent_id": "root",
+                  "visible": true,
+                  "source": {
+                    "path": "src/alpha.cs",
+                    "source_revision": "source-r1",
+                    "start_line": 1,
+                    "end_line": 4
+                  },
+                  "attributes": {
+                    "strings": {},
+                    "integers": {},
+                    "floats": {},
+                    "toggles": []
+                  }
+                },
+                {
+                  "node_id": "svc-b",
+                  "name": "Process",
+                  "type": "Method",
+                  "parent_id": "root",
+                  "visible": true,
+                  "source": {
+                    "path": "src/beta.cs",
+                    "source_revision": "source-r1",
+                    "start_line": 1,
+                    "end_line": 2
+                  },
+                  "attributes": {
+                    "strings": {},
+                    "integers": {},
+                    "floats": {},
+                    "toggles": []
+                  }
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "find-page-1",
+        "tool": "find_nodes",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/find_nodes",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "query": "Process",
+            "match": "exact",
+            "limit": 1
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-find-page-1",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "node_id": "svc-a",
+                  "name": "Process",
+                  "type": "Method",
+                  "parent_id": "root",
+                  "visible": true,
+                  "source": {
+                    "path": "src/alpha.cs",
+                    "source_revision": "source-r1",
+                    "start_line": 1,
+                    "end_line": 4
+                  },
+                  "attributes": {
+                    "strings": {},
+                    "integers": {},
+                    "floats": {},
+                    "toggles": []
+                  }
+                }
+              ],
+              "next_cursor": "fixture-page-2"
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "find-page-2",
+        "tool": "find_nodes",
+        "precondition": "Use cursor from find-page-1 with the same caller and unchanged graph within five minutes.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/find_nodes",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "query": "Process",
+            "match": "exact",
+            "limit": 1,
+            "cursor": "fixture-page-2"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-find-page-2",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "node_id": "svc-b",
+                  "name": "Process",
+                  "type": "Method",
+                  "parent_id": "root",
+                  "visible": true,
+                  "source": {
+                    "path": "src/beta.cs",
+                    "source_revision": "source-r1",
+                    "start_line": 1,
+                    "end_line": 2
+                  },
+                  "attributes": {
+                    "strings": {},
+                    "integers": {},
+                    "floats": {},
+                    "toggles": []
+                  }
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "get-node",
+        "tool": "get_node",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/get_node",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-get-node",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "node": {
+                "node_id": "svc-a",
+                "name": "Process",
+                "type": "Method",
+                "parent_id": "root",
+                "visible": true,
+                "source": {
+                  "path": "src/alpha.cs",
+                  "source_revision": "source-r1",
+                  "start_line": 1,
+                  "end_line": 4
+                },
+                "attributes": {
+                  "strings": {},
+                  "integers": {},
+                  "floats": {},
+                  "toggles": []
+                }
+              }
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "get-ambiguous-name",
+        "tool": "get_node",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/get_node",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "name": "Process"
+          }
+        },
+        "expected": {
+          "status": 400,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-get-ambiguous-name",
+            "data": null,
+            "error": {
+              "code": "invalid_argument",
+              "message": "invalid argument.",
+              "retryable": false,
+              "details": {
+                "field": "node_id",
+                "reason": "Required; display names are not selectors."
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "neighbors-out",
+        "tool": "neighbors",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/neighbors",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-neighbors-out",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "edge": {
+                    "edge_id": "calls-ab",
+                    "source_id": "svc-a",
+                    "target_id": "svc-b",
+                    "type": "calls"
+                  },
+                  "node": {
+                    "node_id": "svc-b",
+                    "name": "Process",
+                    "type": "Method",
+                    "parent_id": "root",
+                    "visible": true,
+                    "source": {
+                      "path": "src/beta.cs",
+                      "source_revision": "source-r1",
+                      "start_line": 1,
+                      "end_line": 2
+                    },
+                    "attributes": {
+                      "strings": {},
+                      "integers": {},
+                      "floats": {},
+                      "toggles": []
+                    }
+                  }
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "neighbors-in",
+        "tool": "neighbors",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/neighbors",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-b",
+            "direction": "in"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-neighbors-in",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "edge": {
+                    "edge_id": "calls-ab",
+                    "source_id": "svc-a",
+                    "target_id": "svc-b",
+                    "type": "calls"
+                  },
+                  "node": {
+                    "node_id": "svc-a",
+                    "name": "Process",
+                    "type": "Method",
+                    "parent_id": "root",
+                    "visible": true,
+                    "source": {
+                      "path": "src/alpha.cs",
+                      "source_revision": "source-r1",
+                      "start_line": 1,
+                      "end_line": 4
+                    },
+                    "attributes": {
+                      "strings": {},
+                      "integers": {},
+                      "floats": {},
+                      "toggles": []
+                    }
+                  }
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "hierarchy",
+        "tool": "neighbors",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/neighbors",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "relation": "hierarchy",
+            "direction": "in"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-hierarchy",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "items": [
+                {
+                  "edge": {
+                    "edge_id": "hier-svc-a",
+                    "source_id": "root",
+                    "target_id": "svc-a",
+                    "type": "contains"
+                  },
+                  "node": {
+                    "node_id": "root",
+                    "name": "Demo",
+                    "type": "Package",
+                    "parent_id": null,
+                    "visible": true,
+                    "source": null,
+                    "attributes": {
+                      "strings": {},
+                      "integers": {},
+                      "floats": {},
+                      "toggles": []
+                    }
+                  }
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "read-source",
+        "tool": "read_source",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/read_source",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "start_line": 1,
+            "end_line": 4
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-read-source",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "node_id": "svc-a",
+              "path": "src/alpha.cs",
+              "source_revision": "source-r1",
+              "start_line": 1,
+              "end_line": 4,
+              "text": "class Alpha {\n\n    void Process() {}\n}"
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "no-location",
+        "tool": "read_source",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/read_source",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "arch"
+          }
+        },
+        "expected": {
+          "status": 404,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-no-location",
+            "data": null,
+            "error": {
+              "code": "source_unavailable",
+              "message": "source unavailable.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "missing-file",
+        "tool": "read_source",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/read_source",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "missing"
+          }
+        },
+        "expected": {
+          "status": 404,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-missing-file",
+            "data": null,
+            "error": {
+              "code": "source_not_found",
+              "message": "source not found.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "past-eof",
+        "tool": "read_source",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/read_source",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "start_line": 1,
+            "end_line": 5
+          }
+        },
+        "expected": {
+          "status": 400,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-past-eof",
+            "data": null,
+            "error": {
+              "code": "invalid_range",
+              "message": "invalid range.",
+              "retryable": false,
+              "details": {
+                "last_line": 4
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "focus",
+        "tool": "focus",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/focus",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-a"
+            ],
+            "idempotency_key": "focus-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-focus",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "operation_id": "op-focus",
+              "scope": "local",
+              "focused_node_ids": [
+                "svc-a"
+              ],
+              "camera_moved": true
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "clear",
+        "tool": "clear",
+        "precondition": "Run after focus using the same caller and instance.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/clear",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "operation_ids": [
+              "op-focus"
+            ],
+            "idempotency_key": "clear-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-clear",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "scope": "local",
+              "cleared_operation_ids": [
+                "op-focus"
+              ]
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "clear-again",
+        "tool": "clear",
+        "precondition": "Run after clear; new key demonstrates a no-op, not cached replay.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/clear",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "operation_ids": [
+              "op-focus"
+            ],
+            "idempotency_key": "clear-again-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-clear-again",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "scope": "local",
+              "cleared_operation_ids": []
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "show-path",
+        "tool": "show_path",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/show_path",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-a",
+              "svc-b"
+            ],
+            "edge_ids": [
+              "calls-ab"
+            ],
+            "idempotency_key": "path-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-show-path",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "operation_id": "op-path",
+              "scope": "local",
+              "node_ids": [
+                "svc-a",
+                "svc-b"
+              ],
+              "edge_ids": [
+                "calls-ab"
+              ]
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "reverse-path",
+        "tool": "show_path",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/show_path",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-b",
+              "svc-a"
+            ],
+            "edge_ids": [
+              "calls-ab"
+            ],
+            "idempotency_key": "reverse-demo"
+          }
+        },
+        "expected": {
+          "status": 400,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-reverse-path",
+            "data": null,
+            "error": {
+              "code": "invalid_path",
+              "message": "invalid path.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "open-code",
+        "tool": "open_code",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/open_code",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "start_line": 1,
+            "end_line": 4,
+            "idempotency_key": "code-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-open-code",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "scope": "local",
+              "window_id": "window-demo",
+              "node_id": "svc-a",
+              "path": "src/alpha.cs",
+              "source_revision": "source-r1",
+              "start_line": 1,
+              "end_line": 4,
+              "reused": false
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "open-hidden",
+        "tool": "open_code",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/open_code",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "hidden",
+            "idempotency_key": "hidden-code-demo"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-open-hidden",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "scope": "local",
+              "window_id": "window-hidden",
+              "node_id": "hidden",
+              "path": "src/hidden.cs",
+              "source_revision": "source-r1",
+              "start_line": 1,
+              "end_line": 1,
+              "reused": false
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "shared-focus",
+        "tool": "focus",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/focus",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-a"
+            ],
+            "scope": "everyone",
+            "idempotency_key": "shared-focus"
+          }
+        },
+        "expected": {
+          "status": 422,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-shared-focus",
+            "data": null,
+            "error": {
+              "code": "not_supported_yet",
+              "message": "scope not supported.",
+              "retryable": false,
+              "details": {
+                "tool": "focus",
+                "requested_scope": "everyone",
+                "supported_scopes": [
+                  "local"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "shared-clear",
+        "tool": "clear",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/clear",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "scope": "everyone",
+            "idempotency_key": "shared-clear"
+          }
+        },
+        "expected": {
+          "status": 422,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-shared-clear",
+            "data": null,
+            "error": {
+              "code": "not_supported_yet",
+              "message": "scope not supported.",
+              "retryable": false,
+              "details": {
+                "tool": "clear",
+                "requested_scope": "everyone",
+                "supported_scopes": [
+                  "local"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "shared-show_path",
+        "tool": "show_path",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/show_path",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-a",
+              "svc-b"
+            ],
+            "edge_ids": [
+              "calls-ab"
+            ],
+            "scope": "everyone",
+            "idempotency_key": "shared-show_path"
+          }
+        },
+        "expected": {
+          "status": 422,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-shared-show_path",
+            "data": null,
+            "error": {
+              "code": "not_supported_yet",
+              "message": "scope not supported.",
+              "retryable": false,
+              "details": {
+                "tool": "show_path",
+                "requested_scope": "everyone",
+                "supported_scopes": [
+                  "local"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "shared-open_code",
+        "tool": "open_code",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/open_code",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "scope": "everyone",
+            "idempotency_key": "shared-open_code"
+          }
+        },
+        "expected": {
+          "status": 422,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-shared-open_code",
+            "data": null,
+            "error": {
+              "code": "not_supported_yet",
+              "message": "scope not supported.",
+              "retryable": false,
+              "details": {
+                "tool": "open_code",
+                "requested_scope": "everyone",
+                "supported_scopes": [
+                  "local"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "hidden-focus",
+        "tool": "focus",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/focus",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_ids": [
+              "svc-a",
+              "hidden"
+            ],
+            "idempotency_key": "hidden-focus-demo"
+          }
+        },
+        "expected": {
+          "status": 422,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-hidden-focus",
+            "data": null,
+            "error": {
+              "code": "node_not_visible",
+              "message": "node not visible.",
+              "retryable": false,
+              "details": {
+                "node_id": "hidden"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "stale-graph",
+        "tool": "get_node",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/get_node",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-old"
+            },
+            "node_id": "svc-a"
+          }
+        },
+        "expected": {
+          "status": 409,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-stale-graph",
+            "data": null,
+            "error": {
+              "code": "stale_graph",
+              "message": "stale graph.",
+              "retryable": false,
+              "details": {
+                "current_graph_revision": "graph-r1"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "second-instance",
+        "tool": "get_node",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/get_node",
+          "body": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-b",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-second-instance",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-b",
+                "graph_revision": "graph-r1"
+              },
+              "node": {
+                "node_id": "svc-a",
+                "name": "Process",
+                "type": "Method",
+                "parent_id": "root",
+                "visible": true,
+                "source": {
+                  "path": "src/alpha.cs",
+                  "source_revision": "source-r1",
+                  "start_line": 1,
+                  "end_line": 4
+                },
+                "attributes": {
+                  "strings": {},
+                  "integers": {},
+                  "floats": {},
+                  "toggles": []
+                }
+              }
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "decisions-get",
+        "tool": "decisions",
+        "precondition": "Synthetic approved decision seeded in a test decision store.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions",
+          "body": {
+            "operation": "get",
+            "city_id": "city-demo",
+            "decision_id": "decision-1",
+            "version": 1
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-decisions-get",
+            "data": {
+              "city_id": "city-demo",
+              "decision": {
+                "schema_version": "1.0",
+                "decision_id": "decision-1",
+                "city_id": "city-demo",
+                "meeting_id": "meeting-demo",
+                "version": 1,
+                "title": "Keep processing steps separate",
+                "statement": "Alpha calls Beta through an explicit dependency.",
+                "rationale": "The two Process methods represent different responsibilities.",
+                "node_refs": [
+                  {
+                    "city_id": "city-demo",
+                    "node_id": "svc-a",
+                    "project_revision": "project-r1"
+                  },
+                  {
+                    "city_id": "city-demo",
+                    "node_id": "svc-b",
+                    "project_revision": "project-r1"
+                  }
+                ],
+                "evidence": [
+                  {
+                    "meeting_id": "meeting-demo",
+                    "entry_id": "entry-7"
+                  }
+                ],
+                "created_at": "2026-12-03T12:00:00Z",
+                "approval": {
+                  "status": "approved",
+                  "approved_by": "human-demo",
+                  "approved_at": "2026-12-03T12:05:00Z",
+                  "receipt_id": "synthetic-receipt-not-valid-in-production"
+                },
+                "entry_id": "decision-entry-1"
+              }
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "decisions-list",
+        "tool": "decisions",
+        "precondition": "Synthetic approved decision seeded in a test decision store.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions",
+          "body": {
+            "operation": "list",
+            "city_id": "city-demo",
+            "node_id": "svc-a"
+          }
+        },
+        "expected": {
+          "status": 200,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-decisions-list",
+            "data": {
+              "city_id": "city-demo",
+              "items": [
+                {
+                  "schema_version": "1.0",
+                  "decision_id": "decision-1",
+                  "city_id": "city-demo",
+                  "meeting_id": "meeting-demo",
+                  "version": 1,
+                  "title": "Keep processing steps separate",
+                  "statement": "Alpha calls Beta through an explicit dependency.",
+                  "rationale": "The two Process methods represent different responsibilities.",
+                  "node_refs": [
+                    {
+                      "city_id": "city-demo",
+                      "node_id": "svc-a",
+                      "project_revision": "project-r1"
+                    },
+                    {
+                      "city_id": "city-demo",
+                      "node_id": "svc-b",
+                      "project_revision": "project-r1"
+                    }
+                  ],
+                  "evidence": [
+                    {
+                      "meeting_id": "meeting-demo",
+                      "entry_id": "entry-7"
+                    }
+                  ],
+                  "created_at": "2026-12-03T12:00:00Z",
+                  "approval": {
+                    "status": "approved",
+                    "approved_by": "human-demo",
+                    "approved_at": "2026-12-03T12:05:00Z",
+                    "receipt_id": "synthetic-receipt-not-valid-in-production"
+                  },
+                  "entry_id": "decision-entry-1"
+                }
+              ],
+              "next_cursor": null
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "decision-write-forbidden",
+        "tool": "decisions",
+        "precondition": "Fresh fixture; authenticated authorized local caller.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions",
+          "body": {
+            "operation": "approve",
+            "city_id": "city-demo",
+            "decision_id": "decision-1"
+          }
+        },
+        "expected": {
+          "status": 400,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-decision-write-forbidden",
+            "data": null,
+            "error": {
+              "code": "invalid_argument",
+              "message": "invalid argument.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "approved-ingestion",
+        "tool": "decisions/approved",
+        "precondition": "Authenticated part B service; empty store; test verifier explicitly binds the synthetic receipt to this record. Production must reject it.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions/approved",
+          "body": {
+            "decision": {
+              "schema_version": "1.0",
+              "decision_id": "decision-1",
+              "city_id": "city-demo",
+              "meeting_id": "meeting-demo",
+              "version": 1,
+              "title": "Keep processing steps separate",
+              "statement": "Alpha calls Beta through an explicit dependency.",
+              "rationale": "The two Process methods represent different responsibilities.",
+              "node_refs": [
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-a",
+                  "project_revision": "project-r1"
+                },
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-b",
+                  "project_revision": "project-r1"
+                }
+              ],
+              "evidence": [
+                {
+                  "meeting_id": "meeting-demo",
+                  "entry_id": "entry-7"
+                }
+              ],
+              "created_at": "2026-12-03T12:00:00Z",
+              "approval": {
+                "status": "approved",
+                "approved_by": "human-demo",
+                "approved_at": "2026-12-03T12:05:00Z",
+                "receipt_id": "synthetic-receipt-not-valid-in-production"
+              },
+              "entry_id": "decision-entry-1"
+            }
+          }
+        },
+        "expected": {
+          "status": 201,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-approved-ingestion",
+            "data": {
+              "city_id": "city-demo",
+              "decision_id": "decision-1",
+              "version": 1,
+              "stored": true
+            },
+            "error": null
+          }
+        }
+      },
+      {
+        "id": "unverified-ingestion",
+        "tool": "decisions/approved",
+        "precondition": "Authenticated part B service; receipt unknown to authoritative verifier; no persistence.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions/approved",
+          "body": {
+            "decision": {
+              "schema_version": "1.0",
+              "decision_id": "decision-1",
+              "city_id": "city-demo",
+              "meeting_id": "meeting-demo",
+              "version": 1,
+              "title": "Keep processing steps separate",
+              "statement": "Alpha calls Beta through an explicit dependency.",
+              "rationale": "The two Process methods represent different responsibilities.",
+              "node_refs": [
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-a",
+                  "project_revision": "project-r1"
+                },
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-b",
+                  "project_revision": "project-r1"
+                }
+              ],
+              "evidence": [
+                {
+                  "meeting_id": "meeting-demo",
+                  "entry_id": "entry-7"
+                }
+              ],
+              "created_at": "2026-12-03T12:00:00Z",
+              "approval": {
+                "status": "approved",
+                "approved_by": "human-demo",
+                "approved_at": "2026-12-03T12:05:00Z",
+                "receipt_id": "synthetic-receipt-not-valid-in-production"
+              },
+              "entry_id": "decision-entry-1"
+            }
+          }
+        },
+        "expected": {
+          "status": 403,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-unverified-ingestion",
+            "data": null,
+            "error": {
+              "code": "approval_unverified",
+              "message": "approval unverified.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "display-name-is-not-approval",
+        "tool": "decisions/approved",
+        "precondition": "Authenticated part B service; a player display name is supplied as approved_by, but no authoritative receipt binds it to an authenticated human. No persistence.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions/approved",
+          "body": {
+            "decision": {
+              "schema_version": "1.0",
+              "decision_id": "decision-1",
+              "city_id": "city-demo",
+              "meeting_id": "meeting-demo",
+              "version": 1,
+              "title": "Keep processing steps separate",
+              "statement": "Alpha calls Beta through an explicit dependency.",
+              "rationale": "The two Process methods represent different responsibilities.",
+              "node_refs": [
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-a",
+                  "project_revision": "project-r1"
+                },
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-b",
+                  "project_revision": "project-r1"
+                }
+              ],
+              "evidence": [
+                {
+                  "meeting_id": "meeting-demo",
+                  "entry_id": "entry-7"
+                }
+              ],
+              "created_at": "2026-12-03T12:00:00Z",
+              "approval": {
+                "status": "approved",
+                "approved_by": "Steve",
+                "approved_at": "2026-12-03T12:05:00Z",
+                "receipt_id": "synthetic-receipt-not-valid-in-production"
+              },
+              "entry_id": "decision-entry-1"
+            }
+          }
+        },
+        "expected": {
+          "status": 403,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-display-name-is-not-approval",
+            "data": null,
+            "error": {
+              "code": "approval_unverified",
+              "message": "Player display names do not establish human approval.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "raw-transcript-is-not-decision",
+        "tool": "decisions/approved",
+        "precondition": "Authenticated part B service; raw TranscriptEntry-shaped documentation projection, not an actual SEE serialization format. Missing decision identity and human approval; no persistence.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions/approved",
+          "body": {
+            "decision": {
+              "Speaker": "Steve",
+              "Text": "We should keep these steps separate.",
+              "Time": "2026-12-12T10:00:00Z",
+              "Kind": "Speech"
+            }
+          }
+        },
+        "expected": {
+          "status": 400,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-raw-transcript-is-not-decision",
+            "data": null,
+            "error": {
+              "code": "invalid_argument",
+              "message": "A transcript entry is not an ApprovedDecision.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      },
+      {
+        "id": "approval-store-unavailable",
+        "tool": "decisions/approved",
+        "precondition": "Authenticated part B service; authoritative approval verifier unavailable. Fail closed, even when the record has the expected shape. No persistence.",
+        "http": {
+          "method": "POST",
+          "path": "/v1/decisions/approved",
+          "body": {
+            "decision": {
+              "schema_version": "1.0",
+              "decision_id": "decision-1",
+              "city_id": "city-demo",
+              "meeting_id": "meeting-demo",
+              "version": 1,
+              "title": "Keep processing steps separate",
+              "statement": "Alpha calls Beta through an explicit dependency.",
+              "rationale": "The two Process methods represent different responsibilities.",
+              "node_refs": [
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-a",
+                  "project_revision": "project-r1"
+                },
+                {
+                  "city_id": "city-demo",
+                  "node_id": "svc-b",
+                  "project_revision": "project-r1"
+                }
+              ],
+              "evidence": [
+                {
+                  "meeting_id": "meeting-demo",
+                  "entry_id": "entry-7"
+                }
+              ],
+              "created_at": "2026-12-03T12:00:00Z",
+              "approval": {
+                "status": "approved",
+                "approved_by": "human-demo",
+                "approved_at": "2026-12-03T12:05:00Z",
+                "receipt_id": "synthetic-receipt-not-valid-in-production"
+              },
+              "entry_id": "decision-entry-1"
+            }
+          }
+        },
+        "expected": {
+          "status": 503,
+          "body": {
+            "api_version": "1.0",
+            "request_id": "req-approval-store-unavailable",
+            "data": null,
+            "error": {
+              "code": "decisions_unavailable",
+              "message": "Authoritative approval verification is unavailable.",
+              "retryable": false,
+              "details": {}
+            }
+          }
+        }
+      }
+    ]
+  },
+  "mcp": [
+    {
+      "case_id": "get-node",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+          "name": "get_node",
+          "arguments": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "structuredContent": {
+            "api_version": "1.0",
+            "request_id": "req-get-node",
+            "data": {
+              "context": {
+                "city_id": "city-demo",
+                "instance_id": "instance-a",
+                "graph_revision": "graph-r1"
+              },
+              "node": {
+                "node_id": "svc-a",
+                "name": "Process",
+                "type": "Method",
+                "parent_id": "root",
+                "visible": true,
+                "source": {
+                  "path": "src/alpha.cs",
+                  "source_revision": "source-r1",
+                  "start_line": 1,
+                  "end_line": 4
+                },
+                "attributes": {
+                  "strings": {},
+                  "integers": {},
+                  "floats": {},
+                  "toggles": []
+                }
+              }
+            },
+            "error": null
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"api_version\":\"1.0\",\"request_id\":\"req-get-node\",\"data\":{\"context\":{\"city_id\":\"city-demo\",\"instance_id\":\"instance-a\",\"graph_revision\":\"graph-r1\"},\"node\":{\"node_id\":\"svc-a\",\"name\":\"Process\",\"type\":\"Method\",\"parent_id\":\"root\",\"visible\":true,\"source\":{\"path\":\"src/alpha.cs\",\"source_revision\":\"source-r1\",\"start_line\":1,\"end_line\":4},\"attributes\":{\"strings\":{},\"integers\":{},\"floats\":{},\"toggles\":[]}}},\"error\":null}"
+            }
+          ],
+          "isError": false
+        }
+      }
+    },
+    {
+      "case_id": "shared-open_code",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+          "name": "open_code",
+          "arguments": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node_id": "svc-a",
+            "scope": "everyone",
+            "idempotency_key": "shared-open_code"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "structuredContent": {
+            "api_version": "1.0",
+            "request_id": "req-shared-open_code",
+            "data": null,
+            "error": {
+              "code": "not_supported_yet",
+              "message": "scope not supported.",
+              "retryable": false,
+              "details": {
+                "tool": "open_code",
+                "requested_scope": "everyone",
+                "supported_scopes": [
+                  "local"
+                ]
+              }
+            }
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"api_version\":\"1.0\",\"request_id\":\"req-shared-open_code\",\"data\":null,\"error\":{\"code\":\"not_supported_yet\",\"message\":\"scope not supported.\",\"retryable\":false,\"details\":{\"tool\":\"open_code\",\"requested_scope\":\"everyone\",\"supported_scopes\":[\"local\"]}}}"
+            }
+          ],
+          "isError": true
+        }
+      }
+    }
+  ],
+  "approved_decision": {
+    "schema_version": "1.0",
+    "decision_id": "decision-1",
+    "city_id": "city-demo",
+    "meeting_id": "meeting-demo",
+    "version": 1,
+    "title": "Keep processing steps separate",
+    "statement": "Alpha calls Beta through an explicit dependency.",
+    "rationale": "The two Process methods represent different responsibilities.",
+    "node_refs": [
+      {
+        "city_id": "city-demo",
+        "node_id": "svc-a",
+        "project_revision": "project-r1"
+      },
+      {
+        "city_id": "city-demo",
+        "node_id": "svc-b",
+        "project_revision": "project-r1"
+      }
+    ],
+    "evidence": [
+      {
+        "meeting_id": "meeting-demo",
+        "entry_id": "entry-7"
+      }
+    ],
+    "created_at": "2026-12-03T12:00:00Z",
+    "approval": {
+      "status": "approved",
+      "approved_by": "human-demo",
+      "approved_at": "2026-12-03T12:05:00Z",
+      "receipt_id": "synthetic-receipt-not-valid-in-production"
+    },
+    "entry_id": "decision-entry-1"
+  },
+  "approved_decision_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:ask-see:schema:approved-decision:1.0-draft.3",
+    "title": "Proposed approved decision (part B agreement pending)",
+    "description": "Structural validation only. Human authority, receipt/content binding, timestamp ordering, matching city/meeting IDs, and version progression require service validation.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "schema_version",
+      "decision_id",
+      "city_id",
+      "meeting_id",
+      "version",
+      "title",
+      "statement",
+      "rationale",
+      "node_refs",
+      "evidence",
+      "created_at",
+      "approval",
+      "entry_id"
+    ],
+    "properties": {
+      "schema_version": {
+        "const": "1.0"
+      },
+      "decision_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "city_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "meeting_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "statement": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "rationale": {
+        "type": "string",
+        "maxLength": 8000
+      },
+      "node_refs": {
+        "type": "array",
+        "maxItems": 50,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "city_id",
+            "project_revision",
+            "node_id"
+          ],
+          "properties": {
+            "city_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "node_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "project_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        }
+      },
+      "evidence": {
+        "type": "array",
+        "maxItems": 100,
+        "uniqueItems": true,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "meeting_id",
+            "entry_id"
+          ],
+          "properties": {
+            "meeting_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "entry_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        }
+      },
+      "created_at": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "Z$"
+      },
+      "approval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "approved_by",
+          "approved_at",
+          "receipt_id"
+        ],
+        "properties": {
+          "status": {
+            "const": "approved"
+          },
+          "approved_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "receipt_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      },
+      "entry_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    }
+  }
+}

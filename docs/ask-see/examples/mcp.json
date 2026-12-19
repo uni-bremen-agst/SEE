@@ -1,0 +1,116 @@
+[
+  {
+    "case_id": "get-node",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "get_node",
+        "arguments": {
+          "context": {
+            "city_id": "city-demo",
+            "instance_id": "instance-a",
+            "graph_revision": "graph-r1"
+          },
+          "node_id": "svc-a"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "structuredContent": {
+          "api_version": "1.0",
+          "request_id": "req-get-node",
+          "data": {
+            "context": {
+              "city_id": "city-demo",
+              "instance_id": "instance-a",
+              "graph_revision": "graph-r1"
+            },
+            "node": {
+              "node_id": "svc-a",
+              "name": "Process",
+              "type": "Method",
+              "parent_id": "root",
+              "visible": true,
+              "source": {
+                "path": "src/alpha.cs",
+                "source_revision": "source-r1",
+                "start_line": 1,
+                "end_line": 4
+              },
+              "attributes": {
+                "strings": {},
+                "integers": {},
+                "floats": {},
+                "toggles": []
+              }
+            }
+          },
+          "error": null
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"api_version\":\"1.0\",\"request_id\":\"req-get-node\",\"data\":{\"context\":{\"city_id\":\"city-demo\",\"instance_id\":\"instance-a\",\"graph_revision\":\"graph-r1\"},\"node\":{\"node_id\":\"svc-a\",\"name\":\"Process\",\"type\":\"Method\",\"parent_id\":\"root\",\"visible\":true,\"source\":{\"path\":\"src/alpha.cs\",\"source_revision\":\"source-r1\",\"start_line\":1,\"end_line\":4},\"attributes\":{\"strings\":{},\"integers\":{},\"floats\":{},\"toggles\":[]}}},\"error\":null}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  },
+  {
+    "case_id": "shared-open_code",
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/call",
+      "params": {
+        "name": "open_code",
+        "arguments": {
+          "context": {
+            "city_id": "city-demo",
+            "instance_id": "instance-a",
+            "graph_revision": "graph-r1"
+          },
+          "node_id": "svc-a",
+          "scope": "everyone",
+          "idempotency_key": "shared-open_code"
+        }
+      }
+    },
+    "response": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {
+        "structuredContent": {
+          "api_version": "1.0",
+          "request_id": "req-shared-open_code",
+          "data": null,
+          "error": {
+            "code": "not_supported_yet",
+            "message": "scope not supported.",
+            "retryable": false,
+            "details": {
+              "tool": "open_code",
+              "requested_scope": "everyone",
+              "supported_scopes": [
+                "local"
+              ]
+            }
+          }
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"api_version\":\"1.0\",\"request_id\":\"req-shared-open_code\",\"data\":null,\"error\":{\"code\":\"not_supported_yet\",\"message\":\"scope not supported.\",\"retryable\":false,\"details\":{\"tool\":\"open_code\",\"requested_scope\":\"everyone\",\"supported_scopes\":[\"local\"]}}}"
+          }
+        ],
+        "isError": true
+      }
+    }
+  }
+]
