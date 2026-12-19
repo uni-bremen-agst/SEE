@@ -69,8 +69,6 @@ namespace SEE.Tools.CypherQueryEngine
                     case EdgeASTNode e when relation == null:
                         relation = ConvertEdge(e);
                         break;
-
-
                 }
             }
             if (start == null)
@@ -78,7 +76,6 @@ namespace SEE.Tools.CypherQueryEngine
                 throw new NotSupportedException(
                     "Missing Start Node");
             }
-
             return new Pattern(start, relation, goal);
         }
 

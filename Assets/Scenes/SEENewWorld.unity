@@ -8408,7 +8408,7 @@ MonoBehaviour:
   AntennaWidth: 0.01
   BaseAnimationDuration: 1
   Blinks: 5
-  ProgressBar: 1
+  ProgressBar: 0
   ZScoreScale: 0
   ScaleOnlyLeafMetrics: 1
   NodeLayoutSettings:

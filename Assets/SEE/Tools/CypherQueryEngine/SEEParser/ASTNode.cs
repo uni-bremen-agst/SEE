@@ -10,7 +10,6 @@ namespace SEE.Tools.CypherQueryEngine
     /// </summary>
     public abstract class ASTNode
     {
-
     }
 
     /// <summary>
@@ -18,11 +17,16 @@ namespace SEE.Tools.CypherQueryEngine
     /// </summary>
     public class ASTRoot : ASTNode
     {
+        /// <summary>
+        /// The MATCH object defining the graph pattern.
+        /// </summary>
         public MatchASTNode Match;
+        /// <summary>
+        /// The RETURN object defining which elements or values should be returned.
+        /// </summary>
         public ReturnASTNode Return;
     }
 
-    // ERROR hier?
     /// <summary>
     /// MATCH node containing patterns and the WHERE clause.
     /// </summary>
@@ -40,12 +44,14 @@ namespace SEE.Tools.CypherQueryEngine
             PatternList = new List<PatternASTNode>();
         }
 
-        // PatternList wird nicht gesetzt. Error?
+        /// <summary>
+        /// Sets the list of patterns, collects their variables and counts the nodes and paths.
+        /// </summary>
+        /// <param name="list">The list of patterns to be set.</param>
+        /// <exception cref="NotSupportedException">Thrown if the same variable is used for both a node and an edge.</exception>
         public void SetPatternList(List<PatternASTNode> list)
         {
-            // von mir hinzugefügt
             PatternList = list;
-            //
             foreach (PatternASTNode pattern in list)
             {
                 foreach (var entry in pattern.Variables)
@@ -163,10 +169,9 @@ namespace SEE.Tools.CypherQueryEngine
                 Variable = this.Variable,
                 Label = this.Label,
                 Properties = this.Properties,
-                Undirected= this.Undirected
+                Undirected = this.Undirected
             };
         }
-
     }
 
     /// <summary>
@@ -268,104 +273,5 @@ namespace SEE.Tools.CypherQueryEngine
         public string Value { get; set; }
         public string Type { get; set; }
         public GraphElement CurrentGraphElement { get; set; }
-
-
-        /*
-        public object Evaluate ()
-        {
-            var l = leftNode.Evaluate();
-            var r = rightNode.Evaluate();
-
-            switch (Operator.ToUpper())
-            {
-                case "OR":                  // Expression (TOP)
-                    return (bool)l || (bool)r;
-                case "XOR":                 // Expression11
-                    return (bool)l ^ (bool)r;
-                case "AND":                 // Expression10
-                    return (bool)l && (bool)r;
-                case "NOT":                 // Expression9
-                    return !((bool)l);
-                case "==":                  // Expression8 (BEGIN) // WHERE benutzt "=" also Fehler?
-                    return l == r;
-                case "!=":
-                    return l != r;
-                case "<>":
-                    return l != r;
-                case "<=":
-                    return (decimal)l <= (decimal)r;
-                case ">=":
-                    return (decimal)l >= (decimal)r;
-                case "<":
-                    return (decimal)l < (decimal)r;
-                case ">":
-                    return (decimal)l > (decimal)r;
-                case "IS NULL":             // Expression7
-                    return l is null;
-                case "IS NOT NULL":
-                        return l is null;
-                case ":":
-                    if (l is Node node1)
-                    {
-                        return node1.Type == Value;
-                    }
-                    else if (l is Edge edge1)
-                    {
-                        return edge1.Type == Value;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "IS":
-                    if (l is Node node2)
-                    {
-                        return node2.Type == Value;
-                    }
-                    else if (l is Edge edge2)
-                    {
-                        return edge2.Type == Value;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "SIGN":                // Expression3 (Exp6-Exp4 are not supported)
-                    var neg = -(decimal)l;
-                    l = Convert.ChangeType(neg, l.GetType());
-                    return l;
-                case "PROPERTYACCESS":      // Expression2
-                    if (l is Node node3)
-                    {
-                        if (node3.TryGetNumeric(Value, out float numeric)) return numeric;
-                        if (node3.TryGetString(Value, out string property)) return property;
-                        return null;
-                    }
-                    else if (l is Edge edge3)
-                    {
-                        if (edge3.TryGetNumeric(Value, out float numeric)) return numeric;
-                        if (edge3.TryGetString(Value, out string property)) return property;
-                        return null;
-                    }
-                    throw new NotSupportedException($"Das Element {l.ToString()} konnte nicht auf Typgleichheit geprüft werden.");
-                case "BOOLEAN":             // Expression1
-                    return ((ExpressionASTNode)l).Value.ToUpper() == "TRUE" ? true : false;
-                case "KEYWORD":
-                    return null;
-                case "NUMERIC":
-                    var numericValue = ((ExpressionASTNode)l).Value;
-                    return numericValue.Contains(".") ? double.Parse(numericValue) : int.Parse(numericValue);
-                case "VARIABLE":
-                    if (Type == "Node")
-                    {
-                        return (Node) CurrentGraphElement;
-                    }
-                    else if (Type == "Edge")
-                    {
-                        return (Edge) CurrentGraphElement;
-                    }
-                    return null;
-                case "COUNT*":
-                    return "COUNT*";
-                default:
-                    throw new NotSupportedException($"Operator {Operator} nicht unterstützt");
-            }
-        }*/
-
     }
-
 }

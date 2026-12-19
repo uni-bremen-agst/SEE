@@ -20,15 +20,39 @@ namespace SEE.UI.Window.CypherQueryWindow
 {
     /// <summary>
     /// Represents cell of the result table of a query.
+    /// A CypherQueryWindowCell contains a GraphElement or values.
     /// </summary>
     public class CypherQueryWindowCell : MonoBehaviour //: PlatformDependentComponent
     {
+        /// <summary>
+        /// GraphElement this cell contains.
+        /// May be null.
+        /// </summary>
         public GraphElement Element { get; private set; }
+
+        /// <summary>
+        /// Reference from the GraphElement to a game node or edge in unity.
+        /// May be null.
+        /// </summary>
         public GraphElementRef Reference { get; private set; }
 
+        /// <summary>
+        /// UI element of a cell.
+        /// If the cell contains a GraphElement, it can be clicked (see HighlightFromCell).
+        /// If the cell contains only a value, then it is not clickable.
+        /// </summary>
         private Button button;
+
+        /// <summary>
+        /// Text of the button. Shows either the value or GraphElement in string form.
+        /// </summary>
         private TMP_Text buttonText;
 
+        /// <summary>
+        /// Initializes a Cell with a GraphElement or value. Used by CypherQueryRow.
+        /// </summary>
+        /// <param name="value">The GraphElement or value like string or integer.</param>
+        /// <param name="r">Cells may Initialize with a GraphElementRef.</param>
         public void Initialize(object value, GraphElementRef r = null)
         {
             button = transform
@@ -56,6 +80,11 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
         }
 
+        /// <summary>
+        /// Initializes a cell for the header.
+        /// Always contains a string and has a different color than normal cells.
+        /// </summary>
+        /// <param name="text">Name of a column.</param>
         public void InitializeHeader(string text)
         {
             button = transform
@@ -79,6 +108,10 @@ namespace SEE.UI.Window.CypherQueryWindow
             buttonText.color = Color.white;
         }
 
+        /// <summary>
+        /// Help for formatting.
+        /// preferredWidth of the buttonText in the cell.
+        /// </summary>
         public float PreferredWidth
         {
             get
@@ -87,6 +120,11 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
         }
 
+        /// <summary>
+        /// Used for formatting.
+        /// Sets the Width for the cell in the UI.
+        /// </summary>
+        /// <param name="width">width to be set.</param>
         public void SetWidth(float width)
         {
             LayoutElement layoutElement = GetComponent<LayoutElement>();

@@ -1,10 +1,10 @@
 using System.Linq;
-using SEE.UI.Window;
-using SEE.UI.Window.CypherQueryWindow;
 using UnityEngine;
 
 using SEE.Controls.KeyActions;
 using SEE.Controls.Players;
+using SEE.UI.Window;
+using SEE.UI.Window.CypherQueryWindow;
 
 namespace SEE.Controls.Actions
 {

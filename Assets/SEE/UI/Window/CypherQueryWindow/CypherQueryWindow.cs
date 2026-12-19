@@ -49,31 +49,36 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// </summary>
         private Dictionary<GraphElement, GraphElementRef> refs = new();
 
+        /// <summary>
+        /// Default Text of outputText.
+        /// It provides users with examples and explanations of the supported Cypher syntax.
+        /// </summary>
         private String helpText =
-            "Help:\n" +
-            "Jede Abfrage braucht eine MATCH und RETURN Klausel.\n"+
-            "-- MATCH Beispiele: --\n"+
+            "Cypher Syntax Help:\n" +
+            "Every query requires a MATCH and a RETURN clause.\n"+
 
+            "-- MATCH examples: --\n"+
             "MATCH (n)\n"+
-            "hier werden alle Knoten ausgewählt und mit der Variable n vermerkt.\n\n"+
+            "Selects all nodes and assigns them to the variable n.\n\n"+
 
             "MATCH (n)-[r]-(m)\n"+
-            "hier werden alle Kanten ausgewählt. Die Startknoten werden mit n, die Kante an sich mit r und der Endknoten mit m vermerkt.\n\n"+
+            "Selects all edges. The start nodes are assigned to n, the edges to r, and the end nodes to m.\n\n"+
 
             "MATCH (n:File)\n"+
-            "Hier werden alle Knoten mit dem Typ File ausgegeben.\n\n"+
+            "Selects all nodes of type File.\n\n"+
+
             "MATCH ()-[r:help]->()\n"+
-            "Hier wird jede Kante vom Typ 'help' im Graphen ausgewählt.\n\n"+
+            "Selects every edge of type 'help' in the graph.\n\n"+
 
             "-- WHERE Beispiel: --\n"+
             "MATCH (n)\n"+
-            "WHERE n.Source.Name = 'tx.c' AND n.Metric.LOC > 0\n"+ // testen
-            "Hiermit werden nur die Ausgaben aus MATCH berücksichtigt, welche die Bedingungen in WHERE erfüllen.\n\n"+
+            "WHERE n.Source.Name = 'tx.c' AND n.Metric.LOC > 0\n"+
+            "Filters the results of MATCH according to the conditions specified in WHERE.\n\n"+
 
             "-- RETURN Beispiel: --\n"+
-            "MATCH (n:Files)\n"+
+            "MATCH (n:File)\n"+
             "RETURN n, n.Source.Name, n.Metric.LOC\n"+
-            "Ausgegeben wird: Jeder Knoten mit dem Typ File, jeder Source.Name der Files, jede Metric.LOC der Files.";
+            "Returns every node of type File, the Source.Name of each file, and the Metric.LOC of each file.";
 
         // Window Components ///////////////////////////////
         /// <summary>
@@ -86,6 +91,9 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// </summary>
         private const string cypherQueryWindowRowPrefab = "Prefabs/UI/CypherQueryWindow/CypherQueryWindowRow";
 
+        /// <summary>
+        /// Project path of the GraphTitle prefab.
+        /// </summary>
         private const string resultTitlePrefab = "Prefabs/UI/CypherQueryWindow/CypherQueryWindowGraphTitle";
 
         /// <summary>
@@ -98,6 +106,12 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// Output of the Cypher-Query in form of a table.
         /// </summary>
         private TMP_Text outputText;
+
+        /// <summary>
+        /// The Transform of the UI container in which the query result content is displayed.
+        /// It serves as the parent for the result title, column headers, and result rows.
+        /// It is also used to easily clear all previously mentioned UI elements.
+        /// </summary>
         private Transform resultContent;
 
         /// <summary>
@@ -189,6 +203,7 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// The table contains every QueryResult of FullExecute().
         /// Also dehighlights all Gameobjects and highlights GameObjects that are referenced in refs.
         /// </summary>
+        /// <exception cref="Exception">When no graph is loaded</exception>
         private void ExecuteQuery()
         {
             outputText.text = "Fehler in der Abfrage\n";
@@ -220,9 +235,9 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
 
             // GRAPH INPUT
-            if (allLoadedGraphs.Count == 0) // No Input Graph found, use following test graph
+            if (allLoadedGraphs.Count == 0) // No Input Graph found, use throw Exception
             {
-                allLoadedGraphs = CreateTestGraphs();
+                throw new Exception("No Graph loaded");
             }
 
             // ENGINE
@@ -242,6 +257,7 @@ namespace SEE.UI.Window.CypherQueryWindow
                     row = AddResultRow(queryRow);
                     allGeneratedRows.Add(row);
                 }
+                // Formatting
                 List<float> maxWidths = getMaxWidths(allGeneratedRows);
                 foreach (CypherQueryWindowRow generatedRow in allGeneratedRows)
                 {
@@ -270,7 +286,8 @@ namespace SEE.UI.Window.CypherQueryWindow
                 }
                 else
                 {
-                    //write No Unity object for highlighting found
+                    // Improvemend Suggestion: write "No Unity object for highlighting found"
+                    // if no element to highlight was found instead of mentioning every element in a seperate Line.
                     result.AppendLine($"{element.ToShortString()}: Failed to highlight.");
                 }
             }
@@ -278,6 +295,18 @@ namespace SEE.UI.Window.CypherQueryWindow
             outputText.text = result.ToString();
         }
 
+        /// <summary>
+        /// Helpmethod for formatting the QueryResult Table in the UI.
+        /// Search every row of a QueryResult and finds the maximum Width of every Column.
+        /// The widest cell of a column determines the width of the entire colum.
+        ///
+        /// Example:
+        /// Row1: [cell1{width:10}, cell2{width:30}, cell3{width:100}]
+        /// Row2: [cell4{width:100}, cell5{width:10}, cell6{width:10}]
+        /// getMaxWidths([Row1, Row2]) = [100, 30, 100]
+        /// </summary>
+        /// <param name="rows">rows to search in.</param>
+        /// <returns>List of maximum widths as floats</returns>
         private List<float> getMaxWidths(List<CypherQueryWindowRow> rows)
         {
             List<float> maxWidths = new();
@@ -298,6 +327,12 @@ namespace SEE.UI.Window.CypherQueryWindow
             return maxWidths;
         }
 
+        /// <summary>
+        /// Helpmethod for formatting the QueryResult Table in the UI.
+        /// Takes a row and formats all cells according to maxWidths.
+        /// </summary>
+        /// <param name="maxWidths">List of cell-widths for each column</param>
+        /// <param name="row">single row to be formatted</param>
         private void SetRowWidths(List<float> maxWidths, CypherQueryWindowRow row)
         {
             int i = 0;
@@ -310,7 +345,11 @@ namespace SEE.UI.Window.CypherQueryWindow
 
         /// <summary>
         /// Adds the header of a query result.
+        /// Contains a bit of text above the QueryResult Table containing the graph name of the QueryResult.
+        /// Also adds AddHeaderRow.
         /// </summary>
+        /// <param name="qr">QueryResult to get the name from. Also is forwards its columns to AddHeaderRow.</param>
+        /// <returns>Row from AddHeaderRow</returns>
         private CypherQueryWindowRow AddResultHeader(QueryResult qr)
         {
             GameObject titleObject = PrefabInstantiator.InstantiatePrefab(
@@ -318,13 +357,18 @@ namespace SEE.UI.Window.CypherQueryWindow
                 resultContent,
                 false
             );
-
             TMP_Text title = titleObject.MustGetComponent<TMP_Text>();
             title.text = "Graph Name: " + qr.GraphName;
-
             return AddHeaderRow(qr.Columns);
         }
 
+        /// <summary>
+        /// Row above the result rows.
+        /// Contains only the names of the columns.
+        /// Uses HeaderCells, which just contain a string.
+        /// </summary>
+        /// <param name="columns">List of names of the columns.</param>
+        /// <returns>Described row to be displayed.</returns>
         private CypherQueryWindowRow AddHeaderRow(List<string> columns)
         {
             GameObject rowObject = PrefabInstantiator.InstantiatePrefab(
@@ -332,7 +376,6 @@ namespace SEE.UI.Window.CypherQueryWindow
                 resultContent,
                 false
             );
-
             CypherQueryWindowRow row =
                 rowObject.MustGetComponent<CypherQueryWindowRow>();
 
@@ -345,7 +388,11 @@ namespace SEE.UI.Window.CypherQueryWindow
 
         /// <summary>
         /// Adds a result row to the result table.
+        /// Adds cells which contains the objects from <paramref name="values"/>>.
+        /// Each cell contains one object.
         /// </summary>
+        /// <param name="values">List of objects for the cells.</param>
+        /// <returns>Described row to be displayed.</returns>
         private CypherQueryWindowRow AddResultRow(List<object> values)
         {
             GameObject rowObject = PrefabInstantiator.InstantiatePrefab(
@@ -353,9 +400,7 @@ namespace SEE.UI.Window.CypherQueryWindow
                 resultContent,
                 false
             );
-
             CypherQueryWindowRow row = rowObject.MustGetComponent<CypherQueryWindowRow>();
-
             foreach (object value in values)
             {
                 GraphElementRef reference = null;
@@ -364,12 +409,14 @@ namespace SEE.UI.Window.CypherQueryWindow
                 {
                     refs.TryGetValue(element, out reference);
                 }
-
                 row.AddCell(value, reference);
             }
             return row;
         }
 
+        /// <summary>
+        /// Destroys all UI objects in resultContent.
+        /// </summary>
         private void ClearResult()
         {
             foreach (Transform child in resultContent)
@@ -378,6 +425,10 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
         }
 
+        /// <summary>
+        /// Resets the query window by removing all highlights, clearing stored query results
+        /// and loaded graphs, and restoring the default help text.
+        /// </summary>
         private void Clear()
         {
             // Dehighlight everything
@@ -417,126 +468,6 @@ namespace SEE.UI.Window.CypherQueryWindow
         protected override void InitializeFromValueObject(WindowValues valueObject)
         {
             Title = valueObject.Title;
-        }
-        #endregion
-        #region TestGraph
-        /// <summary>
-        /// Constructs a Graph that is mainly used for testing.
-        /// Graph supports Attributes.
-        /// </summary>
-        /// <returns>Test Graph</returns>
-        private List<Graph> CreateTestGraphs()
-        {
-            List<Graph> result = new();
-            Graph graph = new("TESTPATH", "Test Graph 1");
-
-            Node n1 = new()
-            {
-                ID = "n1",
-                SourceName = "n1",
-                Type = "Type1"
-            };
-
-            Node n2 = new()
-            {
-                ID = "n2",
-                SourceName = "n2",
-                Type = "Type1"
-            };
-
-            Node n3 = new()
-            {
-                ID = "n3",
-                SourceName = "n3",
-                Type = "Type2"
-            };
-
-            // Attribute
-            n1.SetString("Name", "FunctionA");
-            n1.SetInt("TestInt", 10);
-            n1.SetFloat("Complexity", 2.5f);
-            n1.SetToggle("Linkage.Is_Definition");
-
-            n2.SetString("Name", "FunctionB");
-            n2.SetInt("TestInt", 20);
-
-            n3.SetString("Name", "FunctionC");
-            n3.SetInt("TestInt", 20);
-
-            // Add Nodes to Graph
-            graph.AddNode(n1);
-            graph.AddNode(n2);
-            graph.AddNode(n3);
-
-            // Add Edges to Graph
-            graph.AddEdge(n1, n2, "call");
-            graph.AddEdge(n1, n2, "use");
-
-            graph.AddEdge(n2, n3, "call");
-            graph.AddEdge(n2, n3, "use");
-
-            graph.AddEdge(n3, n1, "call");
-            result.Add(graph);
-
-            graph = new("TESTPATH", "Test Graph 2");
-            Node n4 = new()
-            {
-                ID = "n4",
-                SourceName = "n4",
-                Type = "Type3"
-            };
-
-            Node n5 = new()
-            {
-                ID = "n5",
-                SourceName = "n5",
-                Type = "Type1"
-            };
-
-            Node n6 = new()
-            {
-                ID = "n6",
-                SourceName = "n6",
-                Type = "Type2"
-            };
-
-            Edge e8 = new(n4,n5,"use");
-            Edge e9 = new(n5,n4,"call");
-            Edge e10 = new(n4,n6,"use");
-
-            // Attribute
-            n4.SetString("Name", "FunctionA");
-            n4.SetInt("TestInt", 100);
-            n4.SetInt("TestInt.Test", 100);
-
-            n5.SetString("Name", "FunctionD");
-            n5.SetInt("TestInt", 20);
-
-            n6.SetString("Name", "FunctionE");
-            n6.SetInt("TestInt", -20);
-
-            e8.SetInt("TestInt", 20);
-            e9.SetInt("TestInt", 10);
-            e10.SetInt("TestInt", 10);
-
-            // Add Nodes to Graph
-            graph.AddNode(n4);
-            graph.AddNode(n5);
-            graph.AddNode(n6);
-
-            // Add Edges to Graph
-            graph.AddEdge(n6, n6, "call");
-            graph.AddEdge(n6, n4, "call");
-            graph.AddEdge(e8);
-            graph.AddEdge(e9);
-            graph.AddEdge(e10);
-
-            result.Add(graph);
-
-            graph = new("TESTPATH", "Test Graph 3");
-            result.Add(graph);
-
-            return result;
         }
         #endregion
     }

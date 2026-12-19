@@ -116,7 +116,7 @@
                 },
                 {
                     "name": "OpenSnapshotWindow",
-                    "type": "Button", 
+                    "type": "Button",
                     "id": "875a2b4f-2b2f-40e1-9fc3-ee79422df2ea",
                     "expectedControlType": "Button",
                     "processors": "",
