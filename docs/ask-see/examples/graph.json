@@ -1,0 +1,267 @@
+{
+  "fixture_version": "1.0",
+  "city_id": "city-demo",
+  "instances": [
+    {
+      "city_id": "city-demo",
+      "instance_id": "instance-a",
+      "name": "Demo",
+      "graph_revision": "graph-r1",
+      "state": "ready",
+      "node_count": 6,
+      "edge_count": 2,
+      "capabilities": {
+        "query": true,
+        "read_source": true,
+        "decisions": true,
+        "presentation": {
+          "focus": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "clear": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "show_path": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "open_code": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          }
+        }
+      },
+      "project_revision": "project-r1"
+    },
+    {
+      "city_id": "city-demo",
+      "instance_id": "instance-b",
+      "name": "Demo",
+      "graph_revision": "graph-r1",
+      "state": "ready",
+      "node_count": 6,
+      "edge_count": 2,
+      "capabilities": {
+        "query": true,
+        "read_source": true,
+        "decisions": true,
+        "presentation": {
+          "focus": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "clear": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "show_path": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          },
+          "open_code": {
+            "available": true,
+            "supported_scopes": [
+              "local"
+            ]
+          }
+        }
+      },
+      "project_revision": "project-r1"
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "root",
+      "name": "Demo",
+      "type": "Package",
+      "parent_id": null,
+      "visible": true,
+      "source": null,
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    },
+    {
+      "node_id": "arch",
+      "name": "Architecture",
+      "type": "Architecture",
+      "parent_id": "root",
+      "visible": true,
+      "source": null,
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    },
+    {
+      "node_id": "svc-a",
+      "name": "Process",
+      "type": "Method",
+      "parent_id": "root",
+      "visible": true,
+      "source": {
+        "path": "src/alpha.cs",
+        "source_revision": "source-r1",
+        "start_line": 1,
+        "end_line": 4
+      },
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    },
+    {
+      "node_id": "svc-b",
+      "name": "Process",
+      "type": "Method",
+      "parent_id": "root",
+      "visible": true,
+      "source": {
+        "path": "src/beta.cs",
+        "source_revision": "source-r1",
+        "start_line": 1,
+        "end_line": 2
+      },
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    },
+    {
+      "node_id": "missing",
+      "name": "Missing",
+      "type": "Method",
+      "parent_id": "root",
+      "visible": true,
+      "source": {
+        "path": "src/missing.cs",
+        "source_revision": "source-r1",
+        "start_line": 1,
+        "end_line": 1
+      },
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    },
+    {
+      "node_id": "hidden",
+      "name": "Hidden",
+      "type": "Method",
+      "parent_id": "root",
+      "visible": false,
+      "source": {
+        "path": "src/hidden.cs",
+        "source_revision": "source-r1",
+        "start_line": 1,
+        "end_line": 1
+      },
+      "attributes": {
+        "strings": {},
+        "integers": {},
+        "floats": {},
+        "toggles": []
+      }
+    }
+  ],
+  "dependency_edges": [
+    {
+      "edge_id": "calls-ab",
+      "source_id": "svc-a",
+      "target_id": "svc-b",
+      "type": "calls"
+    },
+    {
+      "edge_id": "calls-bm",
+      "source_id": "svc-b",
+      "target_id": "missing",
+      "type": "calls"
+    }
+  ],
+  "hierarchy_edges": [
+    {
+      "edge_id": "hier-arch",
+      "source_id": "root",
+      "target_id": "arch",
+      "type": "contains"
+    },
+    {
+      "edge_id": "hier-svc-a",
+      "source_id": "root",
+      "target_id": "svc-a",
+      "type": "contains"
+    },
+    {
+      "edge_id": "hier-svc-b",
+      "source_id": "root",
+      "target_id": "svc-b",
+      "type": "contains"
+    },
+    {
+      "edge_id": "hier-missing",
+      "source_id": "root",
+      "target_id": "missing",
+      "type": "contains"
+    },
+    {
+      "edge_id": "hier-hidden",
+      "source_id": "root",
+      "target_id": "hidden",
+      "type": "contains"
+    }
+  ],
+  "sources": {
+    "src/alpha.cs": {
+      "source_revision": "source-r1",
+      "lines": [
+        "class Alpha {",
+        "",
+        "    void Process() {}",
+        "}"
+      ]
+    },
+    "src/beta.cs": {
+      "source_revision": "source-r1",
+      "lines": [
+        "class Beta { void Process() {}",
+        "}"
+      ]
+    },
+    "src/hidden.cs": {
+      "source_revision": "source-r1",
+      "lines": [
+        "// hidden source"
+      ]
+    }
+  },
+  "missing_paths": [
+    "src/missing.cs"
+  ]
+}
