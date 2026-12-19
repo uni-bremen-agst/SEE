@@ -5,16 +5,19 @@ using System.Linq;
 namespace SEE.Tools.CypherQueryEngine
 {
     /// <summary>
-    /// Contains the RETURN Clause in usable form.
+    /// Contains the RETURN clause in usable form.
     /// </summary>
     public class ReturnRequest
     {
         /// <summary>
-        /// A list of Columns, later used in QueryResult
+        /// A list of columns, later used in QueryResult
         /// </summary>
         public List<ReturnColumn> Requests { get; set; }
 
-        // Constructor
+        /// <summary>
+        /// Initializes a new ReturnRequest with the specified list of return columns.
+        /// </summary>
+        /// <param name="requests">The list of columns to be included in the query result.</param>
         public ReturnRequest(List<ReturnColumn> requests)
         {
             Requests = requests;
@@ -24,7 +27,6 @@ namespace SEE.Tools.CypherQueryEngine
     /// <summary>
     /// A Column of a table (QueryResult).
     /// Either only has a Variable or has both a Variable and Property.
-    /// Used for title of Column
     /// </summary>
     public class ReturnColumn
     {
@@ -38,7 +40,11 @@ namespace SEE.Tools.CypherQueryEngine
         /// </summary>
         public string? Property { get; set; }
 
-        // Constructor
+        /// <summary>
+        /// Initializes a new ReturnColumn with the specified variable and optional property.
+        /// </summary>
+        /// <param name="variable">The variable to be returned from the MATCH pattern.</param>
+        /// <param name="property">The property to be returned, or null if the entire graph element is requested.</param>
         public ReturnColumn(string variable, string? property)
         {
             Variable = variable;

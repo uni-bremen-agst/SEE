@@ -133,13 +133,11 @@ namespace SEE.Tools.CypherQueryEngine
                     {
                         return new Condition(Convert.ToSingle(v));
                     }
-
                     return new Condition(Convert.ToInt32(v));
 
                 default:
                     return new Condition(v);
             }
-
         }
 
         /// <summary>

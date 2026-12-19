@@ -183,6 +183,10 @@ namespace SEE.UI.Window.CypherQueryWindow
             clearButton.onClick.AddListener(Clear);
         }
 
+        /// <summary>
+        /// Starts the main method and catches all exceptions.
+        /// Writes the exception in the outputText of the Window.
+        /// </summary>
         private void ExecuteCatch()
         {
             try
@@ -191,8 +195,7 @@ namespace SEE.UI.Window.CypherQueryWindow
             }
             catch (Exception e)
             {
-                outputText.text += $"Fehler: {e.Message}\n";
-                Debug.LogException(e);
+                outputText.text += $"Error: {e.Message}\n";
             }
         }
 
@@ -206,7 +209,7 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// <exception cref="Exception">When no graph is loaded</exception>
         private void ExecuteQuery()
         {
-            outputText.text = "Fehler in der Abfrage\n";
+            outputText.text = "Error in the Query\n";
             allLoadedGraphs = new List<Graph>();
             ClearResult();
 
@@ -455,16 +458,19 @@ namespace SEE.UI.Window.CypherQueryWindow
             outputText.text = helpText;
         }
         #region BaseWindow
+        /// <inheritdoc />
         public override void RebuildLayout()
         {
             // Nothing needs to be done.
         }
 
+        /// <inheritdoc />
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
         {
             Title = valueObject.Title;
         }
 
+        /// <inheritdoc />
         protected override void InitializeFromValueObject(WindowValues valueObject)
         {
             Title = valueObject.Title;

@@ -37,7 +37,11 @@ namespace SEE.Tools.CypherQueryEngine
         /// </summary>
         public HashSet<GraphElement> GraphElementsInTable { get; set; } = new();
 
-        // Constructor
+        /// <summary>
+        /// Initializes a new QueryResult with the specified column names and rows.
+        /// </summary>
+        /// <param name="columns">The column names of the result table.</param>
+        /// <param name="rows">The data rows of the result table.</param>
         public QueryResult(List<string> columns, List<List<object>> rows)
         {
             Columns = columns;

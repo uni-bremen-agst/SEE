@@ -165,6 +165,5 @@ namespace SEE.Tools.CypherQueryEngine
             }
             throw new Exception("Faulty WHERE Condition");
         }
-
     }
 }

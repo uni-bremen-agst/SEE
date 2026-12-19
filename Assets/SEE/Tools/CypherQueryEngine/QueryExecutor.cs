@@ -149,7 +149,6 @@ namespace SEE.Tools.CypherQueryEngine
                    columns.Add($"{rs.Variable}.{rs.Property}");
                 }
             }
-
             // Build Rows // Build for multiple Graphs
             List<List<object>> rows = new();
             HashSet<GraphElement> gElem = new();
