@@ -13,6 +13,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
+using SEE.Cities;
 using SEE.Controls.KeyActions;
 using SEE.Extensions;
 using SEE.Game;
@@ -245,7 +246,7 @@ namespace SEE.UI.RuntimeConfigMenu
         protected override void OnStartFinished()
         {
             base.OnStartFinished();
-            city = RuntimeConfigMenu.GetCities()[CityIndex];
+            city = CitiesHolder.GetCities()[CityIndex];
             SyncMethod += methodName =>
             {
                 if (methodName == nameof(TriggerImmediateRedraw))
@@ -348,7 +349,7 @@ namespace SEE.UI.RuntimeConfigMenu
             // init the list
             citySwitcher.items.Clear();
             citySwitcher.defaultIndex = CityIndex;
-            RuntimeConfigMenu.GetCities().ForEach(c => citySwitcher.CreateNewItem(c.name));
+            CitiesHolder.GetCities().ForEach(c => citySwitcher.CreateNewItem(c.name));
             citySwitcher.SetupSelector();
 
             citySwitcher.onValueChanged.AddListener(index =>
@@ -366,7 +367,7 @@ namespace SEE.UI.RuntimeConfigMenu
         {
             citySwitcher.items.Clear();
             citySwitcher.defaultIndex = CityIndex;
-            RuntimeConfigMenu.GetCities().ForEach(c => citySwitcher.CreateNewItem(c.name));
+            CitiesHolder.GetCities().ForEach(c => citySwitcher.CreateNewItem(c.name));
             citySwitcher.onValueChanged.RemoveAllListeners();
             citySwitcher.SetupSelector();
             citySwitcher.onValueChanged.AddListener(index =>

@@ -506,21 +506,6 @@ namespace SEE.UI.Window.ConsoleWindow
             // Nothing needs to be done
         }
 
-        protected override void InitializeFromValueObject(WindowValues valueObject)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override void UpdateFromNetworkValueObject(WindowValues valueObject)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override WindowValues ToValueObject()
-        {
-            throw new NotImplementedException();
-        }
-
         /// <summary>
         /// Container for a console message.
         /// </summary>

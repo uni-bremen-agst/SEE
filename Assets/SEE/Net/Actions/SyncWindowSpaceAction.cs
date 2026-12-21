@@ -14,8 +14,9 @@ namespace SEE.Net.Actions
         /// <summary>
         /// The value object of the window space which shall be transmitted over the network.
         /// </summary>
-        [field: SerializeField]
-        private WindowSpace.WindowSpaceValues space;
+        /// <remarks>Only internal so that tests can inspect what has been received.</remarks>
+        [SerializeField]
+        internal WindowSpace.WindowSpaceValues Space;
 
         /// <summary>
         /// For the given <paramref name="space"/>, create a value object, and depending on <paramref name="execute"/>,
@@ -30,7 +31,7 @@ namespace SEE.Net.Actions
                 return;
             }
 
-            this.space = space.ToValueObject();
+            Space = space.ToValueObject();
 
             if (execute)
             {
@@ -48,7 +49,7 @@ namespace SEE.Net.Actions
             // If no space manager exists, there is nothing we can (or should) do.
             if (WindowSpaceManager.Instance)
             {
-                WindowSpaceManager.Instance.UpdateSpaceFromValueObject(Requester.ToString(), space);
+                WindowSpaceManager.Instance.UpdateSpaceFromValueObject(Requester.ToString(), Space);
             }
         }
     }

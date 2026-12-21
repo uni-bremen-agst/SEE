@@ -1,10 +1,12 @@
 using System;
+using System.IO;
 using System.Linq;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using MoreLinq;
 using SEE.Tools.LSP;
 using SEE.Extensions;
+using SEE.GraphElementRefs;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -159,8 +161,13 @@ namespace SEE.UI.Window.CodeWindow
         private int excessLines;
 
         /// <summary>
+        /// Number of lines the window can be scrolled by. It is 0 if the whole text fits into the window.
+        /// </summary>
+        private int ScrollableLines => Mathf.Max(0, lines - 1 - excessLines);
+
+        /// <summary>
         /// Holds the desired visible line before <see cref="Start"/> is called, because <see cref="scrollbar"/> will
-        /// be undefined until then.
+        /// be undefined until then. This line is 1-indexed.
         /// </summary>
         private float preStartLine = 1;
 
@@ -210,7 +217,7 @@ namespace SEE.UI.Window.CodeWindow
         /// </summary>
         private float ImmediateVisibleLine
         {
-            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * (lines - 1 - excessLines) : preStartLine;
+            get => HasStarted ? (1 - scrollRect.verticalNormalizedPosition) * ScrollableLines : preStartLine - 1;
             set
             {
                 if (value > lines - 1 || value < 0)
@@ -222,13 +229,28 @@ namespace SEE.UI.Window.CodeWindow
                 // the desired visible line.
                 if (!HasStarted)
                 {
-                    preStartLine = value;
+                    preStartLine = value + 1;
                 }
-                else
+                else if (ScrollableLines > 0)
                 {
-                    scrollRect.verticalNormalizedPosition = 1 - (value-1) / (lines - 1 - excessLines);
+                    scrollRect.verticalNormalizedPosition = 1 - (value-1) / ScrollableLines;
                     scrollRect.horizontalNormalizedPosition = 0;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Scrolls to the line that was set before this window has started, if any.
+        /// </summary>
+        /// <remarks>This cannot be done in <see cref="StartDesktop"/>, because until <see cref="HasStarted"/>
+        /// is true, <see cref="ScrolledVisibleLine"/> only stores the line.</remarks>
+        protected override void OnStartFinished()
+        {
+            base.OnStartFinished();
+            // There is no scroll area if the window could not be set up.
+            if (scrollRect != null && preStartLine > 1)
+            {
+                ScrolledVisibleLine = Mathf.Clamp(Mathf.FloorToInt(preStartLine), 1, lines);
             }
         }
 
@@ -255,19 +277,21 @@ namespace SEE.UI.Window.CodeWindow
                 throw new UnsupportedTypeException(typeof(CodeWindowValues), valueObject.GetType());
             }
 
-            if (codeValues.Path != null)
+            /// Null cannot be distinguished from the empty string here, because
+            /// <see cref="JsonUtility"/> turns the former into the latter.
+            if (!string.IsNullOrEmpty(codeValues.Path))
             {
                 receivedVisibleLine = codeValues.VisibleLine;
-                EnterFromFileAsync(codeValues.Path).ContinueWith(ScrollToReceivedLine).Forget();
+                EnterFromFileAsync(LocalPath(codeValues.Path)).ContinueWith(ScrollToReceivedLine).Forget();
             }
-            else if (codeValues.Text != null)
+            else if (!string.IsNullOrEmpty(codeValues.Text))
             {
-                EnterFromText(codeValues.Text.Split('\n'));
+                EnterFormattedText(codeValues.Text);
                 ScrolledVisibleLine = codeValues.VisibleLine;
             }
             else
             {
-                throw new ArgumentException("Invalid value object. Either FilePath or Text must not be null.");
+                throw new ArgumentException("Invalid value object. Either Path or Text must not be empty.");
             }
             return;
 
@@ -279,6 +303,28 @@ namespace SEE.UI.Window.CodeWindow
                     ScrolledVisibleLine = receivedVisibleLine;
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns the path of the local player's copy of the file another player shows in a code window.
+        /// The source code of the two players may be located in different directories.
+        ///
+        /// A code window opened from a code city shows the source file of the graph element it is attached to.
+        /// Hence, the path is determined by the local player's graph element. The received path is used only
+        /// if there is no such graph element (e.g., for windows opened by the debugger) or if only the
+        /// file at the received path exists.
+        /// </summary>
+        /// <param name="receivedPath">The absolute path of the file on the machine of the other player.</param>
+        /// <returns>The path of the file to be shown; the file does not necessarily exist.</returns>
+        private string LocalPath(string receivedPath)
+        {
+            if (!TryGetComponent(out GraphElementRef graphElementRef)
+                || graphElementRef.Elem is not { Filename: not null, Directory: not null } graphElement)
+            {
+                return receivedPath;
+            }
+            string localPath = graphElement.AbsolutePlatformPath();
+            return !File.Exists(localPath) && File.Exists(receivedPath) ? receivedPath : localPath;
         }
 
         public override void UpdateFromNetworkValueObject(WindowValues valueObject)
@@ -329,6 +375,7 @@ namespace SEE.UI.Window.CodeWindow
             /// Path to the file displayed in the code window. May be null, in which case <see cref="Text"/> is not
             /// null.
             /// </summary>
+            /// <remarks>This is an absolute path on the machine of the player who sent this value object.</remarks>
             [field: SerializeField]
             public string Path { get; private set; }
 

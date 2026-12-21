@@ -134,23 +134,19 @@ namespace SEE.UI.Window
         /// The serialized window-space values to restore.
         /// </param>
         /// <param name="attachTo">
-        /// The GameObject to which the new window space is attached.
-        /// </param>
-        /// <param name="attachWindows">
-        /// Whether all restored windows should also be attached to
-        /// <paramref name="attachTo"/> instead of their individually
-        /// specified GameObjects.
+        /// The GameObject to which the new window space is attached. The restored
+        /// windows whose individually specified GameObjects do not exist are
+        /// attached to it, too.
         /// </param>
         /// <returns>The restored window space.</returns>
         /// <exception cref="ArgumentNullException">
         /// Thrown if <paramref name="attachTo"/> is null.
         /// </exception>
-        /// <exception cref="InvalidOperationException">
-        /// Thrown if a required window cannot be restored or the serialized
-        /// active window cannot be found among the restored windows.
-        /// </exception>
-        public static WindowSpace FromValueObject(WindowSpaceValues valueObject, GameObject attachTo,
-                                                  bool attachWindows = false)
+        /// <remarks>
+        /// Windows of an unknown kind are skipped. If the active window is
+        /// one of these, the restored window space has no active window.
+        /// </remarks>
+        public static WindowSpace FromValueObject(WindowSpaceValues valueObject, GameObject attachTo)
         {
             if (attachTo == null)
             {
@@ -159,25 +155,23 @@ namespace SEE.UI.Window
 
             WindowSpace space = attachTo.AddComponent<WindowSpace>();
 
-            space.windows.AddRange(valueObject.Windows.Select
-                (x => BaseWindow.FromValueObject<BaseWindow>(x, attachWindows ? attachTo : null)));
-
-            if (valueObject.HasActiveWindow)
-            {
-                if (valueObject.ActiveWindow == null)
-                {
-                    throw new InvalidOperationException("The serialized window space has no active window values.");
-                }
-
-                space.ActiveWindow = space.windows.First(
-                    window => window.Title == valueObject.ActiveWindow.Title);
-            }
-            else
-            {
-                space.ActiveWindow = null;
-            }
+            space.windows.AddRange(valueObject.Windows.Select(x => BaseWindow.FromValueObject(x, attachTo)));
+            space.ActiveWindow = space.FindActiveWindow(valueObject);
 
             return space;
+        }
+
+        /// <summary>
+        /// Returns the window of this space that is the active one according to
+        /// the given <paramref name="valueObject"/>.
+        /// </summary>
+        /// <param name="valueObject">The serialized window-space values.</param>
+        /// <returns>The active window or null if there is none or if this space does not contain it.</returns>
+        internal BaseWindow FindActiveWindow(WindowSpaceValues valueObject)
+        {
+            return valueObject.HasActiveWindow
+                ? windows.FirstOrDefault(window => window.Title == valueObject.ActiveWindowTitle)
+                : null;
         }
 
         /// <summary>
@@ -196,34 +190,44 @@ namespace SEE.UI.Window
         /// <summary>
         /// Represents the values of a window space necessary to re-create its content.
         /// Used for serialization when sending a <see cref="WindowSpace"/> over the network.
+        /// Windows that cannot be shared are not contained.
         /// </summary>
         [Serializable]
         public struct WindowSpaceValues
         {
             /// <summary>
             /// Whether this window space contains an active window.
-            /// An empty window space has no active window.
+            /// An empty window space has no active window. The same is true
+            /// if the active window cannot be shared.
             /// </summary>
             [field: SerializeField]
             public bool HasActiveWindow { get; private set; }
 
             /// <summary>
-            /// Generated value object of the active window in this space.
+            /// Title of the active window in this space.
             /// Only valid if <see cref="HasActiveWindow"/> is true.
             /// </summary>
             [field: SerializeField]
-            public WindowValues ActiveWindow { get; private set; }
+            public string ActiveWindowTitle { get; private set; }
 
             /// <summary>
-            /// A list of generated value objects for each window in this space.
+            /// The windows in this space in the form in which they are sent over the network.
             /// </summary>
-            [field: SerializeField]
-            public List<WindowValues> Windows { get; private set; }
+            [SerializeField]
+            private List<SharedWindow> sharedWindows;
+
+            /// <summary>
+            /// A list of value objects for each window in this space.
+            /// Received windows of an unknown kind are left out.
+            /// </summary>
+            /// <remarks>The value objects are deserialized anew each time this property is read.</remarks>
+            public List<WindowValues> Windows
+                => sharedWindows.Select(window => window.ToWindowValues()).Where(values => values != null).ToList();
 
             /// <summary>
             /// Creates a new <see cref="WindowSpaceValues"/> object from the
             /// given parameters.
-            /// Creates a value object for every window in the space.
+            /// Creates a value object for every window in the space that can be shared.
             /// </summary>
             /// <param name="windows">
             /// The windows belonging to this space.
@@ -233,9 +237,21 @@ namespace SEE.UI.Window
             /// </param>
             internal WindowSpaceValues(IEnumerable<BaseWindow> windows, BaseWindow activeWindow)
             {
-                HasActiveWindow = activeWindow != null;
-                ActiveWindow = HasActiveWindow ? activeWindow.ToValueObject() : null;
-                Windows = windows.Select(window => window.ToValueObject()).ToList();
+                HasActiveWindow = false;
+                ActiveWindowTitle = null;
+                sharedWindows = new List<SharedWindow>();
+                foreach (BaseWindow window in windows)
+                {
+                    if (SharedWindow.From(window) is { } sharedWindow)
+                    {
+                        sharedWindows.Add(sharedWindow);
+                        if (window == activeWindow)
+                        {
+                            HasActiveWindow = true;
+                            ActiveWindowTitle = window.Title;
+                        }
+                    }
+                }
             }
         }
 
