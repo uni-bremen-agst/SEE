@@ -1,6 +1,7 @@
 using Dissonance;
 using Dissonance.Audio.Capture;
 using Dissonance.Config;
+using Dissonance.Networking;
 using System;
 using System.Linq;
 using UnityEngine;
@@ -28,6 +29,11 @@ namespace SEE.UserSettings
     [Serializable]
     internal static class VoiceChat
     {
+        /// <summary>
+        /// The Dissonance network component suspended before Netcode shutdown, if any.
+        /// </summary>
+        private static Behaviour suspendedNetwork;
+
         /// <summary>
         /// Whether Dissonance applies its noise suppression. Enabling after disabling selects High.
         /// </summary>
@@ -172,6 +178,33 @@ namespace SEE.UserSettings
                 default:
                     throw new NotImplementedException($"Unhanded voice chat option {voiceChatSystem}.");
             }
+        }
+
+        /// <summary>
+        /// Stops the active Dissonance network session before Netcode releases its messaging infrastructure.
+        /// Remembers the disabled component so it can be restored when a new network session starts.
+        /// </summary>
+        internal static void SuspendNetwork()
+        {
+            DissonanceComms comms = UnityEngine.Object.FindAnyObjectByType<DissonanceComms>();
+            if (comms != null && comms.GetComponent<ICommsNetwork>() is Behaviour network && network.isActiveAndEnabled)
+            {
+                suspendedNetwork = network;
+                network.enabled = false;
+            }
+        }
+
+        /// <summary>
+        /// Re-enables the previously suspended Dissonance network component if it survived shutdown.
+        /// Leaves components that were already disabled before shutdown unchanged.
+        /// </summary>
+        internal static void ResumeNetwork()
+        {
+            if (suspendedNetwork != null)
+            {
+                suspendedNetwork.enabled = true;
+            }
+            suspendedNetwork = null;
         }
 
         /// <summary>

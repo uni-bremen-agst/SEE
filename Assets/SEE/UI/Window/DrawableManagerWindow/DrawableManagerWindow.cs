@@ -174,12 +174,12 @@ namespace SEE.UI.Window.DrawableManagerWindow
         }
 
         /// <summary>
-        /// Responds to an event.
+        /// Responds to an event. Ignores removal of surfaces that never completed initialization.
         /// </summary>
         /// <param name="value">The event.</param>
         public void OnNext(ChangeEvent value)
         {
-            switch(value)
+            switch (value)
             {
                 case DescriptionChangeEvent:
                     Rebuild(contextMenu.Filter.GetFilteredSurfaces());
@@ -188,44 +188,51 @@ namespace SEE.UI.Window.DrawableManagerWindow
                     if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject), out GameObject item))
                     {
                         Transform foreground = item.transform.Find("Foreground");
-                        TextMeshProUGUI colorMesh = foreground.Find("ColorBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
+                        TextMeshProUGUI colorMesh =
+                            foreground.Find("ColorBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
                         colorMesh.color = e.Surface.Color;
                     }
                     break;
                 case LightingChangeEvent e:
-                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject), out GameObject itemObj))
+                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject),
+                        out GameObject itemObj))
                     {
                         Transform foreground = itemObj.transform.Find("Foreground");
-                        TextMeshProUGUI lightMesh = foreground.Find("LightingBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
+                        TextMeshProUGUI lightMesh =
+                            foreground.Find("LightingBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
                         lightMesh.color = GetLightColor(e.Surface.Lighting);
 
                         if (e.Surface.Lighting && !contextMenu.Filter.IncludeHaveLighting
-                        || !e.Surface.Lighting && !contextMenu.Filter.IncludeHaveNoLighting)
+                            || !e.Surface.Lighting && !contextMenu.Filter.IncludeHaveNoLighting)
                         {
                             RemoveItem(itemObj);
                         }
                     }
                     break;
                 case VisibilityChangeEvent e:
-                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject), out GameObject itemV))
+                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject),
+                        out GameObject itemV))
                     {
                         Transform foreground = itemV.transform.Find("Foreground");
-                        TextMeshProUGUI visibilityMesh = foreground.Find("VisibilityBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
+                        TextMeshProUGUI visibilityMesh =
+                            foreground.Find("VisibilityBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
                         visibilityMesh.text = GetVisibilityText(e.Surface.Visibility);
                         visibilityMesh.color = GetVisibilityColor(e.Surface.Visibility);
 
                         if (e.Surface.Visibility && !contextMenu.Filter.IncludeIsVisible
-                        || !e.Surface.Visibility && !contextMenu.Filter.IncludeIsInvisibile)
+                            || !e.Surface.Visibility && !contextMenu.Filter.IncludeIsInvisibile)
                         {
                             RemoveItem(itemV);
                         }
                     }
                     break;
                 case PageChangeEvent e:
-                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject), out GameObject itemP))
+                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject),
+                        out GameObject itemP))
                     {
                         Transform foreground = itemP.transform.Find("Foreground");
-                        TextMeshProUGUI pageMesh = foreground.Find("PageBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
+                        TextMeshProUGUI pageMesh =
+                            foreground.Find("PageBtn").gameObject.GetComponentInChildren<TextMeshProUGUI>();
                         pageMesh.text = e.Surface.CurrentPage.ToString();
                     }
                     break;
@@ -243,8 +250,9 @@ namespace SEE.UI.Window.DrawableManagerWindow
                         Rebuild();
                     }
                     break;
-                case RemoveSurfaceEvent e:
-                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject), out GameObject toDelete))
+                case RemoveSurfaceEvent e when e.Surface.InitFinishIndicator && e.Surface.CurrentObject != null:
+                    if (surfaceItems.TryGetValue(GameFinder.GetUniqueID(e.Surface.CurrentObject),
+                        out GameObject toDelete))
                     {
                         RemoveItem(toDelete);
                     }
@@ -253,16 +261,21 @@ namespace SEE.UI.Window.DrawableManagerWindow
         }
 
         /// <summary>
-        /// Waits for the complete instantiation of a <see cref="DrawableSurface"> before adding the surface to the window.
+        /// Waits for the complete instantiation of a <see cref="DrawableSurface"/> before adding it to the window.
         /// This prevents incorrect display and other resulting errors.
+        /// Stops waiting if initialization is aborted or the window is destroyed.
         /// </summary>
         /// <param name="surface">The surface to be displayed.</param>
-        /// <returns>Nothing, it waits until the surface is instantiated.</returns>
+        /// <returns>A task that completes when the surface is added or the wait is abandoned.</returns>
         private async UniTask WaitForInitAsync(DrawableSurface surface)
         {
-            while (!surface.InitFinishIndicator)
+            while (this != null && !surface.InitFinishIndicator && !surface.InitializationAborted)
             {
                 await UniTask.Yield();
+            }
+            if (this == null || !surface.InitFinishIndicator || surface.CurrentObject == null)
+            {
+                return;
             }
             if (!subscriptions.Contains(surface.Subscribe(this)))
             {

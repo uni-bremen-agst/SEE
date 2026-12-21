@@ -62,11 +62,12 @@ namespace SEE.UI
         }
 
         /// <summary>
-        /// Restores the configuration and constructs the startup menu.
+        /// Restores the configuration and constructs the startup menu unless the server has already started.
         /// </summary>
         private void Start()
         {
-            if (NetworkManager.Singleton.IsServer)
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager != null && networkManager.IsServer)
             {
                 return;
             }

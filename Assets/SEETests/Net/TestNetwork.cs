@@ -27,12 +27,12 @@ namespace SEE.Net
             Assert.That(NetworkManager.Singleton, Is.Null, "This test requires an inactive network.");
             Network network = new();
             int callbacks = 0;
-            LogAssert.Expect(LogType.Exception, new Regex("NullReferenceException"));
+            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: There is no network manager"));
             Network.CallBack completed = (success, message) =>
             {
                 callbacks++;
                 Assert.That(success, Is.False);
-                Assert.That(message, Is.Not.Empty);
+                Assert.That(message, Is.EqualTo("There is no network manager available."));
             };
             switch (mode)
             {

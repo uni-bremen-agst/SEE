@@ -31,18 +31,23 @@ namespace SEE.Game.Drawable
         }
 
         /// <summary>
-        /// Instantiates the surface asynchronously.
-        /// This is necessary because for objects added during runtime, some properties,
-        /// such as the name, are adjusted later.
+        /// Initializes the surface after its final name has been assigned.
+        /// Stops initialization if the GameObject is destroyed while waiting.
         /// </summary>
         /// <param name="surface">The depending surface for the instantiation.</param>
-        /// <returns>Nothing, it waits until the created <paramref name="surface"/> is properly instantiated.</returns>
+        /// <returns>A task that completes initialization or stops when the surface is destroyed.</returns>
         private async UniTaskVoid InitAsync(GameObject surface)
         {
-            while (GameFinder.GetUniqueID(surface).Contains("Clone"))
+            while (surface != null && GameFinder.GetUniqueID(surface).Contains("Clone"))
             {
                 await UniTask.Yield();
             }
+            if (surface == null)
+            {
+                InitializationAborted = true;
+                return;
+            }
+
             DrawableConfig config = DrawableConfigManager.GetDrawableConfig(surface);
             description = config.Description;
             lighting = config.Lighting;
@@ -57,6 +62,11 @@ namespace SEE.Game.Drawable
         /// Indicator of whether the instantiation is complete.
         /// </summary>
         private bool initFinishIndicator;
+
+        /// <summary>
+        /// Whether initialization stopped because the surface was destroyed before it was ready.
+        /// </summary>
+        internal bool InitializationAborted { get; private set; }
 
         /// <summary>
         /// Property for the indicator of the instantiation.

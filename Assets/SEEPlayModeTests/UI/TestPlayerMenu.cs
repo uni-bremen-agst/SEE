@@ -736,14 +736,10 @@ namespace SEE.UI
                 Assert.That(SEEInput.KeyboardShortcutsEnabled, Is.False);
 
                 // The network is not running, so broadcasting the deletion only logs an error.
-                if (!Network.ActionNetworkInst.IsValueCreated)
-                {
-                    LogAssert.Expect(LogType.Error, new Regex("There is no game object named Server"));
-                }
-                else if (Network.ActionNetworkInst.Value != null)
-                {
-                    LogAssert.Expect(LogType.Error, "Rpc methods can only be invoked after starting the NetworkManager!");
-                }
+                Assert.That(Network.ActionNetworkInst == null || !Network.ActionNetworkInst.IsSpawned, Is.True,
+                    "This test requires an inactive action network.");
+                LogAssert.Expect(LogType.Error,
+                    "There is no spawned ActionNetwork available. The action cannot be broadcast.\n");
 
                 InvokeHistoryShortcut(undo: true);
 

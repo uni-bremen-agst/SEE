@@ -85,6 +85,11 @@ namespace SEE.Net
         private HashSet<GameObject> originalPersistentRoots;
 
         /// <summary>
+        /// Whether the fixture starts a dedicated server instead of a host.
+        /// </summary>
+        protected virtual bool StartAsDedicatedServer => false;
+
+        /// <summary>
         /// Prevents backend sync from clearing the multiplayer cache and isolates the host's network actions.
         /// </summary>
         [OneTimeSetUp]
@@ -134,9 +139,10 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Opens the start scene, presses the host action, and waits for the world.
+        /// Opens the start scene, starts the selected network role and waits for the world.
+        /// Hosts are started through the opening menu, dedicated servers through the network configuration.
         /// </summary>
-        /// <returns>An enumerator that waits for the menu and the scene transition.</returns>
+        /// <returns>An enumerator that waits for the menu, network startup and scene transition.</returns>
         [UnitySetUp]
         public IEnumerator SetUp()
         {
@@ -148,7 +154,8 @@ namespace SEE.Net
             Object.Destroy(sceneProbe);
             temporaryConfigPath = Path.GetTempFileName();
 
-            // Hide legacy preferences until the menu has initialized to avoid changing the window or migrating user data.
+            // Hide legacy preferences until the menu has initialized to avoid changing the window or
+            // migrating user data.
             Dictionary<string, int> displayPreferences = new();
             OpeningMenuView menu = null;
             try
@@ -189,22 +196,58 @@ namespace SEE.Net
 
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(startScene), "The start scene did not load.");
             Assert.That(menu != null && menu.IsReady, Is.True, "The main menu did not finish loading.");
-            Assert.That(networkManager != null, Is.True, $"There is no {nameof(NetworkManager)} in scene {startScene}.");
+            Assert.That(networkManager != null, Is.True,
+                        $"There is no {nameof(NetworkManager)} in scene {startScene}.");
 
-            PressButton(hostNavigationPath);
-            yield return null;
-            Assert.That(Network.ServerId, Is.Null.Or.Empty, "A backend identity was supplied before hosting.");
-            Assert.That(UserSetting.Instance.Network.BackendServerAPI, Is.Empty, "The host must start offline.");
-            PressButton(hostButtonPath);
+            bool dedicatedServer = StartAsDedicatedServer;
+            bool? serverStarted = null;
+            string serverMessage = null;
+            if (!dedicatedServer)
+            {
+                PressButton(hostNavigationPath);
+                yield return null;
+            }
+            Assert.That(Network.ServerId, Is.Null.Or.Empty, "A backend identity was supplied before startup.");
+            Assert.That(UserSetting.Instance.Network.BackendServerAPI, Is.Empty, "The network must start offline.");
+
+            if (dedicatedServer)
+            {
+                // Release the menu preview because dedicated servers bypass the regular menu startup.
+                menu.SetVisible(false);
+                UserSetting.Instance.InputType = PlayerInputType.DesktopPlayer;
+                UserSetting.Instance.Network.StartServer((success, message) =>
+                {
+                    serverStarted = success;
+                    serverMessage = message;
+                });
+            }
+            else
+            {
+                PressButton(hostButtonPath);
+            }
 
             float worldDeadline = Time.realtimeSinceStartup + 30f;
-            while ((SceneManager.GetActiveScene().name != worldScene || networkManager.LocalClient.PlayerObject == null)
-                   && Time.realtimeSinceStartup < worldDeadline)
+            while (Time.realtimeSinceStartup < worldDeadline && serverStarted != false
+                   && (SceneManager.GetActiveScene().name != worldScene || networkManager == null
+                       || !networkManager.IsServer || networkManager.IsClient == dedicatedServer
+                       || !networkManager.IsListening || networkManager.ShutdownInProgress
+                       || (dedicatedServer ? serverStarted != true : networkManager.LocalClient.PlayerObject == null)))
             {
                 yield return null;
             }
 
-            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(worldScene), "Hosting did not load the game scene.");
+            if (dedicatedServer)
+            {
+                Assert.That(serverStarted, Is.True, serverMessage);
+            }
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(worldScene), "The game scene did not load.");
+            Assert.That(networkManager != null, Is.True, "The NetworkManager was destroyed during startup.");
+            Assert.That(networkManager.IsServer, Is.True, "The server did not start.");
+            Assert.That(networkManager.IsClient, Is.EqualTo(!dedicatedServer), "Unexpected local client state.");
+            Assert.That(networkManager.IsHost, Is.EqualTo(!dedicatedServer), "Unexpected network role.");
+            Assert.That(networkManager.IsListening, Is.True, "The network is not listening.");
+            Assert.That(networkManager.ShutdownInProgress, Is.False, "The network is shutting down.");
+
             yield return WaitForWorldInitialization();
         }
 
@@ -238,7 +281,9 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Shuts down the network, unloads the test scene, and removes the temporary settings file.
+        /// Shuts down the network, unloads the test scene and releases test-owned persistent objects.
+        /// Keeps the network manager and user settings available until scene unloading has completed.
+        /// Removes the temporary settings file.
         /// </summary>
         /// <returns>An enumerator that waits for network shutdown and the empty scene.</returns>
         [UnityTearDown]
@@ -261,30 +306,32 @@ namespace SEE.Net
                         yield return null;
                     }
 
-                    shutdownCompleted = networkManager == null || !networkManager.ShutdownInProgress;
+                    shutdownCompleted = networkManager == null || (!networkManager.ShutdownInProgress
+                        && !networkManager.IsListening && !networkManager.IsClient && !networkManager.IsServer);
                 }
             }
             finally
             {
-                if (networkManager != null)
-                {
-                    Object.Destroy(networkManager.gameObject);
-                }
-
                 SceneManager.LoadScene(emptyScene, LoadSceneMode.Single);
             }
 
             float emptySceneDeadline = Time.realtimeSinceStartup + 30f;
-            while ((SceneManager.GetActiveScene().name != emptyScene || networkManager != null)
-                   && Time.realtimeSinceStartup < emptySceneDeadline)
+            while (SceneManager.GetActiveScene().name != emptyScene && Time.realtimeSinceStartup < emptySceneDeadline)
             {
+                yield return null;
+            }
+            yield return null;
+
+            // Scene objects must complete their destruction before the persistent network manager is destroyed.
+            if (networkManager != null)
+            {
+                Object.Destroy(networkManager.gameObject);
                 yield return null;
             }
 
             if (persistentScene.IsValid() && originalPersistentRoots != null)
             {
-                // Unload panels first so their OnDestroy callbacks still find their persistent manager.
-                // Then release services such as FACSvatar, preserving objects owned by the runner.
+                // Release services such as FACSvatar, preserving objects owned by the runner.
                 foreach (GameObject root in persistentScene.GetRootGameObjects())
                 {
                     if (root != null && !originalPersistentRoots.Contains(root))
@@ -303,7 +350,8 @@ namespace SEE.Net
 
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(emptyScene), "The test scene was not unloaded.");
             Assert.That(shutdownCompleted, Is.True, "The network did not shut down before unloading the test scene.");
-            Assert.That(networkManager == null, Is.True, "The persistent network manager was not destroyed.");
+            Assert.That(networkManager == null, Is.True, "The persistent networkManager was not destroyed.");
+            Assert.That(NetworkManager.Singleton == null, Is.True, "A NetworkManager remains after test teardown.");
         }
 
         /// <summary>

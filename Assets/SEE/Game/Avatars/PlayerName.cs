@@ -59,7 +59,8 @@ namespace SEE.Game.Avatars
         }
 
         /// <summary>
-        /// Removes the player's name from the server's registry when its object despawns.
+        /// Called by Unity Netcode when the network object is despawned. Removes the player's name
+        /// from the server-side name map without sending an RPC.
         /// </summary>
         /// <remarks><see cref="NetworkBehaviour.OnNetworkDespawn"/> is invoked on each
         /// <see cref="NetworkBehaviour"/> associated with a <see cref="NetworkObject"/>
@@ -71,7 +72,6 @@ namespace SEE.Game.Avatars
             {
                 PlayerNameMap.RemovePlayerName(NetworkObjectId);
             }
-
             base.OnNetworkDespawn();
         }
 

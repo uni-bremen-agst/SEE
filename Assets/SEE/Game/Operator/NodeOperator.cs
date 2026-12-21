@@ -4,14 +4,14 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Assertions;
-using SEE.Graphs;
-using SEE.Game.City;
+using SEE.Controls.Interactables;
 using SEE.Extensions;
+using SEE.Game.City;
 using SEE.GraphElementRefs;
+using SEE.Graphs;
+using SEE.Graphs.Reflexion;
 using SEE.Layout;
 using SEE.SceneManipulation;
-using SEE.Graphs.Reflexion;
-using SEE.Controls.Interactables;
 
 namespace SEE.Game.Operator
 {
@@ -622,6 +622,7 @@ namespace SEE.Game.Operator
             }
         }
 
+        /// <inheritdoc/>
         protected override Tween[] BlinkAction(int count, float duration)
         {
             // If we're interrupting another blinking, we need to make sure the color still has the correct value.
@@ -632,11 +633,16 @@ namespace SEE.Game.Operator
 
             material.color = Color.TargetValue;
 
-            if (count > 0)
+            if (count > 0 || (count == -1 && duration > 0f))
             {
+                int loops = count == -1 ? -1 : 2 * count;
                 return new Tween[]
                 {
-                    material.DOColor(Color.TargetValue.Invert(), duration / (2 * Mathf.Abs(count))).SetEase(Ease.Linear).SetLoops(2 * count, LoopType.Yoyo).Play()
+                    material.DOColor(Color.TargetValue.Invert(), duration / (2 * Mathf.Abs(count)))
+                        .SetEase(Ease.Linear)
+                        .SetLoops(loops, LoopType.Yoyo)
+                        .SetLink(gameObject)
+                        .Play()
                 };
             }
             else

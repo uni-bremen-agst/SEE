@@ -1017,12 +1017,19 @@ namespace SEE.UI.RuntimeConfigMenu
         /// Sets the interactability (<paramref name="interactable"/>) of all applicable
         /// components on the given <paramref name="obj"/>.
         /// Waits one frame to ensure all components are initialized.
+        /// Skips the update if the game object has been destroyed in the meantime.
         /// </summary>
         /// <param name="obj">The game object whose components should be updated.</param>
         /// <param name="interactable">The desired interactable state.</param>
+        /// <returns>A task that completes after updating the components or skipping a destroyed object.</returns>
         private async UniTask SetInteractableAsync(GameObject obj, bool interactable)
         {
             await UniTask.Yield();
+            if (obj == null)
+            {
+                return;
+            }
+
             const string interact = "interactable";
             foreach (Component comp in obj.GetComponents<Component>())
             {
@@ -1056,6 +1063,10 @@ namespace SEE.UI.RuntimeConfigMenu
                 HandleColor(comp);
             }
 
+            /// <summary>
+            /// Enables or disables the color gradient according to the requested interactability.
+            /// </summary>
+            /// <param name="comp">The component to check for a color gradient.</param>
             void HandleColor(Component comp)
             {
                 if (comp is UIGradient uig)

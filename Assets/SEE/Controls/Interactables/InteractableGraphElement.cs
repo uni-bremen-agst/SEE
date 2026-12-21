@@ -56,13 +56,22 @@ namespace SEE.Controls.Interactables
         }
 
         /// <summary>
-        /// Stop blinking.
+        /// Stops blinking and edge-flow animation without creating a new operator.
+        /// Disabled operators have already released their blinking animations.
         /// </summary>
         protected override void Unhighlight()
         {
-            GraphElementOperator op = gameObject.Operator();
-            op.Blink(0);
-            if (op is EdgeOperator eop)
+            if (!TryGetComponent(out GraphElementOperator op) || op == null)
+            {
+                return;
+            }
+
+            if (op.isActiveAndEnabled)
+            {
+                op.Blink(0);
+            }
+
+            if (op is EdgeOperator eop && TryGetComponent(out MeshRenderer renderer) && renderer != null)
             {
                 eop.AnimateDataFlow(false);
             }

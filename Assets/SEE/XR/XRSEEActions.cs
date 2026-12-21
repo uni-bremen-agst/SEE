@@ -140,6 +140,25 @@ namespace SEE.XR
         public static GameObject RotateObject { get; set; }
 
         /// <summary>
+        /// Consumes pending primary action input and retrieves the current local world hover target.
+        /// Input without an available target is discarded so it cannot affect another object later.
+        /// </summary>
+        /// <param name="target">The local world hover target, or null if there is no pending input or target.</param>
+        /// <returns>True if primary action input was pending and a valid target was available.</returns>
+        internal static bool TryConsumeWorldSelection(out InteractableObject target)
+        {
+            target = null;
+            if (!Selected)
+            {
+                return false;
+            }
+
+            Selected = false;
+            target = InteractableObject.HoveredObjectWithWorldFlag;
+            return target != null;
+        }
+
+        /// <summary>
         /// This method gets called, when the button for the primary actions is pressed.
         /// After the button got pressed, the desired action will be performed if all conditions are matching.
         /// </summary>

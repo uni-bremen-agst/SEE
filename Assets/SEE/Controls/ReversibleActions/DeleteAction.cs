@@ -221,11 +221,13 @@ namespace SEE.Controls.ReversibleActions
         /// Detects user interactions (mouse click, XR selection, or context menu)
         /// and transitions to the <see cref="ProgressState.Validation"/> phase
         /// once a valid deletion target has been selected.
+        /// VR input without a valid graph element as the local world hover target is discarded.
         /// </summary>
         private void HandleInputSelection()
         {
             if (UserSetting.IsDesktop && KeyBindings.IsMouseButtonDown(0)
-                && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef _) != HitGraphElement.None)
+                && Raycasting.RaycastGraphElement(out RaycastHit raycastHit, out GraphElementRef _)
+                    != HitGraphElement.None)
             {
                 // the hit object is the one to be deleted
                 hitGraphElements.Add(raycastHit.collider.gameObject);
@@ -233,12 +235,12 @@ namespace SEE.Controls.ReversibleActions
                 validationViaContextMenu = false;
                 progress = ProgressState.Validation;
             }
-            else if (UserSetting.IsVR && XRSEEActions.Selected)
+            else if (UserSetting.IsVR && XRSEEActions.TryConsumeWorldSelection(out InteractableObject target)
+                && (target.gameObject.HasNodeRef() || target.gameObject.HasEdgeRef()))
             {
                 // the hit object is the one to be deleted
-                hitGraphElements.Add(InteractableObject.HoveredObjectWithWorldFlag.gameObject);
-                hitGraphElementIDs.Add(InteractableObject.HoveredObjectWithWorldFlag.gameObject.name);
-                XRSEEActions.Selected = false;
+                hitGraphElements.Add(target.gameObject);
+                hitGraphElementIDs.Add(target.gameObject.name);
                 validationViaContextMenu = false;
                 progress = ProgressState.Validation;
             }

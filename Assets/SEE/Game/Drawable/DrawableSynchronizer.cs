@@ -1,7 +1,8 @@
-﻿using SEE.Game.Drawable.Configurations;
-using SEE.Net.Actions.Drawable;
-using System.Collections;
+﻿using System.Collections.Generic;
 using UnityEngine;
+using SEE.Game.Drawable.Configurations;
+using SEE.Net.Actions;
+using SEE.Net.Actions.Drawable;
 
 namespace SEE.Game.Drawable
 {
@@ -12,60 +13,56 @@ namespace SEE.Game.Drawable
     public static class DrawableSynchronizer
     {
         /// <summary>
-        /// First, the order in layers is synchronized over the network.
-        /// Then, the non-existing drawables are provided as sticky notes.
-        /// (It can only be sticky notes since only sticky notes can be spawned during runtime).
-        /// Finally, for each drawable, the corresponding DrawableType objects are synchronized.
-        ///
-        /// Note: The issue here is that the synchronizer is always executed when a new player joins,
-        /// and synchronization is performed for all players.
-        /// This can lead to delays, especially when there are many images in the game world.
+        /// Synchronizes the global layer order and the state of all active drawable surfaces with a joining client.
+        /// Each surface is restored before its final page state is applied.
         /// </summary>
+        /// <param name="client">The ID of the joining client.</param>
         public static void Synchronize(ulong client)
         {
             ulong[] clients = { client };
             new SynchronizeCurrentOrderInLayer(ValueHolder.MaxOrderInLayer).Execute(clients);
 
-            ArrayList drawables = new(GameObject.FindGameObjectsWithTag(Tags.Drawable));
-            foreach (GameObject drawable in drawables)
+            foreach (GameObject drawable in GameObject.FindGameObjectsWithTag(Tags.Drawable))
             {
-                if (GameFinder.GetDrawableSurfaceParentName(drawable).Contains(ValueHolder.StickyNotePrefix))
+                foreach (AbstractNetAction action in CreateSurfaceActions(drawable))
                 {
-                    new StickyNoteSpawnNetAction(DrawableConfigManager.GetDrawableConfig(drawable)).Execute(clients);
-                }
-
-                if (GameFinder.GetAttachedObjectsObject(drawable) != null)
-                {
-                    string drawableParent = GameFinder.GetDrawableSurfaceParentName(drawable);
-                    Transform[] allChildren = GameFinder.GetAttachedObjectsObject(drawable)
-                        .GetComponentsInChildren<Transform>();
-
-                    foreach (Transform childTransform in allChildren)
-                    {
-                        GameObject child = childTransform.gameObject;
-
-                        switch (child.tag)
-                        {
-                            case Tags.Line:
-                                new DrawNetAction(drawable.name, drawableParent,
-                                    LineConf.GetLine(child)).Execute(clients);
-                                break;
-                            case Tags.DText:
-                                new WriteTextNetAction(drawable.name, drawableParent,
-                                    TextConf.GetText(child)).Execute(clients);
-                                break;
-                            case Tags.Image:
-                                new AddImageNetAction(drawable.name, drawableParent,
-                                    ImageConf.GetImageConf(child)).Execute(clients);
-                                break;
-                            case Tags.MindMapNode:
-                                new MindMapCreateNodeNetAction(drawable.name, drawableParent,
-                                    MindMapNodeConf.GetNodeConf(child)).Execute(clients);
-                                break;
-                        }
-                    }
+                    action.Execute(clients);
                 }
             }
+        }
+
+        /// <summary>
+        /// Creates the actions required to restore a drawable surface, including objects on inactive pages.
+        /// Mind Map nodes are restored in hierarchy order. The final action applies the source page state.
+        /// </summary>
+        /// <param name="drawable">The initialized drawable surface to synchronize.</param>
+        /// <returns>The ordered network actions for the surface and its contents.</returns>
+        internal static IEnumerable<AbstractNetAction> CreateSurfaceActions(GameObject drawable)
+        {
+            DrawableConfig config = DrawableConfigManager.GetDrawableConfig(drawable);
+            if (GameFinder.IsStickyNote(drawable))
+            {
+                yield return new StickyNoteSpawnNetAction(config);
+            }
+
+            foreach (LineConf line in config.LineConfigs)
+            {
+                yield return new DrawNetAction(config.ID, config.ParentID, line);
+            }
+            foreach (TextConf text in config.TextConfigs)
+            {
+                yield return new WriteTextNetAction(config.ID, config.ParentID, text);
+            }
+            foreach (ImageConf image in config.ImageConfigs)
+            {
+                yield return new AddImageNetAction(config.ID, config.ParentID, image);
+            }
+            foreach (MindMapNodeConf node in config.MindMapNodeConfigs)
+            {
+                yield return new MindMapCreateNodeNetAction(config.ID, config.ParentID, node);
+            }
+
+            yield return new SynchronizeSurface(config, true);
         }
     }
 }

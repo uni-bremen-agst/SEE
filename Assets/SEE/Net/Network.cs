@@ -17,6 +17,7 @@ using SEE.Game.City;
 using SEE.Graphs.Config;
 using SEE.Tools.OpenTelemetry;
 using SEE.UI.Notification;
+using SEE.UserSettings;
 using SEE.Utils;
 
 /// <summary>
@@ -32,8 +33,9 @@ namespace SEE.Net
     {
         /// <summary>
         /// The <see cref="ActionNetwork"/> instance for communication between the clients and the server.
+        /// Set when the network object is spawned and cleared when it is despawned.
         /// </summary>
-        public static Lazy<ActionNetwork> ActionNetworkInst { get; private set; } = new(InitActionNetworkInst);
+        public static ActionNetwork ActionNetworkInst { get; internal set; }
 
         /// <summary>
         /// Called on Unity's main thread whenever a new network session is about to start,
@@ -48,20 +50,16 @@ namespace SEE.Net
         public static event Action OnSessionStarting;
 
         /// <summary>
-        /// Called on Unity's main thread once a network session has ended locally, whatever
-        /// the reason: this instance was shut down, the connection to the server was lost,
-        /// the server stopped, or the application quits. It is called once per session,
-        /// also for a host, which stops both as a server and as a client.
+        /// Called on Unity's main thread when a local network session has ended or a startup attempt has failed.
+        /// Called once per session attempt, including a host that stops both as a server and as a client.
         /// </summary>
-        /// <remarks>Like <see cref="OnSessionStarting"/>, this allows other parts of SEE to
-        /// drop their per-session state, and exceptions of subscribers are handled the same way.
-        /// It is called from within the shutdown of the <see cref="NetworkManager"/>, so
-        /// subscribers must not use the network anymore.</remarks>
+        /// <remarks>Like <see cref="OnSessionStarting"/>, this allows other parts of SEE to drop their per-session
+        /// state, and exceptions of subscribers are handled the same way. Subscribers must not use the network
+        /// anymore when this event is raised.</remarks>
         public static event Action OnSessionEnded;
 
         /// <summary>
-        /// True from the start of a session (see <see cref="OnSessionStarting"/>) until its
-        /// end has been reported (see <see cref="OnSessionEnded"/>).
+        /// True from the start notification of a network session attempt until its end has been reported.
         /// </summary>
         private static bool sessionRunning;
 
@@ -83,7 +81,7 @@ namespace SEE.Net
         /// then "http://localhost:8080" is returned.</example>
         public string BackendDomain
         {
-           get
+            get
             {
                 Uri uri = new(BackendServerAPI);
                 return uri.GetLeftPart(UriPartial.Authority);
@@ -110,7 +108,6 @@ namespace SEE.Net
                 }
                 UnityTransport netTransport = GetNetworkTransport();
                 netTransport.ConnectionData.Port = (ushort)value;
-
             }
             get
             {
@@ -126,9 +123,14 @@ namespace SEE.Net
         public string RoomPassword = "";
 
         /// <summary>
-        /// Used to tell the caller whether the routine has been completed.
+        /// The pending callback receiving the result of the current startup attempt.
         /// </summary>
         private CallBack callbackToMenu = null;
+
+        /// <summary>
+        /// The network manager on which this instance has registered its session callbacks.
+        /// </summary>
+        private NetworkManager registeredNetworkManager;
 
         /// <summary>
         /// Identifies the current startup attempt so cancelled continuations cannot start a session.
@@ -141,7 +143,7 @@ namespace SEE.Net
         /// in the editor or in game play because <see cref="NetworkManager.Singleton"/> is
         /// available only during run-time.
         /// </summary>
-        /// <returns>Underlying <see cref="UNetTransport"/> of the <see cref="NetworkManager"/>.</returns>
+        /// <returns>Underlying <see cref="UnityTransport"/> of the <see cref="NetworkManager"/>.</returns>
         private static UnityTransport GetNetworkTransport()
         {
             NetworkManager networkManager = GetNetworkManager();
@@ -159,7 +161,7 @@ namespace SEE.Net
         /// </summary>
         /// <returns>The <see cref="NetworkManager"/>.</returns>
         /// <remarks>This method works both in the editor and at runtime. In the editor,
-        /// a NetworkManager is retrieved from a game object. It that fails, an exception
+        /// a NetworkManager is retrieved from a game object. If that fails, an exception
         /// is thrown.</remarks>
         private static NetworkManager GetNetworkManager()
         {
@@ -168,7 +170,8 @@ namespace SEE.Net
             GameObject networkManagerGO = GameObject.Find(metworkManagerName);
             if (networkManagerGO == null)
             {
-                throw new Exception($"The scene currently opened in the editor does not have a game object {metworkManagerName}.");
+                throw new Exception(
+                    $"The scene currently opened in the editor does not have a game object {metworkManagerName}.");
             }
             if (networkManagerGO.TryGetComponentOrLog(out NetworkManager result))
             {
@@ -176,7 +179,9 @@ namespace SEE.Net
             }
             else
             {
-                throw new Exception($"The game object {metworkManagerName} in the scene currently opened in the editor does not have a component {nameof(NetworkManager)}.");
+                throw new Exception(
+                    $"The game object {metworkManagerName} in the scene currently opened in the editor "
+                    + $"does not have a component {nameof(NetworkManager)}.");
             }
 #else
             // NetworkManager.Singleton is available only during run-time.
@@ -239,7 +244,7 @@ namespace SEE.Net
 #if UNITY_EDITOR
 
         /// <summary>
-        /// Name of the Inspector foldout group for the logging setttings.
+        /// Name of the Inspector foldout group for the logging settings.
         /// </summary>
         private const string loggingFoldoutGroup = "Logging";
 
@@ -265,7 +270,7 @@ namespace SEE.Net
             && (NetworkManager.Singleton.IsHost || NetworkManager.Singleton.IsServer);
 
         /// <summary>
-        /// Stores every executed Action to be synced with new connecting clients
+        /// Stores every executed Action to be synced with new connecting clients.
         /// </summary>
         public static List<string> NetworkActionList = new();
 
@@ -294,11 +299,11 @@ namespace SEE.Net
         /// </summary>
         private const string backendAPIVariableName = "SEE_BACKEND_API";
         /// <summary>
-        /// Name of the command-line argument containing the the server id (<see cref="ServerId"/>).
+        /// Name of the command-line argument containing the server id (<see cref="ServerId"/>).
         /// </summary>
         private const string serverIdArgumentName = "--id";
         /// <summary>
-        /// Name of the environment variable containing the the server id (<see cref="ServerId"/>).
+        /// Name of the environment variable containing the server id (<see cref="ServerId"/>).
         /// </summary>
         private const string serverIdVariableName = "SEE_SERVER_ID";
         /// <summary>
@@ -316,7 +321,6 @@ namespace SEE.Net
         /// </summary>
         public void SetUp()
         {
-            NetworkManager.Singleton.OnServerStarted += OnServerStarted;
             NetworkManager.Singleton.NetworkConfig.ConnectionApproval = true;
             CollectEnvironmentVariables();
 #if UNITY_EDITOR
@@ -342,7 +346,8 @@ namespace SEE.Net
                 }
                 catch (FormatException _)
                 {
-                    Debug.LogWarning($"Server port passed via {portVariableName} environment variable is not a valid number.");
+                    Debug.LogWarning(
+                        $"Server port passed via {portVariableName} environment variable is not a valid number.");
                 }
             }
 
@@ -379,10 +384,10 @@ namespace SEE.Net
 
             bool launchAsServer = false;
 
-            // Commented out because it logs the plaintext password!
-            Debug.Log($"Parsing {arguments.Length} command-line parameters.\n"); //:\n{string.Join("; ", arguments)}");
+            // Do not log the arguments themselves because they may contain the plaintext password.
+            Debug.Log($"Parsing {arguments.Length} command-line parameters.\n");
 
-            // Check command line arguments
+            // Check command line arguments.
             // The first element in the array contains the file name of the executing program.
             // If the file name is not available, the first element is equal to String.Empty.
             for (int i = 1; i < arguments.Length; i++)
@@ -393,25 +398,25 @@ namespace SEE.Net
                         Debug.Log($"Found {portArgumentName} as parameter {i}.\n");
                         CheckArgumentValue(arguments, i, portArgumentName);
                         ServerPort = Int32.Parse(arguments[i + 1]);
-                        i++; // skip one parameter
+                        i++;
                         break;
                     case passwordArgumentName:
                         Debug.Log($"Found {passwordArgumentName} as parameter {i}.\n");
                         CheckArgumentValue(arguments, i, passwordArgumentName);
                         RoomPassword = arguments[i + 1];
-                        i++; // skip one parameter
+                        i++;
                         break;
                     case domainArgumentName:
                         Debug.Log($"Found {domainArgumentName} as parameter {i}.\n");
                         CheckArgumentValue(arguments, i, domainArgumentName);
                         BackendServerAPI = arguments[i + 1];
-                        i++; // skip one parameter
+                        i++;
                         break;
                     case serverIdArgumentName:
                         Debug.Log($"Found {serverIdArgumentName} as parameter {i}.\n");
                         CheckArgumentValue(arguments, i, serverIdArgumentName);
                         ServerId = arguments[i + 1];
-                        i++; // skip one parameter
+                        i++;
                         break;
                     case launchAsServerArgumentName:
                         Debug.Log($"Found {launchAsServerArgumentName} as parameter {i}.\n");
@@ -443,6 +448,13 @@ namespace SEE.Net
 
             return;
 
+            /// <summary>
+            /// Checks whether a command-line argument has a non-empty value.
+            /// </summary>
+            /// <param name="arguments">The command-line arguments.</param>
+            /// <param name="i">The index of the argument requiring a value.</param>
+            /// <param name="argument">The name of the argument requiring a value.</param>
+            /// <exception cref="ArgumentException">The argument value is missing.</exception>
             static void CheckArgumentValue(string[] arguments, int i, string argument)
             {
                 if (i + 1 >= arguments.Length)
@@ -457,34 +469,24 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Yields the <see cref="ActionNetwork"/> component attached to the Server game object.
-        /// </summary>
-        private static ActionNetwork InitActionNetworkInst()
-        {
-            const string serverName = "Server";
-            GameObject server = GameObject.Find(serverName);
-            if (server != null)
-            {
-                server.TryGetComponentOrLog(out ActionNetwork serverNetwork);
-                return serverNetwork;
-            }
-            else
-            {
-                Debug.LogError($"There is no game object named {serverName} in the scene.\n");
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// Broadcasts a serialized action.
+        /// Broadcasts a serialized action using the currently spawned <see cref="ActionNetwork"/> instance.
+        /// Logs an error and does not broadcast if no spawned instance is available.
         /// </summary>
         /// <param name="serializedAction">Serialized action to be broadcast.</param>
-        /// <param name="recipients">List of recipients to broadcast to. Will broadcast to all clients if this is null or omitted.</param>
+        /// <param name="recipients">List of recipients to broadcast to. Will broadcast to all clients
+        /// if this is null or omitted.</param>
         public static void BroadcastAction(String serializedAction, ulong[] recipients = null)
         {
+            ActionNetwork actionNetwork = ActionNetworkInst;
+            if (actionNetwork == null || !actionNetwork.IsSpawned)
+            {
+                Debug.LogError("There is no spawned ActionNetwork available. The action cannot be broadcast.\n");
+                return;
+            }
+
             if (serializedAction.Length < MaxPacketSize)
             {
-                ActionNetworkInst.Value?.BroadcastActionServerRpc(serializedAction, recipients);
+                actionNetwork.BroadcastActionServerRpc(serializedAction, recipients);
             }
             else
             {
@@ -492,7 +494,7 @@ namespace SEE.Net
                 string id = Guid.NewGuid().ToString();
                 for (int i = 0; i < fragmentData.Count; i++)
                 {
-                    ActionNetworkInst.Value?.BroadcastActionServerRpc(id, fragmentData.Count, i, fragmentData[i], recipients);
+                    actionNetwork.BroadcastActionServerRpc(id, fragmentData.Count, i, fragmentData[i], recipients);
                 }
             }
         }
@@ -529,10 +531,11 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Initializes the game.
+        /// Initializes the game and restores the Dissonance network component suspended during the previous shutdown.
         /// </summary>
         private void InitializeGame()
         {
+            VoiceChat.ResumeNetwork();
             if (NetworkManager.Singleton.IsHost && NetworkManager.Singleton.IsClient)
             {
                 TracingHelperService.Initialize(SEE.UserSettings.UserSetting.Instance.Player.PlayerName);
@@ -541,7 +544,8 @@ namespace SEE.Net
 
             if (HostServer)
             {
-                foreach (AbstractSEECity city in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(FindObjectsSortMode.None))
+                foreach (AbstractSEECity city in UnityEngine.Object.FindObjectsByType<AbstractSEECity>(
+                    FindObjectsSortMode.None))
                 {
                     if (city is SEECity seeCity)
                     {
@@ -556,13 +560,69 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Shuts down the server and the clients.
-        /// This method is called only when this component is destroyed, which
-        /// may be at the very end of the game.
+        /// Registers the callbacks needed for the next network session.
         /// </summary>
-        private void OnDestroy()
+        /// <param name="networkManager">The network manager starting the session.</param>
+        private void RegisterNetworkCallbacks(NetworkManager networkManager)
         {
+            UnregisterNetworkCallbacks();
+            registeredNetworkManager = networkManager;
+            networkManager.OnServerStarted += OnServerStarted;
+            networkManager.OnPreShutdown += VoiceChat.SuspendNetwork;
+            networkManager.OnClientStopped += OnNetworkStopped;
+            networkManager.OnServerStopped += OnNetworkStopped;
+            NetworkManager.OnDestroying += OnNetworkManagerDestroying;
+        }
+
+        /// <summary>
+        /// Unregisters this instance's network and scene callbacks from the manager that registered them.
+        /// </summary>
+        private void UnregisterNetworkCallbacks()
+        {
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            NetworkManager.OnDestroying -= OnNetworkManagerDestroying;
+            if (!ReferenceEquals(registeredNetworkManager, null))
+            {
+                registeredNetworkManager.OnServerStarted -= OnServerStarted;
+                registeredNetworkManager.OnPreShutdown -= VoiceChat.SuspendNetwork;
+                registeredNetworkManager.OnClientConnectedCallback -= OnClientConnectedCallbackForServer;
+                registeredNetworkManager.OnClientDisconnectCallback -= OnClientDisconnectCallbackForServer;
+                registeredNetworkManager.OnClientConnectedCallback -= OnClientConnectedCallback;
+                registeredNetworkManager.OnClientDisconnectCallback -= OnClientDisconnectCallback;
+                registeredNetworkManager.OnClientStopped -= OnNetworkStopped;
+                registeredNetworkManager.OnServerStopped -= OnNetworkStopped;
+                if (registeredNetworkManager.ConnectionApprovalCallback == ApprovalCheck)
+                {
+                    registeredNetworkManager.ConnectionApprovalCallback = null;
+                }
+            }
+            registeredNetworkManager = null;
+        }
+
+        /// <summary>
+        /// Releases the session callbacks, reports the session end and deletes networking logging files.
+        /// </summary>
+        /// <param name="wasHost">Whether the stopped network session was running in host mode.</param>
+        private void OnNetworkStopped(bool wasHost)
+        {
+            // Both stop events are raised after shutdown. Unregistering both also avoids duplicate host cleanup.
+            UnregisterNetworkCallbacks();
+            OnLocalNetworkStopped(wasHost);
             DeleteNetworkLoggingFiles();
+        }
+
+        /// <summary>
+        /// Releases remaining callbacks and reports the session end if the registered network manager is destroyed.
+        /// </summary>
+        /// <param name="networkManager">The network manager being destroyed.</param>
+        private void OnNetworkManagerDestroying(NetworkManager networkManager)
+        {
+            if (ReferenceEquals(registeredNetworkManager, networkManager))
+            {
+                UnregisterNetworkCallbacks();
+                OnLocalNetworkStopped(false);
+                DeleteNetworkLoggingFiles();
+            }
         }
 
         /// <summary>
@@ -576,7 +636,8 @@ namespace SEE.Net
             foreach (FileInfo fileInfo in directoryInfo.GetFiles())
             {
                 string fileName = fileInfo.Name;
-                string[] prefixes = {
+                string[] prefixes =
+                {
                     "CompleteIncomingItemTaskError",
                     "ConnectionKeepAlivePollError",
                     "Error",
@@ -594,7 +655,6 @@ namespace SEE.Net
                     }
                 }
             }
-            // SceneManager.sceneLoaded -= OnSceneLoaded; FIXME
         }
 
         /// <summary>
@@ -609,12 +669,13 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Loads the <see cref="GameScene"/> when the server starts.
+        /// Loads the game scene when the server starts and registers the scene unload callback.
         /// </summary>
         /// <exception cref="CannotStartServer">Netcode rejected the scene load.</exception>
         private void OnServerStarted()
         {
-            SceneEventProgressStatus status = NetworkManager.Singleton.SceneManager.LoadScene(GameScene, LoadSceneMode.Single);
+            SceneEventProgressStatus status =
+                registeredNetworkManager.SceneManager.LoadScene(GameScene, LoadSceneMode.Single);
             if (status != SceneEventProgressStatus.Started)
             {
                 gameSceneLoadError = $"Could not load game scene '{GameScene}' ({status}).";
@@ -627,10 +688,10 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Unregisters itself from <see cref="SceneManager.sceneLoaded"/>.
-        /// Note: This method is assumed to be called when the new scene is fully unloaded.
+        /// Logs the unloaded scene and unregisters itself from <see cref="SceneManager.sceneUnloaded"/>
+        /// when the game scene is unloaded.
         /// </summary>
-        /// <param name="scene">Scene that was loaded.</param>
+        /// <param name="scene">Scene that was unloaded.</param>
         private void OnSceneUnloaded(Scene scene)
         {
             Debug.Log($"Unloaded scene {scene.name}.\n");
@@ -638,7 +699,6 @@ namespace SEE.Net
             {
                 SceneManager.sceneUnloaded -= OnSceneUnloaded;
                 DeleteNetworkLoggingFiles();
-                // Destroyer.Destroy(Instance);
             }
         }
 
@@ -651,33 +711,53 @@ namespace SEE.Net
         public delegate void CallBack(bool success, string message);
 
         /// <summary>
-        /// Starts a server process.
-        ///
+        /// Starts a dedicated server process without local player input.
         /// This method starts an asynchronous operation and returns immediately.
-        /// The <paramref name="callBack"/> reports the startup result.
         /// </summary>
-        /// <param name="callBack">A callback to be called when done; its parameter will be true
-        /// in case of success or otherwise false.</param>
+        /// <param name="callBack">The callback receiving the startup result.</param>
         public void StartServer(CallBack callBack) => StartServerAsync(callBack, false).Forget();
 
         /// <summary>
         /// Callback called when a client has connected to the server.
-        /// Emits a user message.
+        /// Displays a notification on the host and logs the connection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
         private void OnClientConnectedCallbackForServer(ulong client)
         {
-            ShowNotification.Info("Connection", $"Client {client} has connected.");
+            if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
+            {
+                ShowNotification.Info("Connection", $"Client {client} has connected.");
+            }
+            else
+            {
+                Debug.Log($"Connection: Client {client} has connected.\n");
+            }
         }
 
         /// <summary>
         /// Callback called when a client has disconnected from the server.
-        /// Emits a user message.
+        /// Releases the client's grabs, hovers, and selections in the active network session.
+        /// Displays a notification on the host and logs the disconnection on a dedicated server.
         /// </summary>
         /// <param name="client">The ID of the client.</param>
         private void OnClientDisconnectCallbackForServer(ulong client)
         {
-            ShowNotification.Info("Connection", $"Client {client} has disconnected.");
+            ActionNetwork actionNetwork = ActionNetworkInst;
+            if (actionNetwork != null)
+            {
+                actionNetwork.ReleaseClientGrabs(client);
+                actionNetwork.ReleaseClientHovers(client);
+                actionNetwork.ReleaseClientSelections(client);
+            }
+
+            if (registeredNetworkManager != null && registeredNetworkManager.IsHost)
+            {
+                ShowNotification.Info("Connection", $"Client {client} has disconnected.");
+            }
+            else
+            {
+                Debug.Log($"Connection: Client {client} has disconnected.\n");
+            }
         }
 
         /// <summary>
@@ -687,16 +767,14 @@ namespace SEE.Net
 
         /// <summary>
         /// Starts a host process, i.e., a server and a local client.
-        ///
         /// This method starts an asynchronous operation and returns immediately.
-        /// The <paramref name="callBack"/> reports the startup result.
         /// </summary>
-        /// <param name="callBack">A callback to be called when done; its parameter will be true
-        /// in case of success or otherwise false.</param>
+        /// <param name="callBack">The callback receiving the startup result.</param>
         public void StartHost(CallBack callBack) => StartServerAsync(callBack, true).Forget();
 
         /// <summary>
-        /// Starts a host or dedicated server and reports failures from the entire preparation sequence.
+        /// Starts a host or dedicated server after the previous session has ended.
+        /// Reports startup failures and restores the previous input type if a dedicated server fails to start.
         /// </summary>
         /// <param name="callBack">The optional callback receiving the startup result.</param>
         /// <param name="host">Whether to start a local client together with the server.</param>
@@ -706,6 +784,8 @@ namespace SEE.Net
             int attempt = ++startupVersion;
             callbackToMenu = callBack;
             NetworkManager manager = NetworkManager.Singleton;
+            UserSetting settings = null;
+            PlayerInputType previousInputType = default;
             string message;
             try
             {
@@ -719,11 +799,24 @@ namespace SEE.Net
                 manager = NetworkManager.Singleton;
                 UnityTransport transport = GetNetworkTransport();
                 transport.ConnectionData.ServerListenAddress = HostListenAddress;
-                string listenAddress = $"{HostListenAddress}:{ServerPort} (UDP)";
+                string listenAddress = $"{transport.ConnectionData.ServerListenAddress}:{ServerPort} (UDP)";
                 Debug.Log($"{(host ? "Host" : "Server")} is starting to listen at {listenAddress}...\n");
                 gameSceneLoadError = null;
-                manager.ConnectionApprovalCallback = ApprovalCheck;
+                RegisterNetworkCallbacks(manager);
                 NotifySessionStarting();
+                if (attempt != startupVersion)
+                {
+                    return;
+                }
+
+                if (!host)
+                {
+                    settings = UserSetting.Instance;
+                    previousInputType = settings.InputType;
+                    settings.InputType = PlayerInputType.None;
+                }
+
+                manager.ConnectionApprovalCallback = ApprovalCheck;
                 if (!(host ? manager.StartHost() : manager.StartServer()))
                 {
                     throw new CannotStartServer(gameSceneLoadError ?? $"Could not start at {listenAddress}.");
@@ -740,31 +833,37 @@ namespace SEE.Net
             {
                 if (attempt == startupVersion)
                 {
+                    if (settings != null && (manager == null || !manager.IsServer))
+                    {
+                        settings.InputType = previousInputType;
+                    }
                     FailStartup(manager, exception.Message);
                     Debug.LogException(exception);
                 }
                 return;
             }
 
-            CompleteStartup(true, message);
+            if (attempt == startupVersion)
+            {
+                CompleteStartup(true, message);
+            }
         }
 
         /// <summary>
         /// Checks whether a specific client is authorized to establish a connection to the server.
         /// The client sends the server a request with a password to join the room,
-        /// the server sends a corresponding response depending on whether the sent password matches
-        /// the set password.
+        /// and the server approves or rejects the connection depending on whether the passwords match.
         /// </summary>
         /// <param name="request">Contains the UTF-8 encoded password.</param>
         /// <param name="response">Receives the server's approval or rejection.</param>
-        private void ApprovalCheck(NetworkManager.ConnectionApprovalRequest request,
-                                   NetworkManager.ConnectionApprovalResponse response)
+        private void ApprovalCheck(
+            NetworkManager.ConnectionApprovalRequest request,
+            NetworkManager.ConnectionApprovalResponse response)
         {
             if (RoomPassword == Encoding.UTF8.GetString(request.Payload))
             {
                 Debug.Log($"Client {request.ClientNetworkId} has sent correct room password.\n");
                 response.Approved = true;
-
             }
             else
             {
@@ -775,24 +874,23 @@ namespace SEE.Net
         }
 
         /// <summary>
-        /// Removes the reference to the callback used to send the client back to the main menu
-        /// because the connection was successfully established.
+        /// Reports a successful client connection and initializes tracing for the local player.
         /// </summary>
         /// <param name="_">The unused connection ID.</param>
         private void OnClientConnectedCallback(ulong _)
         {
-            NetworkManager.Singleton.OnClientConnectedCallback -= OnClientConnectedCallback;
+            registeredNetworkManager.OnClientConnectedCallback -= OnClientConnectedCallback;
             CompleteStartup(true, $"You are connected to {ServerAddress}.");
             TracingHelperService.Initialize(SEE.UserSettings.UserSetting.Instance.Player.PlayerName);
         }
 
         /// <summary>
-        /// Releases the client handlers and reports a disconnect during startup.
+        /// Releases the client handlers, reports a disconnect during startup, and shuts down client tracing.
         /// </summary>
         /// <param name="_">The unused connection ID.</param>
         private void OnClientDisconnectCallback(ulong _)
         {
-            NetworkManager manager = NetworkManager.Singleton;
+            NetworkManager manager = registeredNetworkManager;
             RemoveClientCallbacks(manager);
             if (callbackToMenu != null)
             {
@@ -808,7 +906,7 @@ namespace SEE.Net
         /// <summary>
         /// Detaches the handlers belonging to the current client session.
         /// </summary>
-        /// <param name="manager">The network manager that owns the connection.</param>
+        /// <param name="manager">The network manager that owns the connection, or null if unavailable.</param>
         private void RemoveClientCallbacks(NetworkManager manager)
         {
             if (manager == null)
@@ -833,12 +931,9 @@ namespace SEE.Net
 
         /// <summary>
         /// Starts a client.
-        ///
         /// This method starts an asynchronous operation and returns immediately.
-        /// The <paramref name="callBack"/> reports the startup result.
         /// </summary>
-        /// <param name="callBack">A callback to be called when done; its parameter will be true
-        /// in case of success or otherwise false.</param>
+        /// <param name="callBack">The callback receiving the connection result.</param>
         public void StartClient(CallBack callBack) => StartClientAsync(callBack).Forget();
 
         /// <summary>
@@ -860,12 +955,19 @@ namespace SEE.Net
                 {
                     return;
                 }
+
                 manager = NetworkManager.Singleton;
                 Debug.Log($"Client is trying to connect to server {ServerAddress}...\n");
                 manager.NetworkConfig.ConnectionData = Encoding.UTF8.GetBytes(RoomPassword);
+                RegisterNetworkCallbacks(manager);
                 manager.OnClientConnectedCallback += OnClientConnectedCallback;
                 manager.OnClientDisconnectCallback += OnClientDisconnectCallback;
                 NotifySessionStarting();
+                if (attempt != startupVersion)
+                {
+                    return;
+                }
+
                 if (manager.StartClient())
                 {
                     InitializeGame();
@@ -897,17 +999,25 @@ namespace SEE.Net
 
         /// <summary>
         /// Stops a failed or cancelled startup and reports its result even if shutdown itself fails.
+        /// Reports the session end directly if no stop event will be raised.
         /// </summary>
         /// <param name="manager">The owning network manager, or null if preparation failed earlier.</param>
         /// <param name="message">The failure message shown by the startup menu.</param>
         private void FailStartup(NetworkManager manager, string message)
         {
-            RemoveClientCallbacks(manager);
+            CallBack completion = callbackToMenu;
+            callbackToMenu = null;
             try
             {
+                RemoveClientCallbacks(manager);
                 if (manager != null && (manager.IsClient || manager.IsServer) && !manager.ShutdownInProgress)
                 {
+                    bool wasClient = manager.IsClient && !manager.IsServer;
                     manager.Shutdown();
+                    if (wasClient)
+                    {
+                        TracingHelperService.Shutdown(false);
+                    }
                 }
             }
             catch (Exception exception)
@@ -916,65 +1026,68 @@ namespace SEE.Net
             }
             finally
             {
-                CompleteStartup(false, message);
+                if (!ReferenceEquals(registeredNetworkManager, null)
+                    && ReferenceEquals(registeredNetworkManager, manager)
+                    && (manager == null || (!manager.IsListening && !manager.ShutdownInProgress)))
+                {
+                    UnregisterNetworkCallbacks();
+                    OnLocalNetworkStopped(false);
+                }
+                completion?.Invoke(false, message);
             }
         }
 
         /// <summary>
         /// Waits until a running or already stopping network session has shut down.
-        ///
-        /// This method is awaited during startup in <see cref="StartHost(CallBack)"/>,
-        /// <see cref="StartServer(CallBack)"/>, and <see cref="StartClient(CallBack)"/>.
+        /// Deletes networking logging files after shutdown.
         /// </summary>
         /// <returns>A task completing after shutdown and logging cleanup.</returns>
+        /// <exception cref="InvalidOperationException">The network manager is unavailable or replaced.</exception>
         private async UniTask ShutdownNetworkAsync()
         {
-            // In case we are connected, we will first disconnect.
-            if ((NetworkManager.Singleton.IsClient || NetworkManager.Singleton.IsServer)
-                && !NetworkManager.Singleton.ShutdownInProgress)
+            NetworkManager networkManager = NetworkManager.Singleton;
+            if (networkManager == null)
             {
-                Debug.Log("Network is shutting down...\n");
-
-                // NetworkManager.Singleton.Shutdown() can be called by clients, server, and host.
-                // It will take of the necessary shutdown actions required for these respective
-                // roles.
-                NetworkManager.Singleton.Shutdown();
-
-                // The shutdown is not immediate. We will need to wait until this process has
-                // finished, i.e., until NetworkManager.Singleton.ShutdownInProgress becomes false.
+                throw new InvalidOperationException("There is no network manager available.");
             }
 
-            await UniTask.WaitUntil(() => !NetworkManager.Singleton.ShutdownInProgress);
+            if (!networkManager.ShutdownInProgress && (networkManager.IsClient || networkManager.IsServer))
+            {
+                Debug.Log("Network is shutting down...\n");
+                bool wasClient = networkManager.IsClient && !networkManager.IsServer;
+                networkManager.Shutdown();
+                if (wasClient)
+                {
+                    TracingHelperService.Shutdown(false);
+                }
+            }
+
+            if (networkManager.ShutdownInProgress)
+            {
+                await UniTask.WaitUntil(() => networkManager == null || !networkManager.ShutdownInProgress);
+            }
+            if (networkManager == null || networkManager != NetworkManager.Singleton)
+            {
+                throw new InvalidOperationException("The network manager was destroyed or replaced during shutdown.");
+            }
 
             DeleteNetworkLoggingFiles();
             Debug.Log("Network is shut down.\n");
         }
 
         /// <summary>
-        /// Notifies every subscriber of <see cref="OnSessionStarting"/> and starts watching
-        /// for the end of the session (see <see cref="OnSessionEnded"/>).
+        /// Marks the start of a session attempt and notifies every subscriber of <see cref="OnSessionStarting"/>.
+        /// The network lifecycle callbacks are managed separately by <see cref="RegisterNetworkCallbacks"/>.
         /// </summary>
         internal static void NotifySessionStarting()
         {
-            ActionNetworkInst = new(InitActionNetworkInst);
-            Notify(OnSessionStarting, nameof(OnSessionStarting));
-
-            NetworkManager networkManager = NetworkManager.Singleton;
-            if (networkManager != null)
-            {
-                // Removing first makes sure the handlers are registered only once,
-                // however many sessions are started.
-                networkManager.OnClientStopped -= OnLocalNetworkStopped;
-                networkManager.OnClientStopped += OnLocalNetworkStopped;
-                networkManager.OnServerStopped -= OnLocalNetworkStopped;
-                networkManager.OnServerStopped += OnLocalNetworkStopped;
-            }
             sessionRunning = true;
+            Notify(OnSessionStarting, nameof(OnSessionStarting));
         }
 
         /// <summary>
-        /// Called by the <see cref="NetworkManager"/> when the local client or server has
-        /// stopped. Notifies every subscriber of <see cref="OnSessionEnded"/> once per session.
+        /// Notifies every subscriber of <see cref="OnSessionEnded"/> once per session attempt.
+        /// Called on local network shutdown or when startup or manager destruction requires fallback cleanup.
         /// </summary>
         /// <param name="_">Whether the stopped client was also a server, or vice versa; not used.</param>
         internal static void OnLocalNetworkStopped(bool _)
@@ -1142,6 +1255,6 @@ namespace SEE.Net
             }
         }
 
-#endregion
+        #endregion
     }
 }

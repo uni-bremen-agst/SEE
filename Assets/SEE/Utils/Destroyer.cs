@@ -1,5 +1,6 @@
-﻿using SEE.Extensions;
-using UnityEngine;
+﻿using UnityEngine;
+using SEE.Controls.Interactables;
+using SEE.Extensions;
 using SEE.GraphElementRefs;
 
 namespace SEE.Utils
@@ -91,12 +92,22 @@ namespace SEE.Utils
         /// <summary>
         /// Destroys given <paramref name="object"/> using <see cref="UnityEngine.Object.Destroy(Object)"/>
         /// when in play mode or <see cref="UnityEngine.Object.DestroyImmediate(Object)"/> when in editor mode.
+        /// Marks interactable components before destruction so that replacements can register in the same frame.
         /// </summary>
         /// <param name="object">Object to be destroyed.</param>
         public static void Destroy(Object @object)
         {
             if (@object != null)
             {
+                if (@object is InteractableObject interactable)
+                {
+                    interactable.MarkForDestruction();
+                }
+                else if (@object is GameObject gameObject && gameObject.TryGetComponent(out InteractableObject target))
+                {
+                    target.MarkForDestruction();
+                }
+
                 // We must use DestroyImmediate when we are in the editor mode.
                 if (Application.isPlaying)
                 {
