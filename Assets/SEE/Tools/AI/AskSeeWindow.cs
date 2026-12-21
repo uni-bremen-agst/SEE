@@ -134,8 +134,20 @@ namespace SEE.Tools.AI
         /// <summary>One-line status under the buttons.</summary>
         private string status = "Ask anything about the code.";
 
-        /// <summary>Whether the box is shown in its large size.</summary>
-        private bool large;
+        /// <summary>
+        /// The size of the box chosen by the user with the resize grip. The box is shown smaller
+        /// if the screen is too small for it (see <see cref="AskSeeWindowLayout.KeepOnScreen"/>).
+        /// </summary>
+        private Vector2 size = AskSeeWindowLayout.DefaultSize;
+
+        /// <summary>Whether the user is dragging the resize grip.</summary>
+        private bool resizing;
+
+        /// <summary>
+        /// While <see cref="resizing"/>: the size of the box minus the mouse position, both taken
+        /// when the drag started (see <see cref="AskSeeWindowLayout.Resize"/>).
+        /// </summary>
+        private Vector2 resizeGrabOffset;
 
         /// <summary>Whether the question field should get the keyboard focus at the next repaint.</summary>
         private bool focusQuestion;
@@ -181,7 +193,7 @@ namespace SEE.Tools.AI
         private readonly List<string> recentErrors = new();
 
         /// <summary>Position and size of the box.</summary>
-        private Rect windowRect = new(20, 20, 620, 200);
+        private Rect windowRect = new(new Vector2(20, 20), AskSeeWindowLayout.DefaultSize);
 
         /// <summary>Scroll position of the answer area.</summary>
         private Vector2 scroll;
@@ -230,6 +242,9 @@ namespace SEE.Tools.AI
         /// <summary>Style of the small Copy buttons below the answers.</summary>
         private GUIStyle smallButtonStyle;
 
+        /// <summary>Texture of the dots of the resize grip.</summary>
+        private Texture2D gripTexture;
+
         /// <summary>Solid-color textures for the styles; Unity's default skin is see-through.</summary>
         private readonly List<Texture2D> textures = new();
 
@@ -267,16 +282,21 @@ namespace SEE.Tools.AI
         }
 
         /// <summary>
-        /// Whether the box is open and the mouse is over it. SEE then treats the mouse as being
-        /// over its UI, so a click on the box does not also select a game node behind it, and the
-        /// mouse wheel scrolls the answers instead of zooming the city.
+        /// Whether the box is open and the mouse is over it, or the box is being resized. SEE
+        /// then treats the mouse as being over its UI, so a click on the box does not also select
+        /// a game node behind it, the mouse wheel scrolls the answers instead of zooming the city,
+        /// and dragging the resize grip beyond the box does not move the camera.
         /// </summary>
-        /// <returns>True if the mouse is over the open box.</returns>
+        /// <returns>True if the mouse is over the open box or the box is being resized.</returns>
         private bool IsMouseOverBox()
         {
             if (!open)
             {
                 return false;
+            }
+            if (resizing)
+            {
+                return true;
             }
             // Input uses a bottom-left origin, OnGUI a top-left one.
             Vector2 mouse = SEEInput.MousePosition;
@@ -318,6 +338,12 @@ namespace SEE.Tools.AI
         internal void Close()
         {
             open = false;
+            if (resizing)
+            {
+                // The grip must not keep the mouse after the box is closed while it is dragged.
+                GUIUtility.hotControl = 0;
+                resizing = false;
+            }
             SEEInput.KeyboardShortcutsEnabled = true;
             GUI.FocusControl(null);
         }
@@ -782,12 +808,72 @@ namespace SEE.Tools.AI
                 return;
             }
             CreateStyles();
-            windowRect.width = Mathf.Min(large ? 1000 : 620, Screen.width - 40);
-            // GUILayout.Window only grows to fit its content; starting small every frame lets it
-            // also shrink, e.g. after switching back from the large size.
-            windowRect.height = 50;
+            // The box gets the size chosen with the resize grip, but stays on the screen, e.g.
+            // after it was dragged by its title beyond an edge or the screen got smaller. The
+            // chosen size is kept, so the box grows back when the screen gets larger again.
+            windowRect = AskSeeWindowLayout.KeepOnScreen(new Rect(windowRect.position, size), ScreenSize);
             windowRect = GUILayout.Window(GetInstanceID(), windowRect, DrawWindowWithCursor,
-                                          $"Ask SEE   ({OpenKeyName()} opens · Enter asks · Esc closes)", windowStyle);
+                                          $"Ask SEE   ({OpenKeyName()} opens · Enter asks · Esc closes)", windowStyle,
+                                          GUILayout.Width(windowRect.width), GUILayout.Height(windowRect.height));
+        }
+
+        /// <summary>The size of the screen in GUI coordinates.</summary>
+        private static Vector2 ScreenSize => new(Screen.width, Screen.height);
+
+        /// <summary>
+        /// Lets the user resize the box by dragging the grip in its bottom-right corner. Must be
+        /// called inside the window function before any other control, so that a click on the grip
+        /// neither reaches the answers below it nor moves the box (<see cref="GUI.DragWindow()"/>).
+        /// The grip keeps the mouse while it is dragged, also beyond the box.
+        /// </summary>
+        /// <param name="current">The event being handled.</param>
+        private void HandleResizeGrip(Event current)
+        {
+            int controlID = GUIUtility.GetControlID(FocusType.Passive);
+            // Inside the window function, positions are relative to the box's top-left corner.
+            Rect grip = AskSeeWindowLayout.GripRect(windowRect.size);
+            switch (current.GetTypeForControl(controlID))
+            {
+                case EventType.MouseDown when current.button == 0 && grip.Contains(current.mousePosition):
+                    GUIUtility.hotControl = controlID;
+                    resizing = true;
+                    resizeGrabOffset = windowRect.size - current.mousePosition;
+                    current.Use();
+                    break;
+
+                case EventType.MouseDrag when GUIUtility.hotControl == controlID:
+                    size = AskSeeWindowLayout.Resize(windowRect.position, current.mousePosition, resizeGrabOffset, ScreenSize);
+                    current.Use();
+                    break;
+
+                case EventType.MouseUp when GUIUtility.hotControl == controlID:
+                    GUIUtility.hotControl = 0;
+                    resizing = false;
+                    current.Use();
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Draws the resize grip: six dots in a triangle in the bottom-right corner of the box.
+        /// Must be called inside the window function after all other controls, so the grip is
+        /// drawn on top of them (e.g. of the scroll bar of the answers).
+        /// </summary>
+        /// <param name="current">The event being handled.</param>
+        private void DrawResizeGrip(Event current)
+        {
+            if (current.type != EventType.Repaint)
+            {
+                return;
+            }
+            Rect grip = AskSeeWindowLayout.GripRect(windowRect.size);
+            for (int row = 0; row < 3; row++)
+            {
+                for (int column = 2 - row; column < 3; column++)
+                {
+                    GUI.DrawTexture(new Rect(grip.x + 2 + 4 * column, grip.y + 2 + 4 * row, 2, 2), gripTexture);
+                }
+            }
         }
 
         /// <summary>
@@ -818,6 +904,7 @@ namespace SEE.Tools.AI
         private void DrawWindow()
         {
             Event current = Event.current;
+            HandleResizeGrip(current);
             if (current.type is EventType.ValidateCommand or EventType.ExecuteCommand)
             {
                 HandleEditCommand(current);
@@ -912,10 +999,6 @@ namespace SEE.Tools.AI
                 CopyToClipboard(lastAnswer);
             }
             GUI.enabled = true;
-            if (GUILayout.Button(large ? "Smaller" : "Larger", buttonStyle, GUILayout.ExpandWidth(false)))
-            {
-                large = !large;
-            }
             GUILayout.EndHorizontal();
 
             if (!CommandServerRunning)
@@ -927,9 +1010,8 @@ namespace SEE.Tools.AI
 
             if (conversation.Count > 0)
             {
-                float maxHeight = Screen.height * (large ? 0.75f : 0.45f);
-                scroll = GUILayout.BeginScrollView(scroll, GUILayout.MinHeight(large ? maxHeight : 80),
-                                                   GUILayout.MaxHeight(maxHeight));
+                // The answers fill the rest of the box, whose size the user chooses.
+                scroll = GUILayout.BeginScrollView(scroll, GUILayout.ExpandHeight(true));
                 foreach (Exchange exchange in conversation)
                 {
                     if (exchange.Question.Length > 0)
@@ -966,7 +1048,13 @@ namespace SEE.Tools.AI
                 }
                 GUILayout.EndScrollView();
             }
+            else
+            {
+                // Keeps the controls at the top of the box.
+                GUILayout.FlexibleSpace();
+            }
 
+            DrawResizeGrip(current);
             GUI.DragWindow();
         }
 
@@ -1120,6 +1208,8 @@ namespace SEE.Tools.AI
 
             errorAnswerStyle = new(answerStyle);
             SetBackground(errorAnswerStyle, new(0.25f, 0.14f, 0.12f), new(1f, 0.75f, 0.6f));
+
+            gripTexture = Solid(new(0.6f, 0.64f, 0.7f));
 
             /// <summary>
             /// Gives all states of <paramref name="style"/> the same background and text color,
