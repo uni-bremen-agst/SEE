@@ -108,6 +108,37 @@ namespace SEE.VCS
         }
 
         /// <summary>
+        /// Branches whose tip is an ancestor of the default branch, or its tip, are left
+        /// out and counted in the summary, unless they are asked for. A branch squashed
+        /// into the default branch is not detected.
+        /// </summary>
+        [Test]
+        public void MergedBranchesAreLeftOutUnlessAskedFor()
+        {
+            repository.Write("A.cs", Lines(5));
+            Commit baseCommit = repository.CommitStaged("Base");
+            Commit merged = Branch("merged", baseCommit, "B.cs");
+            // Its change reaches the default branch, but by another commit.
+            Branch("squashed", baseCommit, "C.cs");
+            Commit master = Branch("master", merged, () => repository.Write("C.cs", "added on squashed\n"));
+            repo.Refs.Add("refs/remotes/origin/HEAD", "refs/remotes/origin/master");
+            repo.Refs.Add("refs/remotes/origin/new", master.Id);
+            Branch("open", baseCommit, "D.cs");
+
+            BranchConflictReport report = Analyse(allDays, new TrialMergeCache());
+            Assert.That(report.ActiveBranches,
+                        Is.EquivalentTo(new[] { "origin/master", "origin/open", "origin/squashed" }));
+            Assert.That(report.MergedLeftOut, Is.EquivalentTo(new[] { "origin/merged", "origin/new" }));
+            Assert.That(report.Pairs.Count, Is.EqualTo(3));
+            Assert.That(report.Summary("City"), Does.Contain("3 of 5 branches active"));
+            Assert.That(report.Summary("City"), Does.Contain("2 merged branches left out"));
+
+            BranchConflictReport all = Analyse(allDays, new TrialMergeCache(), includeMerged: true);
+            Assert.That(all.ActiveBranches.Count, Is.EqualTo(5));
+            Assert.That(all.MergedLeftOut, Is.Empty);
+        }
+
+        /// <summary>
         /// Only the conflicting files within the directories and the globbing of
         /// the filter are listed; conflicts elsewhere are only flagged.
         /// </summary>
@@ -224,7 +255,7 @@ namespace SEE.VCS
             List<float> reports = new();
 
             Assert.Throws<OperationCanceledException>
-                (() => BranchConflictAnalysis.Run(Configuration(), allDays, now, cache, source.Token,
+                (() => BranchConflictAnalysis.Run(Configuration(), allDays, false, now, cache, source.Token,
                                                   share =>
                                                   {
                                                       reports.Add(share);
@@ -255,7 +286,7 @@ namespace SEE.VCS
             bool moved = false;
 
             BranchConflictReport report = BranchConflictAnalysis.Run
-                (Configuration(), allDays, now, new TrialMergeCache(), CancellationToken.None,
+                (Configuration(), allDays, false, now, new TrialMergeCache(), CancellationToken.None,
                  _ =>
                  {
                      if (!moved)
@@ -292,6 +323,7 @@ namespace SEE.VCS
             string summary = Analyse(allDays, new TrialMergeCache()).Summary("City");
 
             Assert.That(summary, Does.Contain("3 of 3 branches active"));
+            Assert.That(summary, Does.Contain("0 merged branches left out"));
             Assert.That(summary, Does.Contain("3 pairs, 1 skipped (1 same commit, 0 ancestor)"));
             Assert.That(summary, Does.Contain("2 in conflict within the city"));
             Assert.That(summary, Does.Contain("0 in conflict outside it"));
@@ -315,10 +347,13 @@ namespace SEE.VCS
         /// <param name="activeDays">The age limit for a branch to be active, in days.</param>
         /// <param name="cache">The cache.</param>
         /// <param name="filter">The filter; null as for <see cref="Configuration"/>.</param>
+        /// <param name="includeMerged">Whether merged branches take part.</param>
         /// <returns>The report.</returns>
-        private BranchConflictReport Analyse(int activeDays, TrialMergeCache cache, Filter filter = null)
+        private BranchConflictReport Analyse(int activeDays, TrialMergeCache cache, Filter filter = null,
+                                             bool includeMerged = false)
         {
-            return BranchConflictAnalysis.Run(Configuration(filter), activeDays, now, cache, CancellationToken.None);
+            return BranchConflictAnalysis.Run(Configuration(filter), activeDays, includeMerged, now, cache,
+                                              CancellationToken.None);
         }
 
         /// <summary>

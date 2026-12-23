@@ -111,6 +111,14 @@ namespace SEE.VCS
         public IReadOnlyList<string> ActiveBranches { get; }
 
         /// <summary>
+        /// The names of the branches with a recent commit that were left out because
+        /// they are merged into <see cref="DefaultBranch"/> already; empty if merged
+        /// branches took part. See <see cref="ActiveBranchSelection"/> for what counts
+        /// as merged.
+        /// </summary>
+        public IReadOnlyList<string> MergedLeftOut { get; }
+
+        /// <summary>
         /// The name of the branch origin/HEAD refers to, which is active whatever
         /// the date of its last commit; null if origin/HEAD is not set or refers
         /// to a branch the city does not select.
@@ -152,15 +160,18 @@ namespace SEE.VCS
         /// <param name="elapsed">How long the analysis took.</param>
         /// <param name="tips">The SHA of the tip of every active branch, by name;
         /// null for none.</param>
+        /// <param name="mergedLeftOut">The merged branches left out; null for none.</param>
         internal BranchConflictReport(int selectedBranchCount, IReadOnlyList<string> activeBranches,
                                       string defaultBranch, int activeDays,
                                       IReadOnlyList<PairOutcome> pairs, TimeSpan elapsed,
-                                      IReadOnlyDictionary<string, string> tips = null)
+                                      IReadOnlyDictionary<string, string> tips = null,
+                                      IReadOnlyList<string> mergedLeftOut = null)
         {
             SelectedBranchCount = selectedBranchCount;
             ActiveBranches = activeBranches;
             DefaultBranch = defaultBranch;
             Tips = tips ?? new Dictionary<string, string>();
+            MergedLeftOut = mergedLeftOut ?? Array.Empty<string>();
             ActiveDays = activeDays;
             Pairs = pairs;
             Elapsed = elapsed;
@@ -189,7 +200,8 @@ namespace SEE.VCS
             string always = DefaultBranch == null ? "" : $", {DefaultBranch} always";
             return $"Trial merge of city \"{cityName}\": "
                 + $"{ActiveBranches.Count} of {SelectedBranchCount} branches active "
-                + $"(last commit within {ActiveDays} days{always}); "
+                + $"(last commit within {ActiveDays} days{always}), "
+                + $"{MergedLeftOut.Count} merged branches left out; "
                 + $"{Pairs.Count} pairs, {sameCommit + ancestor} skipped "
                 + $"({sameCommit} same commit, {ancestor} ancestor), "
                 + $"{Pairs.Count(pair => pair.HasConflicts)} in conflict within the city, "

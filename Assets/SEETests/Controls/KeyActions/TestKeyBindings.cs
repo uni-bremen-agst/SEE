@@ -53,6 +53,7 @@ namespace SEE.Controls.KeyActions
         [TestCase("ToggleFaceCamPosition", "<Keyboard>/f3")]
         [TestCase("ToggleVoiceControl", "<Keyboard>/period")]
         [TestCase("OpenSnapshotWindow", "<Keyboard>/f7")]
+        [TestCase("ToggleBranchWindow", "<Keyboard>/backslash")]
         [TestCase("BoostCameraSpeed", "<Keyboard>/leftShift")]
         [TestCase("MoveForward", "<Keyboard>/w")]
         [TestCase("MoveBackward", "<Keyboard>/s")]

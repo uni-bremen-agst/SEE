@@ -325,6 +325,22 @@ namespace SEE.Controls.KeyActions
         }
 
         /// <summary>
+        /// The user wants to toggle the visibility of the windows to choose a branch.
+        /// </summary>
+        /// <returns>True if the user requests this action and <see cref="KeyboardShortcutsEnabled"/>.</returns>
+        internal static bool ToggleBranchWindow()
+        {
+            bool result = KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.ToggleBranchWindow);
+
+            if (result)
+            {
+                TracingHelperService.Instance?.TrackKeyPress(nameof(ToggleBranchWindow));
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// The user wants to open the Ask SEE box: the key of <see cref="KeyAction.AskSee"/> was
         /// pressed without Ctrl, Alt or Shift.
         /// </summary>

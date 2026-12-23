@@ -747,6 +747,9 @@ namespace SEE.Controls.KeyActions
             // Browsing
             Register(KeyAction.TreeView, "Tree view and Search",
                      KeyActionCategory.Browsing, "Opens/closes the tree view window.");
+            Register(KeyAction.ToggleBranchWindow, "Branches",
+                     KeyActionCategory.Browsing, "Opens/closes the window to choose a branch of a branch city "
+                     + "(the key # on a German keyboard).");
             Register(KeyAction.ToggleEdges, "Toggle edges",
                      KeyActionCategory.Browsing, "Toggles the visibility of all edges of a hovered code city.");
             Register(KeyAction.Unselect, "Unselect",

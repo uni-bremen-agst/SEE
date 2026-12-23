@@ -37,8 +37,9 @@ namespace SEE.Game.City
     /// the city by <see cref="MergeConflictMarkers"/>, anew whenever the selection
     /// or <see cref="TrialMergeReport"/> changes and whenever the city has been
     /// drawn, by a redraw or a transition. The markers are local to the player.
-    /// The city as seen by that branch is the business of the other part of this
-    /// class, in BranchCityBranchView.cs.
+    /// The city as seen by that branch is the business of another part of this
+    /// class, in BranchCityBranchView.cs, and what the window for choosing a branch
+    /// in Play mode needs that of BranchCityPanel.cs.
     /// </remarks>
     public partial class BranchCity
     {
@@ -72,6 +73,49 @@ namespace SEE.Game.City
                 // come back when it is turned on again.
                 RefreshMergeConflictMarkers();
                 ApplyBranchView();
+                RefreshBranchPanel();
+            }
+        }
+
+        /// <summary>
+        /// Backing field for <see cref="ShowMergedBranches"/>.
+        /// </summary>
+        [SerializeField]
+        private bool showMergedBranches = false;
+
+        /// <summary>
+        /// Whether active branches merged into the default branch already take part in
+        /// the trial merges and can be selected. If there are trial merges, changing
+        /// it works them out anew in the background, without loading the data again.
+        /// </summary>
+        /// <remarks>
+        /// See <see cref="ActiveBranchSelection"/> for what counts as merged: a branch
+        /// merged by a squash or a rebase is not detected, and a new branch without a
+        /// commit of its own counts as merged.
+        ///
+        /// Internal rather than public, so that the menu of the settings in Play mode,
+        /// which lists every public member of a city and sends every change to the
+        /// other players, leaves it out.
+        /// </remarks>
+        [ShowInInspector,
+         Tooltip("Whether branches merged into the default branch already are listed and take part in the "
+                 + "trial merges, too. A squash or a rebase is not detected."),
+         EnableIf(nameof(EnableTrialMerge)),
+         TabGroup(VCSFoldoutGroup)]
+        internal bool ShowMergedBranches
+        {
+            get => showMergedBranches;
+            set
+            {
+                if (value != showMergedBranches)
+                {
+                    showMergedBranches = value;
+                    if (trialMergeReport != null || trialMergeCancellation != null)
+                    {
+                        StartTrialMerge();
+                    }
+                    RefreshBranchPanel();
+                }
             }
         }
 
@@ -142,9 +186,11 @@ namespace SEE.Game.City
                 string branch = SelectedBranchConflicts.IsNoBranch(value) ? null : value;
                 if (branch != selectedBranch)
                 {
+                    StopHighlight();
                     selectedBranch = branch;
                     RefreshMergeConflictMarkers();
                     StartBranchSummary();
+                    RefreshBranchPanel();
                 }
             }
         }
@@ -267,8 +313,10 @@ namespace SEE.Game.City
                 (destroyCancellationToken, Application.exitCancellationToken);
             trialMergeSpinner = LoadingSpinner.ShowDeterminate($"Trial merges of city \"{cityName}\"...",
                                                                out Action<float> reportProgress);
-            RunTrialMergeAsync(configuration, ActiveBranchDays, cityName, ++trialMergeRun,
+            trialMergeProgress = 0;
+            RunTrialMergeAsync(configuration, ActiveBranchDays, ShowMergedBranches, cityName, ++trialMergeRun,
                                reportProgress, trialMergeCancellation.Token).Forget();
+            RefreshBranchPanel();
         }
 
         /// <summary>
@@ -277,20 +325,21 @@ namespace SEE.Game.City
         /// </summary>
         /// <param name="configuration">A copy of the configuration of the repository.</param>
         /// <param name="activeDays">The value of <see cref="ActiveBranchDays"/>.</param>
+        /// <param name="includeMerged">The value of <see cref="ShowMergedBranches"/>.</param>
         /// <param name="cityName">The name of the city, for the console.</param>
         /// <param name="run">The number of this analysis; see <see cref="trialMergeRun"/>.</param>
         /// <param name="reportProgress">Reports the progress to the loading spinner.</param>
         /// <param name="token">Cancels the analysis.</param>
         /// <returns>Nothing to wait for.</returns>
-        private async UniTaskVoid RunTrialMergeAsync(GitRepository configuration, int activeDays, string cityName,
-                                                     int run, Action<float> reportProgress,
+        private async UniTaskVoid RunTrialMergeAsync(GitRepository configuration, int activeDays, bool includeMerged,
+                                                     string cityName, int run, Action<float> reportProgress,
                                                      CancellationToken token)
         {
             BranchConflictReport report = null;
             try
             {
                 report = await UniTask.RunOnThreadPool
-                    (() => BranchConflictAnalysis.Run(configuration, activeDays, DateTimeOffset.Now,
+                    (() => BranchConflictAnalysis.Run(configuration, activeDays, includeMerged, DateTimeOffset.Now,
                                                       trialMergeCache, token, ReportProgress),
                      cancellationToken: token);
             }
@@ -322,6 +371,8 @@ namespace SEE.Game.City
                 {
                     Debug.Log($"Merge-conflict markers of city \"{cityName}\": {selectedBranch} "
                               + "is no longer active and is deselected.\n");
+                    ShowNotification.Info("Branches", BranchPanelTexts.Deselected(selectedBranch, report), log: false);
+                    StopHighlight();
                     selectedBranch = null;
                 }
                 RefreshMergeConflictMarkers();
@@ -329,6 +380,7 @@ namespace SEE.Game.City
                 StartBranchSummary();
                 TrialMergeUpdated?.Invoke(report);
             }
+            RefreshBranchPanel();
 
             // Called on the thread pool; a cancelled analysis may still finish
             // its current pair, which must not move the progress shown.
@@ -337,6 +389,7 @@ namespace SEE.Game.City
                 if (!token.IsCancellationRequested)
                 {
                     ProgressBar = progress;
+                    trialMergeProgress = progress;
                     reportProgress?.Invoke(progress);
                 }
             }
@@ -359,6 +412,7 @@ namespace SEE.Game.City
             trialMergeSpinner?.Dispose();
             trialMergeSpinner = null;
             CancelBranchSummary(clearSummary: clearReport);
+            CancelAuthorCounts();
             if (clearReport)
             {
                 bool hadReport = TrialMergeReport != null;
@@ -370,6 +424,8 @@ namespace SEE.Game.City
                     TrialMergeUpdated?.Invoke(null);
                 }
             }
+            // Not by RefreshBranchPanel, which might count the authors again.
+            BranchPanelChanged?.Invoke();
         }
 
         /// <summary>
@@ -384,6 +440,7 @@ namespace SEE.Game.City
             base.InitializeAfterDrawn(updateGraphElementRefs);
             RefreshMergeConflictMarkers();
             ApplyBranchView();
+            RefreshBranchPanel();
         }
 
         /// <summary>
@@ -454,6 +511,11 @@ namespace SEE.Game.City
         private const string activeBranchDaysLabel = "ActiveBranchDays";
 
         /// <summary>
+        /// Label for serializing the <see cref="showMergedBranches"/> field.
+        /// </summary>
+        private const string showMergedBranchesLabel = "ShowMergedBranches";
+
+        /// <summary>
         /// Saves the settings of the trial merges using <paramref name="writer"/>.
         /// Called by <see cref="Save"/>.
         /// </summary>
@@ -462,6 +524,7 @@ namespace SEE.Game.City
         {
             writer.Save(enableTrialMerge, enableTrialMergeLabel);
             writer.Save(activeBranchDays, activeBranchDaysLabel);
+            writer.Save(showMergedBranches, showMergedBranchesLabel);
         }
 
         /// <summary>
@@ -486,6 +549,9 @@ namespace SEE.Game.City
                     ActiveBranchDays = days;
                 }
             }
+            // The field and not the property: restoring the settings is no reason to
+            // work out the trial merges, which loading the data will do.
+            ConfigIO.Restore(attributes, showMergedBranchesLabel, ref showMergedBranches);
         }
 
         #endregion

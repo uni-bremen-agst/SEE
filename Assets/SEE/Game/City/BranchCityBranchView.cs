@@ -103,6 +103,7 @@ namespace SEE.Game.City
                 {
                     grayOtherFiles = value;
                     ApplyBranchView();
+                    RefreshBranchPanel();
                 }
             }
         }
@@ -207,6 +208,7 @@ namespace SEE.Game.City
             branchSummary = null;
             branchSummaryText = text;
             ApplyBranchView();
+            RefreshBranchPanel();
         }
 
         /// <summary>
@@ -263,6 +265,7 @@ namespace SEE.Game.City
             branchSummaryText = summary.Details();
             Debug.Log(summary.Summary(cityName) + "\n");
             ApplyBranchView();
+            RefreshBranchPanel();
         }
 
         /// <summary>
@@ -318,6 +321,9 @@ namespace SEE.Game.City
                 // shown stays until it is there.
                 return;
             }
+            // A highlighted game node may be about to be hidden, which would leave the
+            // marker above it behind.
+            StopHighlight();
             System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
             if (!EnableTrialMerge || summary == null || summary.Branch != selectedBranch || summary.IsDefault
                 || !gameObject.IsCodeCityDrawn())
@@ -399,6 +405,7 @@ namespace SEE.Game.City
         partial void OnTransitionStarted()
         {
             transitionRunning = true;
+            StopHighlight();
             branchView.Restore();
         }
 

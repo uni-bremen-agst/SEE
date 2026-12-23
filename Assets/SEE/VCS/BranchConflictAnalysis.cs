@@ -16,7 +16,9 @@ namespace SEE.VCS
     /// yields for the configuration, save symbolic ones such as origin/HEAD,
     /// which only point at another branch. Of these, a branch is active if its
     /// last commit was made at most the given number of days ago; the branch
-    /// origin/HEAD refers to is always active, if it is selected at all.
+    /// origin/HEAD refers to is always active, if it is selected at all. Unless asked
+    /// for, active branches merged into that branch already are left out; see
+    /// <see cref="ActiveBranchSelection"/> for what counts as merged.
     ///
     /// The tips of the branches are read once, at the start, and the analysis
     /// works on those SHAs alone thereafter: no branch is looked up by its name
@@ -44,47 +46,6 @@ namespace SEE.VCS
         private const string remoteDefaultBranchReference = "refs/remotes/origin/HEAD";
 
         /// <summary>
-        /// A selected branch, as read at the start of the analysis.
-        /// </summary>
-        private readonly struct BranchTip
-        {
-            /// <summary>
-            /// The friendly name, e.g. <c>origin/master</c>.
-            /// </summary>
-            public readonly string Name;
-
-            /// <summary>
-            /// The SHA of the tip.
-            /// </summary>
-            public readonly string Sha;
-
-            /// <summary>
-            /// Whether origin/HEAD refers to this branch.
-            /// </summary>
-            public readonly bool IsDefault;
-
-            /// <summary>
-            /// When the tip was committed.
-            /// </summary>
-            public readonly DateTimeOffset When;
-
-            /// <summary>
-            /// Constructor.
-            /// </summary>
-            /// <param name="name">The friendly name.</param>
-            /// <param name="sha">The SHA of the tip.</param>
-            /// <param name="isDefault">Whether origin/HEAD refers to this branch.</param>
-            /// <param name="when">When the tip was committed.</param>
-            public BranchTip(string name, string sha, bool isDefault, DateTimeOffset when)
-            {
-                Name = name;
-                Sha = sha;
-                IsDefault = isDefault;
-                When = when;
-            }
-        }
-
-        /// <summary>
         /// Carries out the analysis described in the remarks on this class.
         /// </summary>
         /// <param name="repositoryConfig">The repository and the filter of the city:
@@ -93,6 +54,8 @@ namespace SEE.VCS
         /// changed while the analysis runs; hand over a copy if need be.</param>
         /// <param name="activeDays">How many days old the last commit of a branch may at
         /// most be for the branch to be active.</param>
+        /// <param name="includeMerged">Whether branches merged into the default branch
+        /// already take part, too.</param>
         /// <param name="now">The instant the age of a commit is measured from.</param>
         /// <param name="cache">Where outcomes are taken from and put.</param>
         /// <param name="token">Checked before each pair; the analysis stops by throwing
@@ -105,8 +68,8 @@ namespace SEE.VCS
         /// or <paramref name="cache"/> is null.</exception>
         /// <exception cref="OperationCanceledException">Thrown if <paramref name="token"/>
         /// is cancelled.</exception>
-        public static BranchConflictReport Run(GitRepository repositoryConfig, int activeDays, DateTimeOffset now,
-                                               TrialMergeCache cache, CancellationToken token,
+        public static BranchConflictReport Run(GitRepository repositoryConfig, int activeDays, bool includeMerged,
+                                               DateTimeOffset now, TrialMergeCache cache, CancellationToken token,
                                                Action<float> changePercentage = null)
         {
             if (repositoryConfig == null)
@@ -122,9 +85,10 @@ namespace SEE.VCS
             TrialMergeScope scope = new(repositoryConfig.VCSFilter);
 
             using Repository repository = new(repositoryConfig.RepositoryPath.Path);
-            IList<BranchTip> selected = Snapshot(repositoryConfig, repository);
-            DateTimeOffset oldest = now.AddDays(-activeDays);
-            List<BranchTip> active = selected.Where(branch => branch.IsDefault || branch.When >= oldest).ToList();
+            List<ActiveBranchSelection.Branch> selected = Snapshot(repositoryConfig, repository);
+            ActiveBranchSelection selection
+                = ActiveBranchSelection.Compute(selected, now.AddDays(-activeDays), includeMerged, IsAncestor);
+            IReadOnlyList<ActiveBranchSelection.Branch> active = selection.Active;
             // Looked up by SHA, so that a branch moved since the snapshot does not matter.
             Commit[] tips = active.Select(branch => repository.Lookup<Commit>(branch.Sha)).ToArray();
 
@@ -160,12 +124,23 @@ namespace SEE.VCS
                                          .Select(branch => branch.Name)
                                          .FirstOrDefault();
             Dictionary<string, string> tipShas = new(StringComparer.Ordinal);
-            foreach (BranchTip branch in active)
+            foreach (ActiveBranchSelection.Branch branch in active)
             {
                 tipShas[branch.Name] = branch.Sha;
             }
             return new BranchConflictReport(selected.Count, active.Select(branch => branch.Name).ToList(),
-                                            defaultBranch, activeDays, pairs, stopwatch.Elapsed, tipShas);
+                                            defaultBranch, activeDays, pairs, stopwatch.Elapsed, tipShas,
+                                            selection.MergedLeftOut);
+
+            // Whether the commit is an ancestor of the other or the same: their merge
+            // base is then the commit itself. Looked up by SHA, as the tips below.
+            bool IsAncestor(string sha, string otherSha)
+            {
+                token.ThrowIfCancellationRequested();
+                Commit mergeBase = repository.ObjectDatabase.FindMergeBase(repository.Lookup<Commit>(sha),
+                                                                           repository.Lookup<Commit>(otherSha));
+                return mergeBase != null && mergeBase.Sha == sha;
+            }
         }
 
         /// <summary>
@@ -175,11 +150,12 @@ namespace SEE.VCS
         /// <param name="repository">The repository the analysis works on, used to find
         /// out which branch origin/HEAD refers to.</param>
         /// <returns>The selected branches, in the order of preference of the session.</returns>
-        private static IList<BranchTip> Snapshot(GitRepository repositoryConfig, Repository repository)
+        private static List<ActiveBranchSelection.Branch> Snapshot(GitRepository repositoryConfig,
+                                                                   Repository repository)
         {
             string defaultBranch = (repository.Refs[remoteDefaultBranchReference] as SymbolicReference)?
                                        .Target?.CanonicalName;
-            List<BranchTip> result = new();
+            List<ActiveBranchSelection.Branch> result = new();
             using GitRepositorySession session = repositoryConfig.OpenGitSession();
             // A Branch must not outlive the session, so what is needed is read out here.
             foreach (Branch branch in session.RelevantBranches())
@@ -190,9 +166,9 @@ namespace SEE.VCS
                 {
                     continue;
                 }
-                result.Add(new BranchTip(branch.FriendlyName, branch.Tip.Sha,
-                                         branch.CanonicalName == defaultBranch,
-                                         branch.Tip.Committer.When));
+                result.Add(new ActiveBranchSelection.Branch(branch.FriendlyName, branch.Tip.Sha,
+                                                            branch.CanonicalName == defaultBranch,
+                                                            branch.Tip.Committer.When));
             }
             return result;
         }

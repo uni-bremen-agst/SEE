@@ -240,6 +240,10 @@
         /// </summary>
         OpenSnapshotWindow,
         /// <summary>
+        /// Opens/closes the windows to choose a branch of the branch cities.
+        /// </summary>
+        ToggleBranchWindow,
+        /// <summary>
         /// Toggles the EchoFace facial animation on/off.
         /// </summary>
         ToggleEchoFace,

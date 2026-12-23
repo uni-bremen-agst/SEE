@@ -489,6 +489,11 @@ namespace SEE.UI
                 entries.Add(new PopupMenuAction("Delete City", () => DeleteCityAsync(n.Parent).Forget(), Icons.Trash, Priority: 0));
             }
 
+            if (gameObject.ContainingCity<BranchCity>() is { } branchCity)
+            {
+                entries.Add(new PopupMenuAction("Show Branches", () => ShowBranches.Open(branchCity), Icons.Split, Priority: 0));
+            }
+
             entries.Add(new PopupMenuActionDoubleIcon("Inspect", () =>
             {
                 List<PopupMenuEntry> subMenuEntries = new()

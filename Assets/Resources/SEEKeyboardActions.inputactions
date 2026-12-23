@@ -124,6 +124,15 @@
                     "initialStateCheck": false
                 },
                 {
+                    "name": "ToggleBranchWindow",
+                    "type": "Button",
+                    "id": "5a37df35-1c9c-4e61-91b9-062d6f3f96fa",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "BoostCameraSpeed",
                     "type": "Button",
                     "id": "243eb30a-f333-410a-bc46-5895857ccf5e",
@@ -832,6 +841,17 @@
                     "processors": "",
                     "groups": "",
                     "action": "OpenSnapshotWindow",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "76daa9bf-68bd-4bce-a65b-ddeea724e1d4",
+                    "path": "<Keyboard>/backslash",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "ToggleBranchWindow",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
