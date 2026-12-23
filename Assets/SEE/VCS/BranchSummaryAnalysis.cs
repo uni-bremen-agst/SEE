@@ -74,7 +74,7 @@ namespace SEE.VCS
             {
                 return new BranchSummary(branch, tipSha, defaultBranch, tipSha, isDefault: true,
                                          aheadBy: 0, behindBy: 0, paths: null, fileCount: 0,
-                                         linesAdded: 0, linesDeleted: 0, authors: null,
+                                         linesAdded: 0, linesDeleted: 0, authors: null, authorsByFile: null,
                                          fromCache: false, stopwatch.Elapsed);
             }
 
@@ -102,7 +102,7 @@ namespace SEE.VCS
             return new BranchSummary(branch, tip.Sha, defaultBranch, mergeBase.Sha, isDefault: false,
                                      divergence.AheadBy ?? 0, divergence.BehindBy ?? 0,
                                      entry.Paths, entry.FileCount, entry.LinesAdded, entry.LinesDeleted,
-                                     entry.Authors, fromCache, stopwatch.Elapsed);
+                                     entry.Authors, entry.AuthorsByFile, fromCache, stopwatch.Elapsed);
         }
 
         /// <summary>
@@ -125,7 +125,8 @@ namespace SEE.VCS
 
         /// <summary>
         /// The changes from <paramref name="mergeBase"/> to <paramref name="tip"/>
-        /// within <paramref name="scope"/>, and the authors of the commits in between.
+        /// within <paramref name="scope"/>, and the authors of the commits in between,
+        /// of all of them and of every file of the branch.
         /// </summary>
         /// <param name="repository">The repository.</param>
         /// <param name="mergeBase">The merge base.</param>
@@ -191,15 +192,83 @@ namespace SEE.VCS
             }
 
             SortedSet<string> authors = new(StringComparer.Ordinal);
+            Dictionary<string, SortedSet<string>> authorsByFile = new(StringComparer.Ordinal);
             CommitFilter commits = new() { IncludeReachableFrom = tip, ExcludeReachableFrom = mergeBase };
             foreach (Commit commit in repository.Commits.QueryBy(commits))
             {
                 token.ThrowIfCancellationRequested();
-                authors.Add(mailmap.AuthorOf(commit.Author).ToString());
+                string author = mailmap.AuthorOf(commit.Author).ToString();
+                authors.Add(author);
+                AddAuthorOfFiles(repository, commit, author, paths, authorsByFile);
             }
 
+            Dictionary<string, IReadOnlyList<string>> authorsOfFiles = new(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, SortedSet<string>> file in authorsByFile)
+            {
+                authorsOfFiles[file.Key] = new List<string>(file.Value);
+            }
             return new BranchSummaryCache.Entry(new List<string>(paths), fileCount, linesAdded, linesDeleted,
-                                                new List<string>(authors));
+                                                new List<string>(authors), authorsOfFiles);
+        }
+
+        /// <summary>
+        /// Adds <paramref name="author"/> to the authors of every one of
+        /// <paramref name="paths"/> that <paramref name="commit"/> changes against
+        /// its parent; does nothing for a merge commit or a commit without a parent.
+        /// </summary>
+        /// <param name="repository">The repository.</param>
+        /// <param name="commit">The commit.</param>
+        /// <param name="author">Its author, after the .mailmap.</param>
+        /// <param name="paths">The files of the branch.</param>
+        /// <param name="authorsByFile">The authors of every file, added to.</param>
+        private static void AddAuthorOfFiles(Repository repository, Commit commit, string author,
+                                             SortedSet<string> paths,
+                                             Dictionary<string, SortedSet<string>> authorsByFile)
+        {
+            if (paths.Count == 0)
+            {
+                return;
+            }
+            Commit parent = null;
+            int parents = 0;
+            foreach (Commit candidate in commit.Parents)
+            {
+                parent = candidate;
+                parents++;
+            }
+            if (parents != 1)
+            {
+                return;
+            }
+            // Only the files of the branch are compared, given as explicit paths,
+            // which is much cheaper than comparing the whole trees; most of them
+            // the commit leaves alone, which must not be taken for an error. A file
+            // renamed in between is seen under the names it has at the merge base
+            // and at the tip only.
+            ExplicitPathsOptions explicitPaths = new() { ShouldFailOnUnmatchedPath = false };
+            foreach (TreeEntryChanges change in repository.Diff.Compare<TreeChanges>
+                         (parent.Tree, commit.Tree, paths, explicitPaths))
+            {
+                AddAuthor(change.Path);
+                if (change.OldPath != change.Path)
+                {
+                    AddAuthor(change.OldPath);
+                }
+            }
+
+            void AddAuthor(string path)
+            {
+                if (path == null || !paths.Contains(path))
+                {
+                    return;
+                }
+                if (!authorsByFile.TryGetValue(path, out SortedSet<string> authorsOfFile))
+                {
+                    authorsOfFile = new SortedSet<string>(StringComparer.Ordinal);
+                    authorsByFile[path] = authorsOfFile;
+                }
+                authorsOfFile.Add(author);
+            }
         }
     }
 }

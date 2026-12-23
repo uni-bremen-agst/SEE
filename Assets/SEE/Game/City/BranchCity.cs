@@ -335,19 +335,27 @@ namespace SEE.Game.City
         {
             Debug.Log("RenderTransitionAsync started\n");
 
-            if (LoadedGraph == null)
+            OnTransitionStarted();
+            try
             {
-                return;
+                if (LoadedGraph == null)
+                {
+                    return;
+                }
+                // Backup old graph
+                Graph oldGraph = LoadedGraph.Clone();
+                await LoadDataAsync();
+                Graph newGraph = LoadedGraph;
+                bool edgesAreDrawn = EdgeLayoutSettings.Kind != EdgeLayoutKind.None;
+                await transitionRenderer.RenderAsync(oldGraph, newGraph, edgesAreDrawn, gameObject, Renderer);
+                /// We updated the graph elements references and <see cref="GraphElementIDMap"/>
+                /// ourselves in the transition renderer, so we need to update them again in <see cref="InitializeAfterDrawn(bool)"/>.
+                InitializeAfterDrawn(false);
             }
-            // Backup old graph
-            Graph oldGraph = LoadedGraph.Clone();
-            await LoadDataAsync();
-            Graph newGraph = LoadedGraph;
-            bool edgesAreDrawn = EdgeLayoutSettings.Kind != EdgeLayoutKind.None;
-            await transitionRenderer.RenderAsync(oldGraph, newGraph, edgesAreDrawn, gameObject, Renderer);
-            /// We updated the graph elements references and <see cref="GraphElementIDMap"/>
-            /// ourselves in the transition renderer, so we need to update them again in <see cref="InitializeAfterDrawn(bool)"/>.
-            InitializeAfterDrawn(false);
+            finally
+            {
+                OnTransitionFinished();
+            }
             Debug.Log("RenderTransitionAsync ended\n");
         }
 

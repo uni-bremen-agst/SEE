@@ -294,6 +294,42 @@ namespace SEE.VCS
         }
 
         /// <summary>
+        /// The authors of every file of the branch are those of the commits with a
+        /// single parent that change it; the author of a merge commit counts among
+        /// the authors of the branch, but of no file.
+        /// </summary>
+        [Test]
+        public void AuthorsOfEveryFileLeaveOutMergeCommits()
+        {
+            repository.Write("src/A.cs", Lines(5));
+            repository.Write("src/B.cs", Lines(5));
+            Commit mergeBase = repository.CommitStaged("Base");
+            Default(mergeBase);
+            repository.CommitOnNewBranch("local-feature", mergeBase,
+                () => repository.Write("src/A.cs", WithLine(Lines(5), 2, "alice")), author: alice);
+            repository.Write("src/A.cs", WithLine(WithLine(Lines(5), 2, "alice"), 4, "bob"));
+            repository.Write("src/B.cs", WithLine(Lines(5), 2, "bob"));
+            Commit byBob = repository.CommitStaged("By Bob", author: bob);
+            Commit side = repository.CommitOnNewBranch("local-side", mergeBase,
+                () => repository.Write("docs/Readme.md", "side\n"), author: oldBob);
+            Signature merger = new("Merger", "merger@example.com", DateTimeOffset.UnixEpoch);
+            // A merge keeping the tree of the branch, so that only its own commits
+            // change files of the branch.
+            Commit merge = repo.ObjectDatabase.CreateCommit(merger, merger, "Merge side", byBob.Tree,
+                                                            new[] { byBob, side }, prettifyMessage: false);
+            Remote("feature", merge);
+
+            BranchSummary summary = Summarize("origin/feature", new BranchSummaryCache());
+
+            Assert.That(summary.Paths, Is.EqualTo(new[] { "src/A.cs", "src/B.cs" }));
+            Assert.That(summary.Authors, Does.Contain("Merger<merger@example.com>"));
+            Assert.That(summary.AuthorsByFile.Keys, Is.EquivalentTo(new[] { "src/A.cs", "src/B.cs" }));
+            Assert.That(summary.AuthorsByFile["src/A.cs"],
+                        Is.EqualTo(new[] { "Alice<alice@example.com>", "Bob Builder<bob@example.com>" }));
+            Assert.That(summary.AuthorsByFile["src/B.cs"], Is.EqualTo(new[] { "Bob Builder<bob@example.com>" }));
+        }
+
+        /// <summary>
         /// A cancelled token stops the analysis before anything is worked out or kept.
         /// </summary>
         [Test]

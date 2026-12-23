@@ -1,4 +1,5 @@
 using Cysharp.Threading.Tasks;
+using SEE.Components.GameNodes.BranchCity;
 using SEE.Extensions;
 using SEE.UI.Notification;
 using SEE.VCS;
@@ -12,10 +13,13 @@ namespace SEE.Game.City
 {
     /// <summary>
     /// The part of <see cref="BranchCity"/> that shows the city as seen by the
-    /// <see cref="SelectedBranch"/>: the files the branch would bring if merged into
-    /// the default branch keep their look, all other buildings are grayed by
-    /// <see cref="BranchView"/>, and a summary of the branch is shown in the
-    /// inspector and on the console; see <see cref="BranchSummaryAnalysis"/>.
+    /// <see cref="SelectedBranch"/>: only the files the branch would bring if merged
+    /// into the default branch, those it would conflict in and the nodes containing
+    /// them stay; all other nodes are hidden, or grayed if
+    /// <see cref="GrayOtherFiles"/> says so, and only the spheres of the authors of
+    /// the branch stay, linked to the files they changed there; see
+    /// <see cref="BranchView"/>. A summary of the branch is shown in the inspector
+    /// and on the console; see <see cref="BranchSummaryAnalysis"/>.
     /// </summary>
     /// <remarks>
     /// The summary is worked out in the background whenever the selection or
@@ -25,6 +29,17 @@ namespace SEE.Game.City
     /// when the data are reloaded or reset, when trial merges are turned off, when
     /// the city is destroyed and when Play mode ends. Only in Play mode, as the
     /// trial merges; the view is local to the player.
+    ///
+    /// While the view is shown, the queries by tag, such as
+    /// <see cref="GameObject.FindGameObjectsWithTag(string)"/>, do not see the hidden
+    /// game nodes, author spheres and edges, which are inactive.
+    ///
+    /// A known flaw of <see cref="BranchCity"/> itself, left as it is:
+    /// <c>UpdateAuthorEdges</c>, called when <see cref="BranchCity.ShowAuthorEdges"/>
+    /// or <see cref="BranchCity.AuthorThreshold"/> changes, looks for the edges of
+    /// authors beneath the root game node, whereas <c>GraphRenderer</c> places them
+    /// beneath the city itself; it finds none, and the edges keep their visibility
+    /// until they are hovered. The view does not depend on it.
     /// </remarks>
     public partial class BranchCity
     {
@@ -39,6 +54,58 @@ namespace SEE.Game.City
         /// </summary>
         [NonSerialized]
         private readonly BranchView branchView = new();
+
+        /// <summary>
+        /// The width of a line of the view for which the city has no edge of its
+        /// own, relative to the width of edges; the least width of an edge of the
+        /// city, as <c>GraphRenderer</c> draws them.
+        /// </summary>
+        private const float minimalLineWidthFactor = 0.439f;
+
+        /// <summary>
+        /// Whether a transition is under way, during which the view is held back.
+        /// </summary>
+        [NonSerialized]
+        private bool transitionRunning;
+
+        /// <summary>
+        /// Whether <see cref="BranchView.Dispose"/> is to be called when the city is
+        /// destroyed.
+        /// </summary>
+        [NonSerialized]
+        private bool branchViewDisposalRegistered;
+
+        /// <summary>
+        /// Backing field for <see cref="GrayOtherFiles"/>.
+        /// </summary>
+        [NonSerialized]
+        private bool grayOtherFiles;
+
+        /// <summary>
+        /// Whether, in the view of the <see cref="SelectedBranch"/>, the nodes that
+        /// are not kept are grayed and made semi-transparent, their decorations
+        /// hidden, rather than hidden. Holds for the session only.
+        /// </summary>
+        /// <remarks>
+        /// Internal, so that it shows in the inspector only: the menu of the
+        /// settings in Play mode lists every public member of a city.
+        /// </remarks>
+        [ShowInInspector,
+         Tooltip("In the view of the selected branch, gray the other buildings instead of hiding them. Not saved."),
+         EnableIf(nameof(EnableTrialMerge)),
+         TabGroup(VCSFoldoutGroup)]
+        internal bool GrayOtherFiles
+        {
+            get => grayOtherFiles;
+            set
+            {
+                if (value != grayOtherFiles)
+                {
+                    grayOtherFiles = value;
+                    ApplyBranchView();
+                }
+            }
+        }
 
         /// <summary>
         /// Cancels the summary under way; null if there is none.
@@ -120,13 +187,8 @@ namespace SEE.Game.City
                 return;
             }
 
-            // The view of another branch must not stay while this one is worked out;
-            // that of the same branch may, its tip having merely moved.
-            if (branchSummary != null && branchSummary.Branch != selectedBranch)
-            {
-                branchSummary = null;
-                ApplyBranchView();
-            }
+            // The view shown stays until the summary of the new branch is there, so
+            // that only what differs between the two has to be changed then.
             branchSummaryText = $"Working out what {selectedBranch} would bring...";
             branchSummaryCancellation = CancellationTokenSource.CreateLinkedTokenSource
                 (destroyCancellationToken, Application.exitCancellationToken);
@@ -227,36 +289,131 @@ namespace SEE.Game.City
         }
 
         /// <summary>
-        /// Grays the buildings that are not files of the branch of the latest
-        /// summary, after restoring all; only restores them if trial merges are
-        /// disabled, the summary is not about the <see cref="SelectedBranch"/> or
-        /// about the default branch, or the city is not drawn. Logs how many
-        /// buildings were kept and grayed.
+        /// Shows the city as seen by the branch of the latest summary, after
+        /// restoring it; see <see cref="BranchView"/>. Only restores it if trial
+        /// merges are disabled, the summary is not about the
+        /// <see cref="SelectedBranch"/> or is about the default branch, or the city
+        /// is not drawn. Does nothing while a transition is under way: the city was
+        /// restored when it started, and the view is shown again when it has ended.
+        /// Logs what was kept, hidden or grayed.
         /// </summary>
         /// <remarks>
+        /// The files kept are those of the branch and those the branch would
+        /// conflict in, as <see cref="TrialMergeReport"/> states, with the nodes that
+        /// contain them; for a branch merged already, only the latter.
+        ///
         /// In Play mode only and on the main thread.
         /// </remarks>
         private void ApplyBranchView()
         {
-            if (!Application.isPlaying)
+            if (!Application.isPlaying || transitionRunning)
             {
                 return;
             }
             BranchSummary summary = branchSummary;
+            if (summary != null && summary.Branch != selectedBranch && selectedBranch != null
+                && branchSummaryCancellation != null && EnableTrialMerge)
+            {
+                // The summary of the newly selected branch is under way; the view
+                // shown stays until it is there.
+                return;
+            }
+            System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
             if (!EnableTrialMerge || summary == null || summary.Branch != selectedBranch || summary.IsDefault
                 || !gameObject.IsCodeCityDrawn())
             {
-                branchView.Restore();
+                int activated = branchView.Restore();
+                if (activated > 0)
+                {
+                    Debug.Log($"Branch view of city \"{gameObject.name}\" restored: {activated} game objects "
+                              + $"shown again in {stopwatch.ElapsedMilliseconds} ms.\n");
+                }
                 return;
             }
-            HashSet<string> paths = new(summary.Paths, StringComparer.Ordinal);
-            int grayed = branchView.Show(gameObject, paths, out int kept);
-            string look = branchView.IsTransparent ? "gray and semi-transparent" : "gray and opaque";
+            if (!branchViewDisposalRegistered)
+            {
+                destroyCancellationToken.Register(branchView.Dispose);
+                branchViewDisposalRegistered = true;
+            }
+
+            Dictionary<string, GameObject> gameNodes = BranchView.GameNodes(gameObject,
+                                                                            out Dictionary<string, string> parentOf);
+            IEnumerable<string> conflictFiles = SelectedBranchConflicts.ByFile(TrialMergeReport, summary.Branch).Keys;
+            BranchViewSelection nodes = BranchViewSelection.Compute(parentOf, summary.Paths, conflictFiles);
+            HashSet<string> sphereAuthors = new(StringComparer.Ordinal);
+            foreach (AuthorSphere sphere in GetComponentsInChildren<AuthorSphere>(includeInactive: true))
+            {
+                if (sphere.Author != null)
+                {
+                    sphereAuthors.Add(sphere.Author.ToString());
+                }
+            }
+            BranchAuthorSelection authors = BranchAuthorSelection.Compute(sphereAuthors, summary.Authors,
+                                                                          summary.AuthorsByFile, nodes.KeptFiles);
+            float minimalLineWidth = EdgeLayoutSettings.EdgeWidth * minimalLineWidthFactor;
+            BranchView.Outcome outcome = branchView.Show(gameObject, gameNodes, nodes, authors, GrayOtherFiles,
+                                                         minimalLineWidth);
+
+            string others = GrayOtherFiles
+                ? $"{outcome.Grayed} other nodes " + (branchView.IsTransparent ? "gray and semi-transparent"
+                                                                                : "gray and opaque")
+                : $"{nodes.Others.Count} other nodes hidden ({outcome.Hidden} at the top of a hidden subtree)";
             string merged = summary.IsMerged
                 ? $"; {summary.Branch} is already merged into {summary.DefaultBranch}: brings no changes"
                 : "";
-            Debug.Log($"Branch view of {summary.Branch} in city \"{gameObject.name}\": {kept} buildings of the "
-                      + $"branch as they are, {grayed} others {look}{merged}.\n");
+            string withoutSphere = authors.AuthorsWithoutSphere.Count == 0
+                ? ""
+                : $"; {authors.AuthorsWithoutSphere.Count} authors of the branch without a sphere, "
+                  + "none of their commits within the period of the city touching a file within its scope: "
+                  + string.Join(", ", authors.AuthorsWithoutSphere);
+            Debug.Log($"Branch view of {summary.Branch} in city \"{gameObject.name}\": "
+                      + $"{nodes.KeptFiles.Count} files kept (of the branch or conflicting), "
+                      + $"{nodes.KeptNodes.Count - nodes.KeptFiles.Count} nodes containing them, {others}; "
+                      + $"{outcome.VisibleSpheres} of {outcome.Spheres} author spheres kept, "
+                      + $"{outcome.Lines} lines to the files they changed in the branch; "
+                      + $"{nodes.BranchFilesWithoutNode} files of the branch and "
+                      + $"{nodes.ConflictFilesWithoutNode} conflicting files without a building"
+                      + withoutSphere + merged
+                      + $"; {outcome.Deactivated} game objects hidden and {outcome.Activated} shown again "
+                      + $"in {stopwatch.ElapsedMilliseconds} ms.\n");
+        }
+
+        /// <summary>
+        /// Called by <see cref="RenderTransitionAsync"/> before a transition starts:
+        /// restores the city, whose game nodes the transition animates and which
+        /// must therefore all be active, and holds the view back until
+        /// <see cref="OnTransitionFinished"/>.
+        /// </summary>
+        partial void OnTransitionStarted();
+
+        /// <summary>
+        /// Called by <see cref="RenderTransitionAsync"/> once a transition has ended,
+        /// whether it succeeded or not: shows the view again on the game objects as
+        /// they are now.
+        /// </summary>
+        partial void OnTransitionFinished();
+
+        /// <summary>
+        /// See the declaration above.
+        /// </summary>
+        partial void OnTransitionStarted()
+        {
+            transitionRunning = true;
+            branchView.Restore();
+        }
+
+        /// <summary>
+        /// See the declaration above.
+        /// </summary>
+        partial void OnTransitionFinished()
+        {
+            transitionRunning = false;
+            // The city may have been destroyed while the transition was under way.
+            if (this == null)
+            {
+                return;
+            }
+            ApplyBranchView();
         }
     }
 }

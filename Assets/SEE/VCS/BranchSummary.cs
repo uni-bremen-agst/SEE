@@ -83,6 +83,14 @@ namespace SEE.VCS
         public IReadOnlyList<string> Authors { get; }
 
         /// <summary>
+        /// For every one of <see cref="Paths"/> that a commit from the merge base to
+        /// the tip with a single parent changes, the distinct authors of those
+        /// commits, after the .mailmap, sorted. Merge commits are left out: what
+        /// they change was mostly made on another branch.
+        /// </summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<string>> AuthorsByFile { get; }
+
+        /// <summary>
         /// Whether the changes and authors were taken from the cache.
         /// </summary>
         public bool FromCache { get; }
@@ -107,12 +115,15 @@ namespace SEE.VCS
         /// <param name="linesAdded">The lines added within the scope.</param>
         /// <param name="linesDeleted">The lines removed within the scope.</param>
         /// <param name="authors">The distinct authors.</param>
+        /// <param name="authorsByFile">The authors of every file of the branch.</param>
         /// <param name="fromCache">Whether the changes were taken from the cache.</param>
         /// <param name="elapsed">How long the summary took.</param>
         internal BranchSummary(string branch, string tipSha, string defaultBranch, string mergeBaseSha,
                                bool isDefault, int aheadBy, int behindBy,
                                IReadOnlyList<string> paths, int fileCount, int linesAdded, int linesDeleted,
-                               IReadOnlyList<string> authors, bool fromCache, TimeSpan elapsed)
+                               IReadOnlyList<string> authors,
+                               IReadOnlyDictionary<string, IReadOnlyList<string>> authorsByFile,
+                               bool fromCache, TimeSpan elapsed)
         {
             Branch = branch;
             TipSha = tipSha;
@@ -126,6 +137,7 @@ namespace SEE.VCS
             LinesAdded = linesAdded;
             LinesDeleted = linesDeleted;
             Authors = authors ?? Array.Empty<string>();
+            AuthorsByFile = authorsByFile ?? new Dictionary<string, IReadOnlyList<string>>();
             FromCache = fromCache;
             Elapsed = elapsed;
         }
