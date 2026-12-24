@@ -49,6 +49,66 @@ namespace SEE.VCS
         public const string WholeCity = SelectedBranchConflicts.NoBranch + " - show the whole city";
 
         /// <summary>
+        /// The label of the button that opens the focus view.
+        /// </summary>
+        public const string FocusView = "Focus view";
+
+        /// <summary>
+        /// The label of the button that closes the focus view.
+        /// </summary>
+        public const string BackToTheRoom = "Back to the room";
+
+        /// <summary>
+        /// Shown all the time in the focus view.
+        /// </summary>
+        public const string FocusReminder = "Esc: back to the room";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened because there is no mouse and keyboard.
+        /// </summary>
+        public const string FocusNeedsDesktop = "only with mouse and keyboard";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened because one is open already.
+        /// </summary>
+        public const string FocusShown = "a city is shown in it already";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened because the city is not drawn.
+        /// </summary>
+        public const string FocusNeedsCity = "draw the city first";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened because no branch is chosen.
+        /// </summary>
+        public const string FocusNeedsBranch = "choose a branch first";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened during a transition of the city.
+        /// </summary>
+        public const string FocusInTransition = "the city is changing";
+
+        /// <summary>
+        /// Shown if the focus view cannot be opened because of what the player is doing.
+        /// </summary>
+        public const string FocusDuringAction = "finish the current action and choose Move in the menu first";
+
+        /// <summary>
+        /// The label of the button for the focus view.
+        /// </summary>
+        /// <param name="isShown">Whether the focus view is open.</param>
+        /// <param name="obstacle">Why it cannot be opened; null if it can.</param>
+        /// <returns>The label.</returns>
+        public static string FocusButton(bool isShown, string obstacle)
+        {
+            if (isShown)
+            {
+                return BackToTheRoom;
+            }
+            return obstacle == null ? FocusView : $"{FocusView} - {obstacle}";
+        }
+
+        /// <summary>
         /// What keeps the player from choosing a branch or from seeing its effect.
         /// </summary>
         /// <param name="isLoaded">Whether the data of the city have been loaded.</param>

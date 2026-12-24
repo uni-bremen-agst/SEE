@@ -127,5 +127,17 @@ namespace SEE.VCS
             Assert.That(BranchPanelTexts.Deselected("origin/done", report), Does.Contain("is merged into origin/master"));
             Assert.That(BranchPanelTexts.Deselected("origin/gone", report), Does.Contain("no commit in the last 30 days"));
         }
+
+        /// <summary>
+        /// The button for the focus view tells why it cannot be clicked.
+        /// </summary>
+        [Test]
+        public void FocusButtonNamesTheObstacle()
+        {
+            Assert.That(BranchPanelTexts.FocusButton(false, null), Is.EqualTo("Focus view"));
+            Assert.That(BranchPanelTexts.FocusButton(false, BranchPanelTexts.FocusNeedsBranch),
+                        Is.EqualTo("Focus view - choose a branch first"));
+            Assert.That(BranchPanelTexts.FocusButton(true, null), Is.EqualTo("Back to the room"));
+        }
     }
 }

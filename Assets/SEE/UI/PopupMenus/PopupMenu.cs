@@ -77,6 +77,11 @@ namespace SEE.UI.PopupMenus
         private bool shouldShowMenu;
 
         /// <summary>
+        /// Whether the menu is open; false as soon as it starts to fade out.
+        /// </summary>
+        internal bool IsOpen => shouldShowMenu;
+
+        /// <summary>
         /// The height of the menu.
         /// </summary>
         private float MenuHeight => GetHeight();

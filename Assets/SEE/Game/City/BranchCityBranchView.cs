@@ -69,6 +69,18 @@ namespace SEE.Game.City
         private bool transitionRunning;
 
         /// <summary>
+        /// Whether a transition is under way.
+        /// </summary>
+        internal bool IsTransitionRunning => transitionRunning;
+
+        /// <summary>
+        /// The game nodes of the files of the <see cref="SelectedBranch"/> and of those it
+        /// would conflict in, as shown currently; empty if the city is shown as usual.
+        /// Some may have been destroyed meanwhile.
+        /// </summary>
+        internal IReadOnlyList<GameObject> BranchFileNodes { get; private set; } = Array.Empty<GameObject>();
+
+        /// <summary>
         /// Whether <see cref="BranchView.Dispose"/> is to be called when the city is
         /// destroyed.
         /// </summary>
@@ -329,6 +341,7 @@ namespace SEE.Game.City
                 || !gameObject.IsCodeCityDrawn())
             {
                 int activated = branchView.Restore();
+                BranchFileNodes = Array.Empty<GameObject>();
                 if (activated > 0)
                 {
                     Debug.Log($"Branch view of city \"{gameObject.name}\" restored: {activated} game objects "
@@ -359,6 +372,15 @@ namespace SEE.Game.City
             float minimalLineWidth = EdgeLayoutSettings.EdgeWidth * minimalLineWidthFactor;
             BranchView.Outcome outcome = branchView.Show(gameObject, gameNodes, nodes, authors, GrayOtherFiles,
                                                          minimalLineWidth);
+            List<GameObject> fileNodes = new();
+            foreach (string file in nodes.KeptFiles)
+            {
+                if (gameNodes.TryGetValue(file, out GameObject fileNode))
+                {
+                    fileNodes.Add(fileNode);
+                }
+            }
+            BranchFileNodes = fileNodes;
 
             string others = GrayOtherFiles
                 ? $"{outcome.Grayed} other nodes " + (branchView.IsTransparent ? "gray and semi-transparent"
@@ -407,6 +429,7 @@ namespace SEE.Game.City
             transitionRunning = true;
             StopHighlight();
             branchView.Restore();
+            BranchFileNodes = Array.Empty<GameObject>();
         }
 
         /// <summary>

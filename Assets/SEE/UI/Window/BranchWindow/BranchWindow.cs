@@ -4,6 +4,7 @@ using SEE.Controls.KeyActions;
 using SEE.Controls.Players;
 using SEE.Extensions;
 using SEE.Game.City;
+using SEE.Game.City.BranchFocus;
 using SEE.Utils;
 using SEE.VCS;
 using System;
@@ -148,6 +149,27 @@ namespace SEE.UI.Window.BranchWindow
         private DesktopPlayerMovement suspendedMovement;
 
         /// <summary>
+        /// The label of the button for the focus view; null if the button is not shown.
+        /// </summary>
+        private string focusLabel;
+
+        /// <summary>
+        /// The position and size of the window on the canvas before the focus view; null if it
+        /// was not moved.
+        /// </summary>
+        private (Vector2 Position, Vector2 Size)? placeInRoom;
+
+        /// <summary>
+        /// The share of the width of the screen the window takes at most in the focus view.
+        /// </summary>
+        private const float focusWidth = 0.3f;
+
+        /// <summary>
+        /// The share of the height of the screen the window takes in the focus view.
+        /// </summary>
+        private const float focusHeight = 0.94f;
+
+        /// <summary>
         /// The title of the window for <paramref name="city"/>.
         /// </summary>
         /// <param name="city">The city.</param>
@@ -178,6 +200,10 @@ namespace SEE.UI.Window.BranchWindow
             City.BranchPanelChanged += MarkOutdated;
             City.StartAuthorCounts();
             Rebuild();
+            if (BranchFocus.IsShown(City))
+            {
+                PlaceLeft();
+            }
         }
 
         protected override void OnDisable()
@@ -211,7 +237,8 @@ namespace SEE.UI.Window.BranchWindow
             }
             FollowFocus();
             KeepCameraStill();
-            if (outdated)
+            // What keeps the user from the focus view may change without the city telling so.
+            if (outdated || focusLabel != null && focusLabel != FocusLabel())
             {
                 Rebuild();
             }
@@ -315,6 +342,95 @@ namespace SEE.UI.Window.BranchWindow
 
         #endregion
 
+        #region Focus view
+
+        /// <summary>
+        /// The current label of the button for the focus view.
+        /// </summary>
+        /// <returns>The label.</returns>
+        private string FocusLabel()
+        {
+            bool isShown = BranchFocus.IsShown(City);
+            return BranchPanelTexts.FocusButton(isShown, isShown ? null : BranchFocus.Obstacle(City));
+        }
+
+        /// <summary>
+        /// Adds the button for the focus view, or a gray item telling why it cannot be opened.
+        /// </summary>
+        private void AddFocusButton()
+        {
+            focusLabel = FocusLabel();
+            if (BranchFocus.IsShown(City))
+            {
+                AddItem(focusLabel, Icons.ArrowLeft, 0, clickableColor, () => BranchFocus.Leave(City));
+            }
+            else if (focusLabel == BranchPanelTexts.FocusView)
+            {
+                AddItem(focusLabel, Icons.Crosshairs, 0, clickableColor, () => BranchFocus.Enter(City));
+            }
+            else
+            {
+                AddItem(focusLabel, Icons.Crosshairs, 0, plainColor);
+            }
+        }
+
+        /// <summary>
+        /// The panel containing this window.
+        /// </summary>
+        /// <returns>The panel; null if there is none.</returns>
+        private Panel PanelOfWindow() => Window == null ? null : Window.GetComponentInParent<Panel>(true);
+
+        /// <summary>
+        /// Moves the window to the left edge of the screen for the focus view and makes it
+        /// narrow and high. Leaves a docked window where the user has docked it.
+        /// </summary>
+        internal void PlaceLeft()
+        {
+            Panel panel = PanelOfWindow();
+            if (panel == null || panel.IsDocked || placeInRoom != null)
+            {
+                return;
+            }
+            placeInRoom = (panel.Position, panel.Size);
+            Vector2 screen = panel.Canvas.Size;
+            panel.FloatingSize = new Vector2(Mathf.Min(panel.Size.x, focusWidth * screen.x), focusHeight * screen.y);
+            panel.RectTransform.anchoredPosition = new Vector2(0, (screen.y - panel.Size.y) / 2);
+        }
+
+        /// <summary>
+        /// Gives the window the position and size it had before <see cref="PlaceLeft"/>, unless
+        /// the user has docked it meanwhile.
+        /// </summary>
+        internal void RestorePlace()
+        {
+            Panel panel = PanelOfWindow();
+            if (placeInRoom != null && panel != null && !panel.IsDocked)
+            {
+                panel.FloatingSize = placeInRoom.Value.Size;
+                panel.RectTransform.anchoredPosition = placeInRoom.Value.Position;
+            }
+            placeInRoom = null;
+        }
+
+        /// <summary>
+        /// The left and right edge of the window on the screen in pixels.
+        /// </summary>
+        /// <returns>The edges; null if the window is not visible.</returns>
+        internal (float Left, float Right)? HorizontalExtent()
+        {
+            Panel panel = PanelOfWindow();
+            if (panel == null || !Window.activeInHierarchy)
+            {
+                return null;
+            }
+            // The canvas of the UI is an overlay on the screen, whose units are pixels.
+            Vector3[] corners = new Vector3[4];
+            panel.RectTransform.GetWorldCorners(corners);
+            return (corners[0].x, corners[2].x);
+        }
+
+        #endregion
+
         #region List
 
         /// <summary>
@@ -328,6 +444,7 @@ namespace SEE.UI.Window.BranchWindow
         private void Rebuild()
         {
             outdated = false;
+            focusLabel = null;
             // An item destroyed does not tell that the mouse has left it.
             HideTooltip();
             foreach (Transform child in items)
@@ -337,6 +454,7 @@ namespace SEE.UI.Window.BranchWindow
 
             string status = City.BranchPanelStatus;
             statusText = status == null ? null : AddItem(status, Icons.Info, 0, plainColor);
+            AddFocusButton();
             if (!City.EnableTrialMerge)
             {
                 return;

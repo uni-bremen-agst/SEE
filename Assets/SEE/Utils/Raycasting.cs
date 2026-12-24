@@ -42,6 +42,12 @@ namespace SEE.Utils
         public const float InteractionRadius = 3.0f;
 
         /// <summary>
+        /// The least distance within which interactable objects are hit, whatever the maximal
+        /// distance asked for. Raised as long as the camera is far away from the player.
+        /// </summary>
+        internal static float InteractableReach { get; set; } = InteractionRadius;
+
+        /// <summary>
         /// Number of raycast hits we can store in the buffer for <see cref="RaycastLowestNode"/>.
         /// </summary>
         private const uint raycastBufferSize = 500;
@@ -344,7 +350,7 @@ namespace SEE.Utils
                 return false;
             }
 
-            if (Physics.Raycast(UserPointsTo(), out RaycastHit hit, maxDistance, layerMask.Value))
+            if (Physics.Raycast(UserPointsTo(), out RaycastHit hit, Mathf.Max(maxDistance, InteractableReach), layerMask.Value))
             {
                 raycastHit = hit;
                 if (hit.transform.TryGetComponent(out InteractableObjectBase obj))
