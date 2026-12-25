@@ -3,6 +3,7 @@ using NUnit.Framework;
 using SEE.Utils;
 using SEE.Utils.Paths;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using static SEE.VCS.WorkingTreeRepository;
@@ -172,6 +173,41 @@ namespace SEE.VCS
 
             Assert.That(summary.LinesAdded, Is.EqualTo(3));
             Assert.That(summary.LinesDeleted, Is.EqualTo(1));
+            Assert.That(summary.LinesByFile["A.cs"], Is.EqualTo((3, 1)));
+        }
+
+        /// <summary>
+        /// A deleted file has only removed lines. Both names of a renamed file have the lines
+        /// changed in it, which count once in the sum.
+        /// </summary>
+        [Test]
+        public void LinesOfDeletedAndRenamedFilesAreCounted()
+        {
+            repository.Write("Deleted.cs", Lines(7));
+            repository.Write("Old.cs", Lines(20));
+            Commit mergeBase = repository.CommitStaged("Base");
+            Default(mergeBase);
+            Remote("feature", repository.CommitOnNewBranch("local-feature", mergeBase, () =>
+            {
+                Commands.Remove(repository.Repo, "Deleted.cs");
+                Commands.Remove(repository.Repo, "Old.cs");
+                repository.Write("New.cs", WithLine(Lines(20), 3, "changed"));
+                // Unlike the deleted file, which would be taken for renamed otherwise.
+                repository.Write("Added.cs", "a\nb\nc\nd\n");
+            }));
+
+            BranchSummary summary = Summarize("origin/feature", new BranchSummaryCache());
+
+            Assert.That(summary.FileCount, Is.EqualTo(3));
+            Assert.That(summary.LinesByFile, Is.EquivalentTo(new Dictionary<string, (int, int)>
+            {
+                ["Added.cs"] = (4, 0),
+                ["Deleted.cs"] = (0, 7),
+                ["New.cs"] = (1, 1),
+                ["Old.cs"] = (1, 1)
+            }));
+            Assert.That(summary.LinesAdded, Is.EqualTo(5));
+            Assert.That(summary.LinesDeleted, Is.EqualTo(8));
         }
 
         /// <summary>

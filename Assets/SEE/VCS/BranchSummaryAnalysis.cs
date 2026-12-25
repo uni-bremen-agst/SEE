@@ -102,7 +102,8 @@ namespace SEE.VCS
             return new BranchSummary(branch, tip.Sha, defaultBranch, mergeBase.Sha, isDefault: false,
                                      divergence.AheadBy ?? 0, divergence.BehindBy ?? 0,
                                      entry.Paths, entry.FileCount, entry.LinesAdded, entry.LinesDeleted,
-                                     entry.Authors, entry.AuthorsByFile, fromCache, stopwatch.Elapsed);
+                                     entry.Authors, entry.AuthorsByFile, fromCache, stopwatch.Elapsed,
+                                     entry.LinesByFile);
         }
 
         /// <summary>
@@ -175,6 +176,7 @@ namespace SEE.VCS
 
             int linesAdded = 0;
             int linesDeleted = 0;
+            Dictionary<string, (int Added, int Deleted)> linesByFile = new(StringComparer.Ordinal);
             if (pathsToCount.Count > 0)
             {
                 // Explicit paths, so that none is taken for a pattern.
@@ -187,6 +189,14 @@ namespace SEE.VCS
                     {
                         linesAdded += change.LinesAdded;
                         linesDeleted += change.LinesDeleted;
+                        // The city may have a building for either name of a renamed file.
+                        foreach (string path in new[] { change.OldPath, change.Path })
+                        {
+                            if (paths.Contains(path))
+                            {
+                                linesByFile[path] = (change.LinesAdded, change.LinesDeleted);
+                            }
+                        }
                     }
                 }
             }
@@ -208,7 +218,7 @@ namespace SEE.VCS
                 authorsOfFiles[file.Key] = new List<string>(file.Value);
             }
             return new BranchSummaryCache.Entry(new List<string>(paths), fileCount, linesAdded, linesDeleted,
-                                                new List<string>(authors), authorsOfFiles);
+                                                new List<string>(authors), authorsOfFiles, linesByFile);
         }
 
         /// <summary>

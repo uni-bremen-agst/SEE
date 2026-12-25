@@ -111,8 +111,8 @@ namespace SEE.Game.City.BranchFocus
 
         /// <summary>
         /// How a camera has to look at <paramref name="boxes"/> so that they fill
-        /// <see cref="fill"/> of the width or the height of <paramref name="area"/>, whichever is
-        /// reached first, and are in its center.
+        /// <see cref="fill"/> of the width or the free height of <paramref name="area"/>, whichever
+        /// is reached first, and are in the center of the free part.
         /// </summary>
         /// <param name="boxes">What is looked at; at least one.</param>
         /// <param name="pivot">The point the camera is directed at.</param>
@@ -120,9 +120,11 @@ namespace SEE.Game.City.BranchFocus
         /// <param name="fieldOfView">The vertical field of view in degrees.</param>
         /// <param name="aspect">The width of the screen divided by its height.</param>
         /// <param name="area">The part of the screen.</param>
+        /// <param name="top">The space at the upper edge to be left free for something else, in
+        /// halves of the height of the screen.</param>
         /// <returns>The distance and the position on the screen.</returns>
         internal static Shot Fit(IReadOnlyList<Bounds> boxes, Vector3 pivot, Quaternion rotation, float fieldOfView,
-                                 float aspect, Area area)
+                                 float aspect, Area area, float top = 0)
         {
             Quaternion toCamera = Quaternion.Inverse(rotation);
             List<Vector3> points = new(boxes.Count * 8);
@@ -140,10 +142,11 @@ namespace SEE.Game.City.BranchFocus
 
             float halfHeight = Mathf.Tan(0.5f * fieldOfView * Mathf.Deg2Rad);
             Vector2 half = new(halfHeight * aspect, halfHeight);
+            float height = 1 - top / 2;
             // The nearer the camera, the larger the boxes on the screen. So the distance is
             // enclosed first, then narrowed down.
             float far = tooNear + minimalDistance;
-            while (Share(points, far, half, area).Share > fill)
+            while (Share(points, far, half, area, height).Share > fill)
             {
                 far *= 2;
             }
@@ -151,7 +154,7 @@ namespace SEE.Game.City.BranchFocus
             for (int i = 0; i < 20; i++)
             {
                 float middle = (near + far) / 2;
-                if (Share(points, middle, half, area).Share > fill)
+                if (Share(points, middle, half, area, height).Share > fill)
                 {
                     near = middle;
                 }
@@ -161,7 +164,7 @@ namespace SEE.Game.City.BranchFocus
                 }
             }
             far = Mathf.Max(far, minimalDistance);
-            return new Shot(far, new Vector2(area.Center, 0) - Share(points, far, half, area).Center);
+            return new Shot(far, new Vector2(area.Center, -top / 2) - Share(points, far, half, area, height).Center);
         }
 
         /// <summary>
@@ -171,9 +174,11 @@ namespace SEE.Game.City.BranchFocus
         /// <param name="distance">The distance of the camera to that point.</param>
         /// <param name="half">Half of the size of the view at a distance of 1.</param>
         /// <param name="area">The part of the screen it is to fit in.</param>
+        /// <param name="height">The share of the height of the screen that is free.</param>
         /// <returns>The share of the width or height of <paramref name="area"/>, whichever is
         /// larger, and the center on the screen.</returns>
-        private static (float Share, Vector2 Center) Share(List<Vector3> points, float distance, Vector2 half, Area area)
+        private static (float Share, Vector2 Center) Share(List<Vector3> points, float distance, Vector2 half, Area area,
+                                                            float height)
         {
             Vector2 min = Vector2.positiveInfinity;
             Vector2 max = Vector2.negativeInfinity;
@@ -185,7 +190,7 @@ namespace SEE.Game.City.BranchFocus
                 max = Vector2.Max(max, onScreen);
             }
             Vector2 size = max - min;
-            return (Mathf.Max(size.x / area.Share, size.y) / 2, (min + max) / 2);
+            return (Mathf.Max(size.x / area.Share, size.y / height) / 2, (min + max) / 2);
         }
 
         /// <summary>

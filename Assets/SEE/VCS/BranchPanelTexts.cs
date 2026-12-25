@@ -162,6 +162,51 @@ namespace SEE.VCS
         /// <returns>The text.</returns>
         public static string Row(BranchList.Row row, IReadOnlyDictionary<string, int?> authorCounts)
         {
+            return $"{Numbers(row, authorCounts)} - {row.Branch}";
+        }
+
+        /// <summary>
+        /// The text of a branch of the list in the focus view, in which the window is narrow: the
+        /// name comes first, on lines of its own.
+        /// </summary>
+        /// <param name="row">The branch.</param>
+        /// <param name="authorCounts">See <see cref="Row"/>.</param>
+        /// <returns>The text.</returns>
+        public static string FocusRow(BranchList.Row row, IReadOnlyDictionary<string, int?> authorCounts)
+        {
+            return $"{ShortBranch(row.Branch)}\n{Numbers(row, authorCounts)}";
+        }
+
+        /// <summary>
+        /// The name of a branch without the remote repository all branches are from.
+        /// </summary>
+        /// <param name="branch">The branch.</param>
+        /// <returns>The name.</returns>
+        public static string ShortBranch(string branch)
+        {
+            const string remote = "origin/";
+            return branch.StartsWith(remote, StringComparison.Ordinal) ? branch.Substring(remote.Length) : branch;
+        }
+
+        /// <summary>
+        /// The text of an author of the chosen branch in the focus view.
+        /// </summary>
+        /// <param name="author">The author with their email address, which is left out.</param>
+        /// <param name="files">How many files in the city they have changed.</param>
+        /// <returns>The text.</returns>
+        public static string Author(string author, int files)
+        {
+            return $"{NameOf(author)}: {Counted(files, "file")}";
+        }
+
+        /// <summary>
+        /// The numbers of conflicts and authors of a branch.
+        /// </summary>
+        /// <param name="row">The branch.</param>
+        /// <param name="authorCounts">See <see cref="Row"/>.</param>
+        /// <returns>The text.</returns>
+        private static string Numbers(BranchList.Row row, IReadOnlyDictionary<string, int?> authorCounts)
+        {
             string authors;
             if (!authorCounts.TryGetValue(row.Branch, out int? count))
             {
@@ -175,15 +220,16 @@ namespace SEE.VCS
             {
                 authors = Counted(count.Value, "author");
             }
-            return $"{Counted(row.ConflictCount, "conflict")}, {authors} - {row.Branch}";
+            return $"{Counted(row.ConflictCount, "conflict")}, {authors}";
         }
 
         /// <summary>
         /// The summary of the chosen branch, line by line.
         /// </summary>
         /// <param name="summary">The summary.</param>
+        /// <param name="withAuthors">Whether the authors are among them.</param>
         /// <returns>The lines.</returns>
-        public static IEnumerable<string> SummaryLines(BranchSummary summary)
+        public static IEnumerable<string> SummaryLines(BranchSummary summary, bool withAuthors = true)
         {
             if (summary.IsDefault)
             {
@@ -200,7 +246,7 @@ namespace SEE.VCS
                     + $"+{summary.LinesAdded} -{summary.LinesDeleted} lines";
             }
             yield return $"{Counted(summary.AheadBy, "commit")} ahead, {summary.BehindBy} behind {summary.DefaultBranch}";
-            if (summary.Authors.Count > 0)
+            if (withAuthors && summary.Authors.Count > 0)
             {
                 List<string> names = new();
                 foreach (string author in summary.Authors)

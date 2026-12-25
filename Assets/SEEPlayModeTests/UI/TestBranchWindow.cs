@@ -177,6 +177,109 @@ namespace SEE.UI.Window.BranchWindow
         }
 
         /// <summary>
+        /// After another branch was chosen, its item is at the top of the list, also if the summary
+        /// arrives later, while nothing else scrolls the list.
+        /// </summary>
+        /// <param name="isFocused">Whether the focus view is shown.</param>
+        /// <returns>Enumerator to wait for frames.</returns>
+        [UnityTest]
+        public IEnumerator ListIsScrolledToTheBranchChosen([Values] bool isFocused)
+        {
+            const string last = "origin/z-last";
+            BranchCity city = cityObject.GetComponent<BranchCity>();
+            List<string> branches = Enumerable.Range(0, 40).Select(i => $"origin/m{i:D2}").ToList();
+            branches.Insert(0, "origin/master");
+            branches.Add(last);
+            // The last one has the fewest conflicts and is therefore at the end of the list.
+            List<BranchConflictReport.PairOutcome> pairs = new();
+            for (int i = 1; i <= 40; i += 2)
+            {
+                pairs.Add(new BranchConflictReport.PairOutcome(branches[i], "1", branches[i + 1], "2", TrialMergeMatrix.SkipReason.None,
+                                                               new[] { "a.cs", "b.cs" }, hasConflictsOutsideScope: false, fromCache: false));
+            }
+            pairs.Add(new BranchConflictReport.PairOutcome(branches[1], "1", last, "2", TrialMergeMatrix.SkipReason.None,
+                                                           new[] { "a.cs" }, hasConflictsOutsideScope: false, fromCache: false));
+            SetField(city, "trialMergeReport", new BranchConflictReport(branches.Count, branches.ToArray(), "origin/master", 30, pairs, TimeSpan.Zero));
+            SetField(city, "selectedBranch", branches[1]);
+            Game.City.BranchFocus.BranchFocus focus = null;
+            FieldInfo active = typeof(Game.City.BranchFocus.BranchFocus).GetField("active", BindingFlags.NonPublic | BindingFlags.Static);
+            if (isFocused)
+            {
+                // Only what the window asks for; there is no city to be shown here.
+                focus = cityObject.AddComponent<Game.City.BranchFocus.BranchFocus>();
+                focus.enabled = false;
+                focus.GetType().GetField("city", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(focus, city);
+                active.SetValue(null, focus);
+            }
+            try
+            {
+                yield return Rebuild();
+                ScrollRect scrollRect = searchField.GetComponentInParent<ScrollRect>();
+                scrollRect.viewport.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 300);
+
+                // The user has scrolled to the end of the list and clicks the last branch.
+                scrollRect.verticalNormalizedPosition = 0;
+                yield return null;
+                SetField(city, "selectedBranch", last);
+                yield return Rebuild();
+                yield return Rebuild();
+                string[] authors = Enumerable.Range(0, 8).Select(i => $"Author {i} <{i}@example.org>").ToArray();
+                SetField(city, "branchSummary", new BranchSummary(last, "1", "origin/master", "2", isDefault: false, aheadBy: 1, behindBy: 0,
+                                                                  new[] { "a.cs" }, fileCount: 1, linesAdded: 7, linesDeleted: 2, authors,
+                                                                  new Dictionary<string, IReadOnlyList<string>> { ["a.cs"] = authors },
+                                                                  fromCache: false, TimeSpan.Zero));
+                yield return Rebuild();
+                if (isFocused)
+                {
+                    // Eight authors below it make the list long enough.
+                    Assert.That(TopOf("z-last"), Is.EqualTo(0).Within(1));
+                }
+                else
+                {
+                    Assert.That(TopOf("z-last"), Is.InRange(-1, 200));
+                }
+
+                // One in the middle.
+                SetField(city, "selectedBranch", "origin/m20");
+                yield return Rebuild();
+                Assert.That(TopOf("m20"), Is.EqualTo(0).Within(1));
+
+                // Neither other changes nor the user scrolling meanwhile bring it back.
+                scrollRect.content.anchoredPosition += new Vector2(0, -400);
+                yield return null;
+                float before = scrollRect.content.anchoredPosition.y;
+                yield return Rebuild();
+                yield return Rebuild();
+                Assert.That(scrollRect.content.anchoredPosition.y, Is.EqualTo(before).Within(1));
+            }
+            finally
+            {
+                if (isFocused)
+                {
+                    active.SetValue(null, null);
+                }
+            }
+
+            IEnumerator Rebuild()
+            {
+                cityObject.SendMessage("MarkOutdated");
+                yield return null;
+                yield return null;
+            }
+
+            // How far the item of a branch is below the upper edge of the visible part.
+            float TopOf(string branch)
+            {
+                ScrollRect scrollRect = searchField.GetComponentInParent<ScrollRect>();
+                RectTransform item = (RectTransform)Items().Single(item => item.GetComponentsInChildren<TextMeshProUGUI>()
+                                                                               .Any(text => text.text.StartsWith(branch) || text.text.EndsWith($" - origin/{branch}")));
+                Vector3[] corners = new Vector3[4];
+                item.GetWorldCorners(corners);
+                return scrollRect.viewport.rect.yMax - scrollRect.viewport.InverseTransformPoint(corners[1]).y;
+            }
+        }
+
+        /// <summary>
         /// The items of the list.
         /// </summary>
         /// <returns>The items from top to bottom.</returns>

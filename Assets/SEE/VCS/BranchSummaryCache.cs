@@ -54,6 +54,12 @@ namespace SEE.VCS
             internal IReadOnlyDictionary<string, IReadOnlyList<string>> AuthorsByFile { get; }
 
             /// <summary>
+            /// The lines added to and removed from every path within the scope touched; see
+            /// <see cref="BranchSummary.LinesByFile"/>.
+            /// </summary>
+            internal IReadOnlyDictionary<string, (int Added, int Deleted)> LinesByFile { get; }
+
+            /// <summary>
             /// Constructor.
             /// </summary>
             /// <param name="paths">The paths within the scope touched.</param>
@@ -62,9 +68,11 @@ namespace SEE.VCS
             /// <param name="linesDeleted">The lines removed within the scope.</param>
             /// <param name="authors">The distinct authors of all commits.</param>
             /// <param name="authorsByFile">The authors of every path within the scope touched.</param>
+            /// <param name="linesByFile">The lines added to and removed from each of these paths.</param>
             internal Entry(IReadOnlyList<string> paths, int fileCount, int linesAdded, int linesDeleted,
                            IReadOnlyList<string> authors,
-                           IReadOnlyDictionary<string, IReadOnlyList<string>> authorsByFile)
+                           IReadOnlyDictionary<string, IReadOnlyList<string>> authorsByFile,
+                           IReadOnlyDictionary<string, (int Added, int Deleted)> linesByFile)
             {
                 Paths = paths;
                 FileCount = fileCount;
@@ -72,6 +80,7 @@ namespace SEE.VCS
                 LinesDeleted = linesDeleted;
                 Authors = authors;
                 AuthorsByFile = authorsByFile;
+                LinesByFile = linesByFile;
             }
         }
 

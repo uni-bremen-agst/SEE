@@ -66,6 +66,11 @@ namespace SEE.UI.Window.BranchWindow
         private const float fontSize = 24;
 
         /// <summary>
+        /// The size of the font of the branches in the focus view.
+        /// </summary>
+        private const float focusFontSize = 20;
+
+        /// <summary>
         /// The distance the list is scrolled per unit of the mouse wheel. The prefab has 0.1,
         /// with which the list hardly moves.
         /// </summary>
@@ -106,6 +111,33 @@ namespace SEE.UI.Window.BranchWindow
         /// The object containing the items; null until the window has been set up.
         /// </summary>
         private RectTransform items;
+
+        /// <summary>
+        /// Scrolls the list.
+        /// </summary>
+        private ScrollRect scrollRect;
+
+        /// <summary>
+        /// The item of the branch chosen; null if it is not in the list.
+        /// </summary>
+        private RectTransform chosenItem;
+
+        /// <summary>
+        /// The branch chosen when the list was built last.
+        /// </summary>
+        private string listedBranch;
+
+        /// <summary>
+        /// Whether the list is to be scrolled to <see cref="chosenItem"/>, because another branch
+        /// has been chosen, whose summary may still be missing.
+        /// </summary>
+        private bool scrollsToChosen;
+
+        /// <summary>
+        /// Where the list was scrolled to for the sake of <see cref="scrollsToChosen"/>; null if
+        /// that has not been done yet.
+        /// </summary>
+        private float? scrolledTo;
 
         /// <summary>
         /// The field in which the user searches for a branch.
@@ -190,7 +222,8 @@ namespace SEE.UI.Window.BranchWindow
             root.Find("Search/Filter").gameObject.SetActive(false);
             root.Find("Search/Sort").gameObject.SetActive(false);
             root.Find("Search/Group").gameObject.SetActive(false);
-            root.gameObject.MustGetComponent<ScrollRect>().scrollSensitivity = scrollSensitivity;
+            scrollRect = root.gameObject.MustGetComponent<ScrollRect>();
+            scrollRect.scrollSensitivity = scrollSensitivity;
 
             searchField = root.Find("Search/SearchField").gameObject.MustGetComponent<TMP_InputField>();
             // Told before another input field is selected, which switches them off for itself.
@@ -199,6 +232,7 @@ namespace SEE.UI.Window.BranchWindow
 
             City.BranchPanelChanged += MarkOutdated;
             City.StartAuthorCounts();
+            listedBranch = City.SelectedBranch;
             Rebuild();
             if (BranchFocus.IsShown(City))
             {
@@ -413,10 +447,10 @@ namespace SEE.UI.Window.BranchWindow
         }
 
         /// <summary>
-        /// The left and right edge of the window on the screen in pixels.
+        /// The place of the window on the screen in pixels.
         /// </summary>
-        /// <returns>The edges; null if the window is not visible.</returns>
-        internal (float Left, float Right)? HorizontalExtent()
+        /// <returns>The place; null if the window is not visible.</returns>
+        internal Rect? ScreenRect()
         {
             Panel panel = PanelOfWindow();
             if (panel == null || !Window.activeInHierarchy)
@@ -424,9 +458,10 @@ namespace SEE.UI.Window.BranchWindow
                 return null;
             }
             // The canvas of the UI is an overlay on the screen, whose units are pixels.
-            Vector3[] corners = new Vector3[4];
-            panel.RectTransform.GetWorldCorners(corners);
-            return (corners[0].x, corners[2].x);
+            Rect rect = panel.RectTransform.rect;
+            Vector2 min = panel.RectTransform.TransformPoint(rect.min);
+            Vector2 max = panel.RectTransform.TransformPoint(rect.max);
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
         #endregion
@@ -439,16 +474,64 @@ namespace SEE.UI.Window.BranchWindow
         private void MarkOutdated() => outdated = true;
 
         /// <summary>
-        /// Builds the list anew from the current state of the city.
+        /// Builds the list anew from the current state of the city. Scrolls it only if another
+        /// branch has been chosen.
         /// </summary>
         private void Rebuild()
         {
+            if (listedBranch != City.SelectedBranch)
+            {
+                listedBranch = City.SelectedBranch;
+                scrollsToChosen = true;
+                scrolledTo = null;
+            }
+            BuildList();
+            if (scrollsToChosen)
+            {
+                ScrollToChosen();
+            }
+        }
+
+        /// <summary>
+        /// Scrolls the list so that the branch chosen is at the top, with its details below. To be
+        /// called whenever the list has been built until the details are there, as the list
+        /// may be too short before.
+        /// </summary>
+        private void ScrollToChosen()
+        {
+            // The user has scrolled meanwhile.
+            if (scrolledTo != null && Mathf.Abs(items.anchoredPosition.y - scrolledTo.Value) > 1)
+            {
+                scrollsToChosen = false;
+                return;
+            }
+            if (chosenItem == null)
+            {
+                return;
+            }
+            LayoutRebuilder.ForceRebuildLayoutImmediate(items);
+            float top = -(chosenItem.localPosition.y + chosenItem.rect.yMax);
+            float end = Mathf.Max(items.rect.height - scrollRect.viewport.rect.height, 0);
+            scrollRect.StopMovement();
+            items.anchoredPosition = items.anchoredPosition.WithXY(y: Mathf.Min(top, end));
+            scrolledTo = items.anchoredPosition.y;
+            scrollsToChosen = City.SelectedBranchSummary == null && !SelectedBranchConflicts.IsNoBranch(listedBranch);
+        }
+
+        /// <summary>
+        /// Replaces all items by those for the current state of the city.
+        /// </summary>
+        private void BuildList()
+        {
             outdated = false;
+            chosenItem = null;
             focusLabel = null;
             // An item destroyed does not tell that the mouse has left it.
             HideTooltip();
             foreach (Transform child in items)
             {
+                // It is destroyed only at the end of the frame and must not take space until then.
+                child.gameObject.SetActive(false);
                 Destroyer.Destroy(child.gameObject);
             }
 
@@ -477,11 +560,13 @@ namespace SEE.UI.Window.BranchWindow
                 AddItem($"{chosen} is the default branch: the city is shown as usual.", Icons.Info, 0, plainColor);
             }
 
+            bool isFocused = BranchFocus.IsShown(City);
             IReadOnlyList<BranchList.Row> rows = BranchList.Rows(report);
             IReadOnlyList<BranchList.Row> found = BranchList.Search(rows, searchField.text);
             foreach (BranchList.Row row in found)
             {
-                AddBranch(BranchPanelTexts.Row(row, City.BranchAuthorCounts), row.Branch, chosen);
+                AddBranch(isFocused ? BranchPanelTexts.FocusRow(row, City.BranchAuthorCounts)
+                                    : BranchPanelTexts.Row(row, City.BranchAuthorCounts), row.Branch, chosen);
                 if (row.Branch == chosen)
                 {
                     AddDetails(report, chosen);
@@ -500,6 +585,7 @@ namespace SEE.UI.Window.BranchWindow
         /// <param name="branch">The chosen branch.</param>
         private void AddDetails(BranchConflictReport report, string branch)
         {
+            bool isFocused = BranchFocus.IsShown(City);
             BranchSummary summary = City.SelectedBranchSummary;
             if (summary == null)
             {
@@ -507,9 +593,17 @@ namespace SEE.UI.Window.BranchWindow
             }
             else
             {
-                foreach (string line in BranchPanelTexts.SummaryLines(summary))
+                foreach (string line in BranchPanelTexts.SummaryLines(summary, withAuthors: !isFocused))
                 {
                     AddItem(line, Icons.Info, 1, plainColor);
+                }
+                if (isFocused)
+                {
+                    // In the colors of their spheres and lines.
+                    foreach (AuthorColors.Entry author in AuthorColors.Of(City))
+                    {
+                        AddItem(BranchPanelTexts.Author(author.Author, author.Files), Icons.Pencil, 1, author.Color);
+                    }
                 }
             }
 
@@ -519,9 +613,14 @@ namespace SEE.UI.Window.BranchWindow
             foreach (KeyValuePair<string, IReadOnlyList<string>> conflict in conflicts)
             {
                 string path = conflict.Key;
+                IReadOnlyList<string> others = conflict.Value;
+                if (isFocused)
+                {
+                    others = others.Select(BranchPanelTexts.ShortBranch).ToList();
+                }
                 bool hasBuilding = gameNodes.Contains(path);
                 // Without any game node, the city is not drawn, which the status tells.
-                string text = BranchPanelTexts.ConflictingFile(path, conflict.Value, hasBuilding || gameNodes.Count == 0);
+                string text = BranchPanelTexts.ConflictingFile(path, others, hasBuilding || gameNodes.Count == 0);
                 if (hasBuilding)
                 {
                     AddItem(text, Icons.LightBulb, 2, clickableColor, () => City.HighlightFile(path));
@@ -530,9 +629,9 @@ namespace SEE.UI.Window.BranchWindow
                 {
                     AddItem(text, Icons.Code, 2, plainColor);
                 }
-                if (conflict.Value.Count > 1)
+                if (others.Count > 1)
                 {
-                    foreach (string other in conflict.Value)
+                    foreach (string other in others)
                     {
                         AddItem(other, Icons.Split, 3, plainColor);
                     }
@@ -549,8 +648,39 @@ namespace SEE.UI.Window.BranchWindow
         private void AddBranch(string text, string branch, string chosen)
         {
             bool isChosen = branch == chosen;
-            AddItem(text, isChosen ? Icons.CheckedRadio : Icons.EmptyRadio, 0,
-                    isChosen ? chosenColor : clickableColor, () => City.SelectedBranch = branch);
+            TextMeshProUGUI textMesh = AddItem(text, isChosen ? Icons.CheckedRadio : Icons.EmptyRadio, 0,
+                                               isChosen ? chosenColor : clickableColor, () => City.SelectedBranch = branch);
+            if (isChosen)
+            {
+                chosenItem = (RectTransform)textMesh.transform.parent.parent;
+            }
+            if (BranchFocus.IsShown(City))
+            {
+                ShowInFull(textMesh);
+            }
+        }
+
+        /// <summary>
+        /// Lets an item be as high as its text needs, broken into lines.
+        /// </summary>
+        /// <param name="textMesh">The component showing the text.</param>
+        private void ShowInFull(TextMeshProUGUI textMesh)
+        {
+            RectTransform foreground = (RectTransform)textMesh.transform.parent;
+            RectTransform item = (RectTransform)foreground.parent;
+            RectTransform background = (RectTransform)item.Find("Background");
+            textMesh.fontSize = focusFontSize;
+            textMesh.textWrappingMode = TextWrappingModes.Normal;
+            // The width of the item is set by the list only later on.
+            float width = items.rect.width + textMesh.rectTransform.sizeDelta.x;
+            float missing = textMesh.GetPreferredValues(textMesh.text, width, 0).y + focusFontSize / 2 - item.sizeDelta.y;
+            if (missing > 0)
+            {
+                foreach (RectTransform part in new[] { item, foreground, background })
+                {
+                    part.sizeDelta += new Vector2(0, missing);
+                }
+            }
         }
 
         /// <summary>

@@ -20,7 +20,7 @@ namespace SEE.Game.City
         /// <summary>
         /// The sphere of the author.
         /// </summary>
-        private Transform sphere;
+        internal Transform Sphere { get; private set; }
 
         /// <summary>
         /// The game node of the file.
@@ -30,7 +30,7 @@ namespace SEE.Game.City
         /// <summary>
         /// The line drawn.
         /// </summary>
-        private LineRenderer line;
+        internal LineRenderer Line { get; private set; }
 
         /// <summary>
         /// Draws the line from <paramref name="sphere"/> to the roof of <paramref name="file"/>.
@@ -41,27 +41,32 @@ namespace SEE.Game.City
         /// <param name="material">The material of the line.</param>
         internal void Draw(Transform sphere, GameObject file, float width, Material material)
         {
-            this.sphere = sphere;
+            Sphere = sphere;
             this.file = file;
-            line = LineFactory.Draw(gameObject, sphere.position, file.GetRoofCenter(), width, material);
+            Line = LineFactory.Draw(gameObject, sphere.position, file.GetRoofCenter(), width, material);
         }
 
         /// <summary>
-        /// Follows both ends; hides the line if either is gone.
+        /// Follows both ends in every frame.
         /// </summary>
-        private void Update()
+        private void Update() => Follow();
+
+        /// <summary>
+        /// Moves the line to both ends; hides it if either is gone.
+        /// </summary>
+        internal void Follow()
         {
-            if (line == null)
+            if (Line == null)
             {
                 return;
             }
-            if (sphere == null || file == null)
+            if (Sphere == null || file == null)
             {
-                line.enabled = false;
+                Line.enabled = false;
                 return;
             }
-            line.SetPosition(0, sphere.position);
-            line.SetPosition(1, file.GetRoofCenter());
+            Line.SetPosition(0, Sphere.position);
+            Line.SetPosition(1, file.GetRoofCenter());
         }
     }
 }

@@ -75,6 +75,11 @@ namespace SEE.Game.City.BranchFocus
         private float? glideTime;
 
         /// <summary>
+        /// Whether the camera is moving to another point on its own.
+        /// </summary>
+        internal bool IsGliding => glideTime != null;
+
+        /// <summary>
         /// Where the mouse was pressed or, once it is dragged, was in the last frame;
         /// null if it is not pressed.
         /// </summary>

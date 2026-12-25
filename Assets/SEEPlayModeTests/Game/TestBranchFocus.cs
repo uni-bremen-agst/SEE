@@ -1,9 +1,13 @@
 using NUnit.Framework;
+using SEE.Components.GameNodes.BranchCity;
 using SEE.Controls.CodeCityActions;
 using SEE.Controls.Interactables;
 using SEE.Controls.KeyActions;
+using SEE.Factories;
+using SEE.GraphProviders.VCS;
 using SEE.UI;
 using SEE.UI.PopupMenus;
+using SEE.UI.StateIndicator;
 using SEE.UI.Window;
 using SEE.UI.Window.BranchWindow;
 using SEE.Utils;
@@ -251,6 +255,123 @@ namespace SEE.Game.City.BranchFocus
         }
 
         /// <summary>
+        /// The spheres, lines, colors and indicators are changed in the view and are exactly as before
+        /// afterwards, also if the city shows its branch anew in between.
+        /// </summary>
+        [UnityTest]
+        [LoadScene]
+        [Timeout(120000)]
+        public IEnumerator LookIsRestored()
+        {
+            AuthorSphere[] spheres = AddAuthors();
+            StateIndicator indicator = LocalPlayer.Instance.AddComponent<StateIndicator>();
+            yield return null;
+            yield return null;
+            GameObject panel = (GameObject)typeof(AbstractStateIndicator)
+                .GetField("Indicator", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(indicator);
+            Assert.That(panel.activeSelf, Is.True);
+            int materials = 0;
+            string look = Look();
+            string before = Snapshot();
+            for (int i = 0; i < 10; i++)
+            {
+                yield return Enter();
+                Assert.That(Look(), Is.Not.EqualTo(look));
+                Assert.That(panel.activeSelf, Is.False);
+                Assert.That(spheres[0].GetComponent<Renderer>().HasPropertyBlock(), Is.True);
+                Assert.That(building.GetComponent<Renderer>().HasPropertyBlock(), Is.False);
+                Assert.That(building.transform.parent.GetComponent<Renderer>().HasPropertyBlock(), Is.True);
+                if (i % 2 == 0)
+                {
+                    SetFiles(building);
+                    yield return null;
+                    yield return null;
+                }
+                yield return Leave();
+                yield return null;
+                Assert.That(Look(), Is.EqualTo(look), $"After {i + 1} times");
+                Assert.That(Snapshot(), Is.EqualTo(before), $"After {i + 1} times");
+                Assert.That(panel.activeSelf, Is.True);
+                Assert.That(GameObject.Find("FocusLabels"), Is.Null);
+                if (i == 0)
+                {
+                    // Not before the first time, which loads the material they are copied from.
+                    materials = LineMaterials();
+                }
+            }
+            Assert.That(LineMaterials(), Is.EqualTo(materials));
+
+            static int LineMaterials()
+            {
+                return Resources.FindObjectsOfTypeAll<Material>().Count(material => material.name.Contains("PortalFreeLine"));
+            }
+        }
+
+        /// <summary>
+        /// The names of files and authors are shown, and the spheres stay above the city on the
+        /// screen while the camera circles around it.
+        /// </summary>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator SpheresNeverHideTheCity()
+        {
+            AuthorSphere[] spheres = AddAuthors();
+            yield return Enter();
+            yield return new WaitForSecondsRealtime(1);
+            Assert.That(Names(), Is.EquivalentTo(new[] { "File.cs", "Other.cs", "Anna", "Ben" }));
+
+            OrbitCamera orbit = (OrbitCamera)typeof(BranchFocus)
+                .GetField("orbit", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(city.GetComponent<BranchFocus>());
+            for (int i = 0; i < 24; i++)
+            {
+                orbit.Press(Vector2.zero, 1);
+                orbit.Move(new Vector2(2, 0));
+                orbit.Move(new Vector2(62, 0));
+                orbit.Release();
+                yield return null;
+                yield return null;
+                Vector3 anna = playerCamera.WorldToViewportPoint(spheres[0].transform.position);
+                Vector3 ben = playerCamera.WorldToViewportPoint(spheres[1].transform.position);
+                Assert.That(anna.x, Is.LessThan(ben.x));
+                foreach (GameObject file in city.BranchFileNodes)
+                {
+                    Assert.That(anna.y, Is.GreaterThan(playerCamera.WorldToViewportPoint(file.transform.position).y));
+                }
+            }
+            yield return Leave();
+        }
+
+        /// <summary>
+        /// The window shows the full name of the branch and the authors only in the view, and has
+        /// its usual look outside.
+        /// </summary>
+        [UnityTest]
+        [LoadScene]
+        public IEnumerator WindowShowsAuthorsOnlyInTheView()
+        {
+            AddAuthors();
+            window.gameObject.SendMessage("MarkOutdated");
+            yield return null;
+            yield return null;
+            string before = Texts();
+            Assert.That(before, Does.Contain("2 authors: Anna, Ben").And.Not.Contain("Anna: 2 files"));
+            yield return Enter();
+            yield return null;
+            Assert.That(Texts(), Does.Contain("Anna: 2 files").And.Contain("Ben: 1 file").And.Contain("a\n0 conflicts"));
+            yield return Leave();
+            yield return null;
+            yield return null;
+            Assert.That(Texts(), Is.EqualTo(before));
+
+            string Texts()
+            {
+                return string.Join("|", window.Window.transform.Find("Content").GetComponentsInChildren<TextMeshProUGUI>()
+                                              .Select(text => $"{text.text} {text.fontSize} {text.color} "
+                                                              + $"{((RectTransform)text.transform.parent.parent).rect.size}"));
+            }
+        }
+
+        /// <summary>
         /// The room is back at once if the city is destroyed.
         /// </summary>
         /// <returns>Enumerator to wait for frames.</returns>
@@ -314,7 +435,7 @@ namespace SEE.Game.City.BranchFocus
                                                                 BindingFlags.NonPublic | BindingFlags.Instance);
             object original = files.GetValue(city);
             files.SetValue(city, null);
-            LogAssert.Expect(LogType.Exception, new Regex(nameof(NullReferenceException)));
+            LogAssert.Expect(LogType.Exception, new Regex(nameof(ArgumentNullException)));
             BranchFocus.Enter(city);
             yield return null;
             yield return null;
@@ -482,6 +603,8 @@ namespace SEE.Game.City.BranchFocus
         [Timeout(120000)]
         public IEnumerator EveryVisibleBuildingCanBeClicked()
         {
+            // As in a real city, whose ground is a node, too; it limits how far one can zoom out.
+            cityObject.tag = Tags.Node;
             building.AddComponent<InteractableGraphElement>();
             building.layer = Layers.InteractableGraphObjects;
             typeof(BranchCity).GetProperty(nameof(BranchCity.BranchFileNodes), BindingFlags.NonPublic | BindingFlags.Instance)
@@ -652,6 +775,101 @@ namespace SEE.Game.City.BranchFocus
             InputSystem.QueueStateEvent(mouse, state);
             yield return null;
             yield return null;
+        }
+
+        /// <summary>
+        /// Gives the city a second file, two authors with spheres and lines, a summary and a conflict.
+        /// </summary>
+        /// <returns>The spheres.</returns>
+        private AuthorSphere[] AddAuthors()
+        {
+            GameObject second = Cube("src/Other.cs", cityObject.transform, new Vector3(-0.8f, 1, -0.5f), 0.2f * Vector3.one);
+            second.tag = Tags.Node;
+            GameObject directory = Cube("src", cityObject.transform, new Vector3(0, 0.91f, 0), new Vector3(2, 0.01f, 2));
+            directory.tag = Tags.Node;
+            building.transform.SetParent(directory.transform, true);
+            second.transform.SetParent(directory.transform, true);
+
+            Material material = MaterialsFactory.New(MaterialsFactory.ShaderType.PortalFree, Color.red);
+            string[] authors = { "Anna <anna@example.org>", "Ben <ben@example.org>" };
+            AuthorSphere[] spheres = new AuthorSphere[2];
+            for (int i = 0; i < 2; i++)
+            {
+                GameObject sphere = AuthorSphere.CreateAuthor(cityObject, new FileAuthor(authors[i]), material, new Vector3(i, 3, 1));
+                created.Add(sphere);
+                spheres[i] = sphere.GetComponent<AuthorSphere>();
+            }
+            AddLine(spheres[0], building, material);
+            AddLine(spheres[0], second, material);
+            AddLine(spheres[1], second, material);
+            Dictionary<string, IReadOnlyList<string>> authorsByFile = new()
+            {
+                [building.name] = new[] { authors[0] },
+                [second.name] = authors
+            };
+            SetField("branchSummary", new BranchSummary("origin/a", "1", "origin/master", "2", isDefault: false, aheadBy: 1, behindBy: 0,
+                                                        new[] { building.name, second.name }, fileCount: 2, linesAdded: 7, linesDeleted: 2,
+                                                        authors, authorsByFile, fromCache: false, TimeSpan.Zero,
+                                                        new Dictionary<string, (int, int)>
+                                                        {
+                                                            [building.name] = (3, 1),
+                                                            [second.name] = (4, 1)
+                                                        }));
+            SetFiles(building, second);
+            return spheres;
+        }
+
+        /// <summary>
+        /// Draws a line as the city does it.
+        /// </summary>
+        /// <param name="sphere">The sphere of the author.</param>
+        /// <param name="file">The file.</param>
+        /// <param name="material">The material.</param>
+        private void AddLine(AuthorSphere sphere, GameObject file, Material material)
+        {
+            New($"Line to {file.name}", cityObject.transform).AddComponent<BranchViewEdge>()
+                .Draw(sphere.transform, file, 0.02f, material);
+        }
+
+        /// <summary>
+        /// Tells the city which files the branch has, as if it had shown it anew.
+        /// </summary>
+        /// <param name="files">The files.</param>
+        private void SetFiles(params GameObject[] files)
+        {
+            typeof(BranchCity).GetProperty(nameof(BranchCity.BranchFileNodes), BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(city, new List<GameObject>(files));
+        }
+
+        /// <summary>
+        /// How the city looks: colors, spheres and lines.
+        /// </summary>
+        /// <returns>The state.</returns>
+        private string Look()
+        {
+            List<string> lines = new();
+            foreach (Renderer renderer in cityObject.GetComponentsInChildren<Renderer>(true))
+            {
+                Transform place = renderer.transform;
+                lines.Add($"{renderer.name} {renderer.sharedMaterial.GetInstanceID()} {(renderer.sharedMaterial.HasProperty("_Color") ? renderer.sharedMaterial.color : default)} "
+                          + $"{renderer.HasPropertyBlock()} {renderer.forceRenderingOff} {place.localPosition:R} {place.localScale:R}");
+                if (renderer is LineRenderer line)
+                {
+                    lines.Add($"  {line.startWidth:R} {line.endWidth:R} {line.startColor} {line.endColor} "
+                              + $"{line.GetPosition(0):F4} {line.GetPosition(1):F4}");
+                }
+            }
+            return string.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// The names shown currently.
+        /// </summary>
+        /// <returns>The names.</returns>
+        private static List<string> Names()
+        {
+            return GameObject.Find("FocusLabels").GetComponentsInChildren<CanvasGroup>().Where(label => label.alpha > 0)
+                .Select(label => label.GetComponentInChildren<TextMeshProUGUI>().text).ToList();
         }
 
         /// <summary>

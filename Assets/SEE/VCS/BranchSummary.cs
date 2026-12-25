@@ -77,6 +77,13 @@ namespace SEE.VCS
         public int LinesDeleted { get; }
 
         /// <summary>
+        /// The lines added to and removed from every one of <see cref="Paths"/>. Both names of
+        /// a renamed file have the same numbers, which count only once in <see cref="LinesAdded"/>
+        /// and <see cref="LinesDeleted"/>. A deleted file has only removed lines.
+        /// </summary>
+        public IReadOnlyDictionary<string, (int Added, int Deleted)> LinesByFile { get; }
+
+        /// <summary>
         /// The distinct authors, after the .mailmap of the repository, of all commits
         /// from the merge base to the tip, whether they touch the scope or not, sorted.
         /// </summary>
@@ -118,12 +125,14 @@ namespace SEE.VCS
         /// <param name="authorsByFile">The authors of every file of the branch.</param>
         /// <param name="fromCache">Whether the changes were taken from the cache.</param>
         /// <param name="elapsed">How long the summary took.</param>
+        /// <param name="linesByFile">The lines added to and removed from every file; null for none.</param>
         internal BranchSummary(string branch, string tipSha, string defaultBranch, string mergeBaseSha,
                                bool isDefault, int aheadBy, int behindBy,
                                IReadOnlyList<string> paths, int fileCount, int linesAdded, int linesDeleted,
                                IReadOnlyList<string> authors,
                                IReadOnlyDictionary<string, IReadOnlyList<string>> authorsByFile,
-                               bool fromCache, TimeSpan elapsed)
+                               bool fromCache, TimeSpan elapsed,
+                               IReadOnlyDictionary<string, (int Added, int Deleted)> linesByFile = null)
         {
             Branch = branch;
             TipSha = tipSha;
@@ -140,6 +149,7 @@ namespace SEE.VCS
             AuthorsByFile = authorsByFile ?? new Dictionary<string, IReadOnlyList<string>>();
             FromCache = fromCache;
             Elapsed = elapsed;
+            LinesByFile = linesByFile ?? new Dictionary<string, (int Added, int Deleted)>();
         }
 
         /// <summary>

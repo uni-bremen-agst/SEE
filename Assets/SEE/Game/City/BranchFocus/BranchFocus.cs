@@ -11,6 +11,7 @@ using SEE.ReversibleActionHistory;
 using SEE.UI;
 using SEE.UI.Notification;
 using SEE.UI.PopupMenus;
+using SEE.UI.StateIndicator;
 using SEE.UI.Window.BranchWindow;
 using SEE.UserSettings;
 using SEE.Utils;
@@ -91,6 +92,16 @@ namespace SEE.Game.City.BranchFocus
         /// because the effects of the camera, such as its vignette, darken the image.
         /// </summary>
         private static readonly Color nightBlue = new(0.045f, 0.115f, 0.265f);
+
+        /// <summary>
+        /// The color of the names of conflicting files, similar to that of their markers.
+        /// </summary>
+        private static readonly Color conflictColor = new(1, 0.55f, 1);
+
+        /// <summary>
+        /// The width of the lines to the authors relative to the distance of the camera; about two pixels.
+        /// </summary>
+        private const float relativeLineWidth = 0.0013f;
 
         /// <summary>
         /// The path of the prefab for the reminder of how to leave.
@@ -209,14 +220,45 @@ namespace SEE.Game.City.BranchFocus
         private float nextSearch;
 
         /// <summary>
-        /// The visible renderers; a field only to be reused.
+        /// Colors the city and moves the spheres of the authors.
         /// </summary>
-        private readonly List<Renderer> visible = new();
+        private readonly FocusStyle style = new();
 
         /// <summary>
-        /// The renderers beneath <see cref="cursor"/>; a field only to be reused.
+        /// Shows the names of files and authors; null if there is no canvas.
         /// </summary>
-        private readonly List<Renderer> cursorRenderers = new();
+        private FocusLabels labels;
+
+        /// <summary>
+        /// The files of the branch for which <see cref="style"/> was applied last. The city has
+        /// another list whenever it shows its branch anew.
+        /// </summary>
+        private IReadOnlyList<GameObject> styledFiles;
+
+        /// <summary>
+        /// What the camera was directed at last, how, and in which part of the screen.
+        /// </summary>
+        private (List<Bounds> Boxes, FocusFraming.Shot Shot, FocusFraming.Area Area) framing;
+
+        /// <summary>
+        /// The point the camera was directed at last.
+        /// </summary>
+        private Vector3 framedCenter;
+
+        /// <summary>
+        /// The reminder of how to leave; may be null.
+        /// </summary>
+        private RectTransform reminderPlace;
+
+        /// <summary>
+        /// The parts of the screen covered by the window and the reminder; a field only to be reused.
+        /// </summary>
+        private readonly List<Rect> covered = new();
+
+        /// <summary>
+        /// Measures how long the work of every frame takes: spheres, names and search.
+        /// </summary>
+        private Measure frames;
 
         /// <summary>
         /// Measures how long the searches for new objects take.
@@ -447,6 +489,7 @@ namespace SEE.Game.City.BranchFocus
                 Stopwatch stopwatch = Stopwatch.StartNew();
                 active = this;
                 searches = new Measure();
+                frames = new Measure();
                 heldButton = null;
                 dragEnded = false;
                 actionVersion = GlobalActionHistory.ActionTransitionVersion;
@@ -472,8 +515,11 @@ namespace SEE.Game.City.BranchFocus
                 isolation.Search();
 
                 orbit = new OrbitCamera(viewCamera.transform.eulerAngles.y, initialPitch);
-                Frame(glide: false);
                 ShowReminder();
+                ShowLabels();
+                undo.Push(("colors, spheres and lines", style.Restore));
+                ApplyStyle();
+                Frame(glide: false);
                 state.Enter();
                 Debug.Log($"Focus view of city \"{name}\" entered in {stopwatch.ElapsedMilliseconds} ms: "
                           + $"{isolation.HiddenRenderers} renderers of the room hidden.\n");
@@ -517,7 +563,8 @@ namespace SEE.Game.City.BranchFocus
                         Debug.LogException(e);
                     }
                 }
-                Debug.Log($"Focus view left in {stopwatch.ElapsedMilliseconds} ms. Search for new objects: {searches}.\n");
+                Debug.Log($"Focus view left in {stopwatch.ElapsedMilliseconds} ms. Search for new objects: {searches}. "
+                          + $"With spheres and names: {frames}.\n");
             }
             if (active == this)
             {
@@ -591,6 +638,8 @@ namespace SEE.Game.City.BranchFocus
             Suspend(player.GetComponentsInChildren<ZoomActionDesktop>(true));
             Suspend(player.GetComponentsInChildren<ShuffleAction>(true));
             Suspend(player.GetComponentsInChildren<PlayerMenu>(true));
+            // Whose window this is and which action is chosen in the room does not matter here.
+            Suspend(player.GetComponentsInChildren<AbstractStateIndicator>(true));
         }
 
         /// <summary>
@@ -656,6 +705,7 @@ namespace SEE.Game.City.BranchFocus
             }));
             reminder.name = "FocusReminder";
             RectTransform rectTransform = (RectTransform)reminder.transform;
+            reminderPlace = rectTransform;
             rectTransform.anchorMin = rectTransform.anchorMax = rectTransform.pivot = new Vector2(0.5f, 0);
             rectTransform.anchoredPosition = new Vector2(0, 10);
             rectTransform.sizeDelta = new Vector2(320, 40);
@@ -665,6 +715,60 @@ namespace SEE.Game.City.BranchFocus
             foreach (Graphic graphic in reminder.GetComponentsInChildren<Graphic>())
             {
                 graphic.raycastTarget = false;
+            }
+        }
+
+        /// <summary>
+        /// Prepares showing the names of files and authors.
+        /// </summary>
+        private void ShowLabels()
+        {
+            GameObject canvas = UICanvas.Canvas;
+            labels = canvas == null ? null : new FocusLabels(canvas.transform);
+            if (labels != null)
+            {
+                undo.Push(("names", labels.Dispose));
+            }
+        }
+
+        /// <summary>
+        /// Colors the city as it is shown now, and names its files and authors.
+        /// </summary>
+        private void ApplyStyle()
+        {
+            styledFiles = city.BranchFileNodes;
+            style.Restore();
+            style.Apply(city);
+            if (labels == null)
+            {
+                return;
+            }
+
+            labels.Clear();
+            Dictionary<string, GameObject> buildings = new();
+            foreach (GameObject file in styledFiles)
+            {
+                if (file != null && file.activeInHierarchy)
+                {
+                    buildings[file.name] = file;
+                }
+            }
+            BranchSummary summary = city.SelectedBranchSummary;
+            BranchConflictReport report = city.TrialMergeReport;
+            IReadOnlyDictionary<string, IReadOnlyList<string>> conflicts = report == null
+                ? null : SelectedBranchConflicts.ByFile(report, city.SelectedBranch);
+            IReadOnlyList<LabelChoice.Choice> choices = LabelChoice.Choose(
+                buildings.Keys, file => conflicts != null && conflicts.ContainsKey(file),
+                file => summary != null && summary.LinesByFile.TryGetValue(file, out (int Added, int Deleted) lines)
+                    ? lines.Added + lines.Deleted : 0);
+            foreach ((GameObject sphere, string author, Color color) in style.Authors)
+            {
+                labels.Add(sphere, author, color, LabelPlacement.Kind.Author);
+            }
+            foreach (LabelChoice.Choice choice in choices)
+            {
+                labels.Add(buildings[choice.Path], choice.Text, choice.IsConflicting ? conflictColor : Color.white,
+                           choice.IsConflicting ? LabelPlacement.Kind.Conflict : LabelPlacement.Kind.Other);
             }
         }
 
@@ -709,12 +813,6 @@ namespace SEE.Game.City.BranchFocus
                 return;
             }
 
-            // The files of a branch chosen just now are not known yet; until then, the
-            // camera stays.
-            if (city.SelectedBranch != framedBranch && city.SelectedBranchSummary != null)
-            {
-                Frame(glide: true);
-            }
             // When Play mode is stopped, the event system, which tells whether the mouse is over
             // a window, is gone one frame earlier than this component.
             if (state.Phase == FocusPhase.Focus && EventSystem.current != null)
@@ -826,7 +924,9 @@ namespace SEE.Game.City.BranchFocus
                 Restore();
                 return;
             }
+            Stopwatch stopwatch = Stopwatch.StartNew();
             SearchRoom();
+            FollowCity();
 
             orbit.Advance(time);
             Pose pose = orbit.Pose;
@@ -847,6 +947,75 @@ namespace SEE.Game.City.BranchFocus
             }
             viewCamera.transform.SetPositionAndRotation(pose.position, pose.rotation);
             Project(fieldOfView);
+
+            float share = state.Phase == FocusPhase.Leaving ? 1 - progress : progress;
+            style.MoveSpheres(orbit.Rotation, share);
+            UpdateLabels(share, time);
+            frames.Add(stopwatch);
+        }
+
+        /// <summary>
+        /// Adapts the view if the city shows its branch anew, for instance, because another one
+        /// was chosen.
+        /// </summary>
+        private void FollowCity()
+        {
+            if (state.Phase == FocusPhase.Leaving)
+            {
+                return;
+            }
+            bool isOutdated = !ReferenceEquals(city.BranchFileNodes, styledFiles);
+            if (isOutdated)
+            {
+                ApplyStyle();
+            }
+            // The files of a branch chosen just now are not known yet; until then, the
+            // camera stays.
+            if (city.SelectedBranch != framedBranch && city.SelectedBranchSummary != null)
+            {
+                Frame(glide: true);
+            }
+            else if (isOutdated)
+            {
+                ArrangeSpheres();
+            }
+        }
+
+        /// <summary>
+        /// Moves the names to their buildings and spheres.
+        /// </summary>
+        /// <param name="alpha">How opaque they are, from 0 to 1.</param>
+        /// <param name="time">The time since the last frame.</param>
+        private void UpdateLabels(float alpha, float time)
+        {
+            if (labels == null)
+            {
+                return;
+            }
+            GameObject hovered = null;
+            string hoveredName = null;
+            InteractableObject interactable = InteractableObject.HoveredObjectWithWorldFlag;
+            if (interactable != null && interactable.gameObject.IsNode() && interactable.transform.IsChildOf(transform))
+            {
+                hovered = interactable.gameObject;
+                hoveredName = hovered.name[(hovered.name.LastIndexOf('/') + 1)..];
+                style.HideHoverLabel(hovered);
+            }
+            labels.Hover(hovered, hoveredName);
+
+            covered.Clear();
+            if (TryGetComponent(out BranchWindow window) && window.ScreenRect() is Rect place)
+            {
+                covered.Add(place);
+            }
+            if (reminderPlace != null)
+            {
+                Rect rect = reminderPlace.rect;
+                Vector2 min = reminderPlace.TransformPoint(rect.min);
+                covered.Add(new Rect(min, (Vector2)reminderPlace.TransformPoint(rect.max) - min));
+            }
+            labels.Update(viewCamera, covered, alpha, time,
+                          isSettled: state.Phase == FocusPhase.Focus && !orbit.IsGliding);
         }
 
         /// <summary>
@@ -891,38 +1060,22 @@ namespace SEE.Game.City.BranchFocus
                             Quaternion.Slerp(from.rotation, to.rotation, share));
         }
 
-        /// <summary>
-        /// Collects the active renderers of the city and its cursor in <see cref="visible"/>.
-        /// </summary>
-        private void FindVisible()
-        {
-            GetComponentsInChildren(false, visible);
-            if (cursor != null && cursor.gameObject.activeInHierarchy)
-            {
-                cursor.GetComponentsInChildren(false, cursorRenderers);
-                visible.AddRange(cursorRenderers);
-            }
-        }
-
         #endregion
 
         #region Framing
 
         /// <summary>
         /// Directs the camera at the files of the chosen branch, or at all nodes of the city if
-        /// none of the files has a building or they are not known yet. The spheres of the authors,
-        /// high above the city, are not taken into account, but zooming out shows them.
+        /// none of the files has a building or they are not known yet. Leaves space above
+        /// them for the spheres of the authors.
         /// </summary>
         /// <param name="glide">Whether to move there gradually.</param>
         private void Frame(bool glide)
         {
             framedBranch = city.SelectedBranchSummary == null ? null : city.SelectedBranch;
-            FindVisible();
             Bounds nodes = new(transform.position, Vector3.zero);
-            Bounds everything = nodes;
-            foreach (Renderer renderer in visible)
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>())
             {
-                everything.Encapsulate(renderer.bounds);
                 if (renderer.gameObject.IsNode())
                 {
                     nodes.Encapsulate(renderer.bounds);
@@ -947,13 +1100,31 @@ namespace SEE.Game.City.BranchFocus
                 all.Encapsulate(bounds);
             }
 
-            (float, float)? window = TryGetComponent(out BranchWindow branchWindow) ? branchWindow.HorizontalExtent() : null;
-            FocusFraming.Area area = FocusFraming.FreeArea(viewCamera.pixelWidth, window);
+            Rect? window = TryGetComponent(out BranchWindow branchWindow) ? branchWindow.ScreenRect() : null;
+            FocusFraming.Area area = FocusFraming.FreeArea(viewCamera.pixelWidth,
+                                                           window == null ? null : (window.Value.xMin, window.Value.xMax));
+            float top = style.Authors.Count > 0 ? AuthorPlacement.Band : 0;
             FocusFraming.Shot shot = FocusFraming.Fit(framed, all.center, orbit.Rotation, focusFieldOfView,
-                                                      viewCamera.aspect, area);
+                                                      viewCamera.aspect, area, top);
             orbit.MaximalDistance = Mathf.Max(1.5f * shot.Distance,
-                                              FocusFraming.DistanceForAll(everything, focusFieldOfView, viewCamera.aspect, area));
+                                              FocusFraming.DistanceForAll(nodes, focusFieldOfView, viewCamera.aspect, area));
             orbit.LookAt(all.center, shot.Distance, shot.ScreenPosition, glide);
+            framing = (framed, shot, area);
+            framedCenter = all.center;
+            ArrangeSpheres();
+        }
+
+        /// <summary>
+        /// Places the spheres of the authors behind what the camera was directed at last.
+        /// </summary>
+        private void ArrangeSpheres()
+        {
+            float aspect = viewCamera.aspect;
+            float distance = framing.Shot.Distance;
+            float center = (framing.Area.Center - framing.Shot.ScreenPosition.x) * aspect;
+            style.Arrange(new AuthorPlacement(style.Authors.Count, framing.Boxes, framedCenter, distance,
+                                              focusFieldOfView, center, framing.Area.Share * aspect),
+                          relativeLineWidth * distance);
         }
 
         #endregion

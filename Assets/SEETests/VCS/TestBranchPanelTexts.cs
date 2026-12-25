@@ -72,6 +72,22 @@ namespace SEE.VCS
         }
 
         /// <summary>
+        /// In the focus view, the name of the branch is on a line of its own without the remote
+        /// repository, and every author has a line without the address.
+        /// </summary>
+        [Test]
+        public void FocusViewShowsNamesInFull()
+        {
+            BranchList.Row row = BranchList.Rows(Report(null, "origin/master", "origin/feature/origin/x")).Single();
+
+            Assert.That(BranchPanelTexts.FocusRow(row, new Dictionary<string, int?>() { [row.Branch] = 2 }),
+                        Is.EqualTo("feature/origin/x\n0 conflicts, 2 authors"));
+            Assert.That(BranchPanelTexts.ShortBranch("local"), Is.EqualTo("local"));
+            Assert.That(BranchPanelTexts.Author("Anna <anna@example.org>", 1), Is.EqualTo("Anna: 1 file"));
+            Assert.That(BranchPanelTexts.SummaryLines(Summary(1, "Anna <anna@example.org>"), withAuthors: false).Count(), Is.EqualTo(2));
+        }
+
+        /// <summary>
         /// The summary names the authors without their addresses, and states the same
         /// number of authors as the text of the inspector and the console do.
         /// </summary>
