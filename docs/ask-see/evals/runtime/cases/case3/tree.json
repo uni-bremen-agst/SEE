@@ -1,0 +1,85 @@
+{
+ "name": "root",
+ "children": [
+  {
+   "name": "app",
+   "children": [
+    {
+     "name": "assets",
+     "children": [
+      {
+       "name": "f0",
+       "bytes": 1200
+      },
+      {
+       "name": "f1",
+       "bytes": 800
+      }
+     ]
+    },
+    {
+     "name": "src",
+     "children": [
+      {
+       "name": "f0",
+       "bytes": 300
+      },
+      {
+       "name": "f1",
+       "bytes": 450
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "web",
+   "children": [
+    {
+     "name": "assets",
+     "children": [
+      {
+       "name": "f0",
+       "bytes": 5000
+      },
+      {
+       "name": "f1",
+       "bytes": 7000
+      },
+      {
+       "name": "f2",
+       "bytes": 900
+      }
+     ]
+    },
+    {
+     "name": "pages",
+     "children": [
+      {
+       "name": "f0",
+       "bytes": 210
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "docs",
+   "children": [
+    {
+     "name": "img",
+     "children": [
+      {
+       "name": "f0",
+       "bytes": 640
+      },
+      {
+       "name": "f1",
+       "bytes": 660
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
