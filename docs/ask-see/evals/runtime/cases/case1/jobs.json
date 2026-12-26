@@ -1,0 +1,202 @@
+[
+ {
+  "name": "job-00",
+  "start": "2026-02-08",
+  "every": "3d"
+ },
+ {
+  "name": "job-01",
+  "start": "2026-01-18",
+  "every": "4d"
+ },
+ {
+  "name": "job-02",
+  "start": "2026-01-27",
+  "every": "1d"
+ },
+ {
+  "name": "job-03",
+  "start": "2026-07-12",
+  "every": "3w"
+ },
+ {
+  "name": "job-04",
+  "start": "2026-09-17",
+  "every": "3w"
+ },
+ {
+  "name": "job-05",
+  "start": "2026-07-22",
+  "every": "1d"
+ },
+ {
+  "name": "job-06",
+  "start": "2026-06-03",
+  "every": "3w"
+ },
+ {
+  "name": "job-07",
+  "start": "2026-03-22",
+  "every": "4w"
+ },
+ {
+  "name": "job-08",
+  "start": "2026-05-15",
+  "every": "2d"
+ },
+ {
+  "name": "job-09",
+  "start": "2026-08-02",
+  "every": "3w"
+ },
+ {
+  "name": "job-10",
+  "start": "2026-05-23",
+  "every": "1w"
+ },
+ {
+  "name": "job-11",
+  "start": "2026-03-22",
+  "every": "2d"
+ },
+ {
+  "name": "job-12",
+  "start": "2026-03-27",
+  "every": "4w"
+ },
+ {
+  "name": "job-13",
+  "start": "2026-05-27",
+  "every": "4w"
+ },
+ {
+  "name": "job-14",
+  "start": "2026-06-10",
+  "every": "1w"
+ },
+ {
+  "name": "job-15",
+  "start": "2026-04-14",
+  "every": "4d"
+ },
+ {
+  "name": "job-16",
+  "start": "2026-08-06",
+  "every": "1w"
+ },
+ {
+  "name": "job-17",
+  "start": "2026-04-26",
+  "every": "4d"
+ },
+ {
+  "name": "job-18",
+  "start": "2026-04-25",
+  "every": "2w"
+ },
+ {
+  "name": "job-19",
+  "start": "2026-03-13",
+  "every": "2w"
+ },
+ {
+  "name": "job-20",
+  "start": "2026-07-18",
+  "every": "4w"
+ },
+ {
+  "name": "job-21",
+  "start": "2026-02-03",
+  "every": "4d"
+ },
+ {
+  "name": "job-22",
+  "start": "2026-02-09",
+  "every": "2w"
+ },
+ {
+  "name": "job-23",
+  "start": "2026-07-06",
+  "every": "2w"
+ },
+ {
+  "name": "job-24",
+  "start": "2026-06-22",
+  "every": "3d"
+ },
+ {
+  "name": "job-25",
+  "start": "2026-02-05",
+  "every": "3d"
+ },
+ {
+  "name": "job-26",
+  "start": "2026-04-10",
+  "every": "1d"
+ },
+ {
+  "name": "job-27",
+  "start": "2026-01-02",
+  "every": "1m"
+ },
+ {
+  "name": "job-28",
+  "start": "2026-01-03",
+  "every": "1d"
+ },
+ {
+  "name": "job-29",
+  "start": "2026-07-13",
+  "every": "2d"
+ },
+ {
+  "name": "job-30",
+  "start": "2026-06-17",
+  "every": "2d"
+ },
+ {
+  "name": "job-31",
+  "start": "2026-06-11",
+  "every": "4d"
+ },
+ {
+  "name": "job-32",
+  "start": "2026-07-24",
+  "every": "4w"
+ },
+ {
+  "name": "job-33",
+  "start": "2026-08-24",
+  "every": "2d"
+ },
+ {
+  "name": "job-34",
+  "start": "2026-04-17",
+  "every": "3d"
+ },
+ {
+  "name": "job-35",
+  "start": "2026-08-11",
+  "every": "4w"
+ },
+ {
+  "name": "job-36",
+  "start": "2026-08-16",
+  "every": "4d"
+ },
+ {
+  "name": "job-37",
+  "start": "2026-03-25",
+  "every": "4w"
+ },
+ {
+  "name": "job-38",
+  "start": "2026-08-05",
+  "every": "1w"
+ },
+ {
+  "name": "job-39",
+  "start": "2026-05-05",
+  "every": "1w"
+ }
+]
