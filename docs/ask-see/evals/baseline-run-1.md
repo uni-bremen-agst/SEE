@@ -15,7 +15,7 @@ Fully correct 22 of 30, partly correct 4, wrong 4.
 
 | Group | Correct | Partly | Wrong |
 |-------|---------|--------|-------|
-| Code facts (D, 17 questions) | 16 | 0 | 1 |
+| Code facts (D, 18 questions) | 17 | 0 | 1 |
 | Questions from closed issues (I, 12 questions) | 5 | 4 | 3 |
 
 Observations:
