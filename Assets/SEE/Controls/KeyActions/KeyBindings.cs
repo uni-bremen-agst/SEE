@@ -712,6 +712,8 @@ namespace SEE.Controls.KeyActions
                      KeyActionCategory.General, "Toggles voice controlled commands.");
             Register(KeyAction.OpenSnapshotWindow, "Open snapshot window",
                      KeyActionCategory.General, "Opens the snapshot window.");
+            Register(KeyAction.OpenCypherQueryWindow, "Open cypher query window",
+                     KeyActionCategory.General, "Opens cypher query window.");
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             // Ask SEE (AI agent); like the agent itself, only in the Editor and development builds.
             Register(KeyAction.AskSee, "Ask SEE",

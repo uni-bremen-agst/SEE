@@ -124,6 +124,15 @@
                     "initialStateCheck": false
                 },
                 {
+                    "name": "OpenCypherQueryWindow",
+                    "type": "Button",
+                    "id": "8d93a56d-152d-2936-8563-6d94a3d5aade",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "BoostCameraSpeed",
                     "type": "Button",
                     "id": "243eb30a-f333-410a-bc46-5895857ccf5e",
@@ -832,6 +841,17 @@
                     "processors": "",
                     "groups": "",
                     "action": "OpenSnapshotWindow",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                }, 
+                {
+                    "name": "",
+                    "id": "a72f91c4-3e6b-48d2-9a15-f04c8b7e2361",
+                    "path": "<Keyboard>/comma",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "OpenCypherQueryWindow",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },

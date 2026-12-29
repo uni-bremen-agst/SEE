@@ -240,6 +240,9 @@
         /// </summary>
         OpenSnapshotWindow,
         /// <summary>
+        /// Opens the cypher query window.
+        /// </summary>
+        OpenCypherQueryWindow,
         /// Toggles the EchoFace facial animation on/off.
         /// </summary>
         ToggleEchoFace,
