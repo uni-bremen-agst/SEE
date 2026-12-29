@@ -397,7 +397,6 @@ namespace SEE.Controls.KeyActions
             return KeyboardShortcutsEnabled && KeyBindings.IsDown(KeyAction.OpenCypherQueryWindow);
         }
         #endregion
-
         //-----------------------------------------------------
 
         #region Camera path recording and playing

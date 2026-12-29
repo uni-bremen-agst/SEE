@@ -53,7 +53,7 @@ namespace SEE.UI.Window.CypherQueryWindow
         /// Default Text of outputText.
         /// It provides users with examples and explanations of the supported Cypher syntax.
         /// </summary>
-        private String helpText =
+        private readonly String helpText =
             "Cypher Syntax Help:\n" +
             "Every query requires a MATCH and a RETURN clause.\n"+
 

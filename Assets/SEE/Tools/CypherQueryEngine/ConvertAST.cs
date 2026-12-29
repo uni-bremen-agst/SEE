@@ -61,11 +61,9 @@ namespace SEE.Tools.CypherQueryEngine
                     case NodeASTNode n when start == null:
                         start = ConvertNode(n);
                         break;
-
                     case NodeASTNode n when goal == null:
                         goal = ConvertNode(n);
                         break;
-
                     case EdgeASTNode e when relation == null:
                         relation = ConvertEdge(e);
                         break;
@@ -92,13 +90,13 @@ namespace SEE.Tools.CypherQueryEngine
                 switch (expr.Operator.ToUpper())
                 {
                     case "NOT":
-                            if (expr.leftNode == null)
+                            if (expr.LeftNode == null)
                             {
                                 throw new InvalidOperationException(
                                     "NOT requires an operand.");
                             }
 
-                            Condition operand = ConvertCondition(expr.leftNode);
+                            Condition operand = ConvertCondition(expr.LeftNode);
                             return new Condition(operand, null, "NOT");
 
                     case "AND":
@@ -109,17 +107,17 @@ namespace SEE.Tools.CypherQueryEngine
                     case "<=":
                     case ">=":
                             string op = expr.Operator;
-                            Condition l = ConvertCondition(expr.leftNode!);
-                            Condition r = ConvertCondition(expr.rightNode!);
+                            Condition l = ConvertCondition(expr.LeftNode!);
+                            Condition r = ConvertCondition(expr.RightNode!);
                             return new Condition(l, r, op);
 
                     case "PROPERTYACCESS":
-                        if (expr.leftNode == null || expr.leftNode.Type != "Variable")
+                        if (expr.LeftNode == null || expr.LeftNode.Type != "Variable")
                         {
                             throw new InvalidOperationException(
                                 "Property access must have a variable on the left side.");
                         }
-                        string variable = expr.leftNode.Value;
+                        string variable = expr.LeftNode.Value;
                         string property = expr.Value.TrimStart('.');
                         return new Condition(variable, property);
                 }
@@ -175,14 +173,14 @@ namespace SEE.Tools.CypherQueryEngine
             {
                 case "PROPERTYACCESS":
                 {
-                    if (expr.leftNode == null ||
-                        expr.leftNode.Type != "Variable")
+                    if (expr.LeftNode == null ||
+                        expr.LeftNode.Type != "Variable")
                     {
                         throw new InvalidOperationException(
                             "RETURN property access requires a variable.");
                     }
 
-                    return new ReturnColumn(expr.leftNode.Value, expr.Value.TrimStart('.'));
+                    return new ReturnColumn(expr.LeftNode.Value, expr.Value.TrimStart('.'));
                 }
 
                 default:

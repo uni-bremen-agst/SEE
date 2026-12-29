@@ -286,44 +286,18 @@ namespace SEE.Tools.CypherQueryEngine
                     }
 
                     var value = (ExpressionASTNode)VisitExpression(exprCtx);
-                    try
-                    {
-                        map.Map.Add(key, value);
-                    }
-                    catch
+                    if (!map.Map.TryAdd(key, value))
                     {
                         throw new NotSupportedException("Multiple usage of the same key.");
                     }
                 }
             }
-
             return map;
         }
-
 #endregion
-
 #region MATCH
-
         public override ASTNode VisitMatchClause([NotNull] CypherParser.MatchClauseContext context)
         {
-            /*
-            // Test
-            Console.WriteLine("VisitMatchClause");
-            Console.WriteLine(context.GetText());
-            Console.WriteLine(context.whereClause() == null
-                ? "WHERE = null"
-                : "WHERE = found");
-
-            Console.WriteLine("###################");
-            Console.WriteLine(context.GetText());
-            Console.WriteLine("Children:");
-            foreach (var child in context.children)
-            {
-                Console.WriteLine(child.GetType().Name + " -> " + child.GetText());
-            }
-            //
-            */
-
             MatchASTNode match = new MatchASTNode();
             var plNode = ((PatternListASTNode)VisitPatternList(context.patternList()));
             match.SetPatternList(plNode.PatternsList);
@@ -424,23 +398,10 @@ namespace SEE.Tools.CypherQueryEngine
                 MapASTNode map = (MapASTNode)VisitProperties(context.properties());
                 rel.Properties = map.Map;
             }
-            // Von mir hinzugefügt und funktioniert
             if (context.labelExpression() != null)
             {
                 rel.Label = context.labelExpression().GetText();
             }
-            //
-
-            /*
-            // Test
-            Console.WriteLine(context.GetText());
-            foreach (var child in context.children)
-            {
-                Console.WriteLine($"{child.GetType().Name} -> {child.GetText()}");
-            }
-            //
-            */
-
             return rel;
         }
 
@@ -453,11 +414,8 @@ namespace SEE.Tools.CypherQueryEngine
             }
             return exp;
         }
-
 #endregion
-
 #region Expressions
-
         public override ASTNode VisitExpression([NotNull] ExpressionContext context)
         {
             return BuildBinaryExpression(context);
@@ -493,8 +451,8 @@ namespace SEE.Tools.CypherQueryEngine
 
                 left = new ExpressionASTNode
                 {
-                    leftNode = left,
-                    rightNode = right,
+                    LeftNode = left,
+                    RightNode = right,
                     Operator = op
                 };
             }
@@ -514,7 +472,7 @@ namespace SEE.Tools.CypherQueryEngine
                 throw new NotSupportedException("More than one NOT does not make sense and slows the evaluation.");
             }
             ExpressionASTNode notNode = new ExpressionASTNode();
-            notNode.leftNode = (ExpressionASTNode)VisitExpression8(context.expression8());
+            notNode.LeftNode = (ExpressionASTNode)VisitExpression8(context.expression8());
             notNode.Operator = "NOT";
             return notNode;
         }
@@ -536,7 +494,7 @@ namespace SEE.Tools.CypherQueryEngine
             if (child is NullComparisonContext || child is LabelComparisonContext)
             {
                 nullCompNode = (ExpressionASTNode)Visit(child);
-                nullCompNode.leftNode = (ExpressionASTNode)VisitExpression6(context.expression6());
+                nullCompNode.LeftNode = (ExpressionASTNode)VisitExpression6(context.expression6());
             }
             else
             {
@@ -603,10 +561,9 @@ namespace SEE.Tools.CypherQueryEngine
             ExpressionASTNode signNode = new ExpressionASTNode();
             signNode.Operator = "sign";
             signNode.Value = "-";
-            signNode.leftNode = (ExpressionASTNode)VisitExpression2(context.expression2());
+            signNode.LeftNode = (ExpressionASTNode)VisitExpression2(context.expression2());
             return signNode;
         }
-
         public override ASTNode VisitExpression2([NotNull] Expression2Context context) // changed for CypherQueryEngine
         {
             // if there is only one child there is no need to evaluate this later
@@ -634,14 +591,12 @@ namespace SEE.Tools.CypherQueryEngine
             var propertyNode = new ExpressionASTNode
             {
                 Operator = "propertyAccess",
-                leftNode = (ExpressionASTNode)VisitExpression1(context.expression1()),
+                LeftNode = (ExpressionASTNode)VisitExpression1(context.expression1()),
                 Value = pName.ToString()
             };
 
             return propertyNode;
         }
-
-
         public override ASTNode VisitPropertyPostfix([NotNull] PropertyPostfixContext context)
         {
             return base.VisitPropertyPostfix(context);
@@ -688,7 +643,6 @@ namespace SEE.Tools.CypherQueryEngine
                 {
                     throw new NotSupportedException("Expressions only support 'Literal', 'Variable' or COUNT(*).");
                 }
-
             }
             else if (child is VariableContext varCtx)
             {
@@ -706,11 +660,8 @@ namespace SEE.Tools.CypherQueryEngine
             }
             return leaf;
         }
-
 #endregion
-
 #region LABEL EXPRESSIONS
-
         public override ASTNode VisitLabelExpression4([NotNull] LabelExpression4Context context)
         {
             if (context.ChildCount > 1)
@@ -755,16 +706,13 @@ namespace SEE.Tools.CypherQueryEngine
             StringASTNode name = (StringASTNode)VisitChildren(context);
             return name;
         }
-
 #endregion
-
 #region Strings
         public override ASTNode VisitUnescapedSymbolicNameString_([NotNull] CypherParser.UnescapedSymbolicNameString_Context context)
         {
             string name = context.GetChild(0).ToString();
             return new StringASTNode(name);
         }
-
         public override ASTNode VisitEscapedSymbolicVariableNameString([NotNull] CypherParser.EscapedSymbolicVariableNameStringContext context)
         {
             string name = context.GetChild(0).ToString();
@@ -772,8 +720,5 @@ namespace SEE.Tools.CypherQueryEngine
             return new StringASTNode(name);
         }
 #endregion
-
     }
-
-
 }
